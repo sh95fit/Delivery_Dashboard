@@ -42,6 +42,8 @@ RULES: list[tuple[str, re.Pattern, str | None, str | None]] = [
     ("GET",  re.compile(r"^/incentive/(rates|extra-items)"), "incentive", "R"),
     ("POST|PUT|DELETE", re.compile(r"^/incentive/(rates|extra-items|extras)"), "incentive", "U"),
     ("GET",  re.compile(r"^/incentive"), "incentive", "R"),
+    # 인센티브 쓰기(정산 편집)는 메서드와 무관하게 U — 화면도 편집 권한(U) 하나로 판정
+    ("POST|PUT|DELETE", re.compile(r"^/incentive"), "incentive", "U"),
     ("ANY",  re.compile(r"^/incentive"), "incentive", None),
     # 물류비 (엑셀 내보내기는 관리자 계열 — C)
     ("GET",  re.compile(r"^/logistics/export"), "logistics", "C"),

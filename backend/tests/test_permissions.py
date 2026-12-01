@@ -111,3 +111,16 @@ def test_worker_history_check_is_read():
     assert resolve("/workers/accounts/5", "PUT") == ("workers", "U")
     assert resolve("/workers/vehicles/5", "DELETE") == ("workers", "D")
     assert resolve("/workers/3/vehicle-days", "POST") == ("workers", "C")
+
+
+def test_incentive_writes_are_update():
+    """Step3-13: 인센티브 쓰기는 모두 U, 조회는 R."""
+    from app.permissions import resolve
+    assert resolve("/incentive/qty-adjustments", "POST") == ("incentive", "U")
+    assert resolve("/incentive/qty-adjustments/3/delete", "POST") == ("incentive", "U")
+    assert resolve("/incentive/exclusions", "POST") == ("incentive", "U")
+    assert resolve("/incentive/exclusions/3", "DELETE") == ("incentive", "U")
+    assert resolve("/incentive/holds/2026-12-01", "POST") == ("incentive", "U")
+    assert resolve("/api/incentive/owners/2026-12-01", "PUT") == ("incentive", "U")
+    assert resolve("/incentive/people", "GET") == ("incentive", "R")
+    assert resolve("/incentive/rates", "GET") == ("incentive", "R")
