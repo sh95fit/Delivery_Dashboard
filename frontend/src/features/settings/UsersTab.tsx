@@ -67,9 +67,14 @@ export default function UsersTab() {
     if (!confirm(`${u.email} 계정을 완전히 삭제할까요? 목록과 권한에서 사라집니다.`)) return;
     run(() => deleteUser(u.email)).then((ok) => ok && setNote(`${u.email} 계정을 삭제했습니다`));
   };
-  const mailNote = (to: string, r: InviteResult) =>
-    r.mail_sent ? setNote(`${to} 주소로 초대 메일을 보냈습니다`)
-      : setErr(`초대는 저장됐지만 메일을 보내지 못했습니다: ${r.mail_error ?? ""} (1분 뒤 '메일 다시 보내기'를 눌러 주세요)`);
+  const mailNote = (to: string, r: InviteResult) => {
+    if (r.mail_sent) return setNote(`${to} 주소로 초대 메일을 보냈습니다`);
+    // counted === false = 서버에 메일 설정이 없어 발송을 시도하지 않음 → 재발송도 서버가 거부하므로 설정 확인을 안내
+    const tip = r.counted === false
+      ? "서버 메일 설정(GMAIL_USER/GMAIL_APP_PASSWORD)을 확인한 뒤 '메일 다시 보내기'를 눌러 주세요"
+      : "1분 뒤 '메일 다시 보내기'를 눌러 주세요";
+    setErr(`초대는 저장됐지만 메일을 보내지 못했습니다: ${r.mail_error ?? ""} (${tip})`);
+  };
 
   const invite = async () => {
     const to = email.trim();

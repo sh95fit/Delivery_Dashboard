@@ -69,9 +69,9 @@ def perm_of(email: str) -> dict | None:
     try:
         with get_dash_engine().connect() as conn:
             r = conn.execute(_SQL_PERM, {"e": email}).fetchone()
-        out = r[0] if r else None
     except Exception:
-        out = None
+        return None          # 차단은 유지하되, DB 일시 오류는 캐시하지 않음 (복구 즉시 정상 판정)
+    out = r[0] if r else None
     _CACHE[email] = (now, out)
     return out
 

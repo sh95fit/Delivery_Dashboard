@@ -195,7 +195,7 @@ def create_user(email: str, ps_id, days, memo: str | None, by: str,
     d = normalize_days(days)
     with get_dash_engine().begin() as c:      # 한 트랜잭션 — 중간 실패(제한 포함) 시 전부 롤백
         db_now = _lock(c, e)
-        if c.execute(text("SELECT 1 FROM accounts WHERE email = :e AND deleted_at IS NULL "
+        if c.execute(text("SELECT 1 FROM accounts WHERE lower(email) = :e AND deleted_at IS NULL "
                           "AND activated_at IS NOT NULL"), {"e": e}).fetchone():
             raise ValueError("이미 가입된 사용자입니다 — 목록에서 권한셋을 바꾸세요")
         if reserve_send:
