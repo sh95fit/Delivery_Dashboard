@@ -51,7 +51,8 @@ type Props = {
   selected: number | null;
   onSelect: (id: number | null) => void;
   live: boolean;                        // 오늘 · 배송 진행 중(LIVE) → 지연 예상 표시
-  isAdmin: boolean;
+  canExclude: boolean;                  // 관제 제외 추가 = POST /control-excludes (dashboard C)
+  canRelease: boolean;                  // 관제 제외 해제 = DELETE /control-excludes (dashboard D)
   onFocusStop: (id: string) => void;    // 배송지 → 지도 마커로 이동
   onChanged: () => void;                // 관제 제외 추가·해제 후 다시 불러오기
   dwellOpt: number | null;              // [S3-P2d-5c] 곳당 정차 임의 설정(분), null = 자동(중앙값)
@@ -61,7 +62,7 @@ type Props = {
 
 const rowStyle = (on: boolean) => ({ cursor: "pointer", background: on ? "rgba(37, 99, 235, 0.08)" : undefined });
 
-export default function ControlTable({ data, names, selected, onSelect, live, isAdmin, onFocusStop, onChanged, dwellOpt, onDwell, noOf }: Props) {
+export default function ControlTable({ data, names, selected, onSelect, live, canExclude, canRelease, onFocusStop, onChanged, dwellOpt, onDwell, noOf }: Props) {
   const detailRef = useRef<HTMLDivElement>(null);
   const [jump, setJump] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -211,7 +212,7 @@ export default function ControlTable({ data, names, selected, onSelect, live, is
       {sel && (
         <div ref={detailRef} style={{ scrollMarginTop: 72 }}>
           <RouteDetail
-            m={sel} name={nameOf(sel.manager_id)} live={live} isAdmin={isAdmin} busy={busy} excludes={excludes}
+            m={sel} name={nameOf(sel.manager_id)} live={live} canExclude={canExclude} busy={busy} excludes={excludes}
             noOf={(id) => noOf(sel.manager_id, id)}
             onClose={() => onSelect(null)} onFocus={onFocusStop} onExclude={exclude} onRelease={release}
           />
@@ -223,13 +224,13 @@ export default function ControlTable({ data, names, selected, onSelect, live, is
           title={`관제 제외 배송지 ${excludes.length}곳`}
           desc="지도에는 그대로 보이고 지연 예상·정체·예상 완료·남은 경로에서만 빠집니다 (모든 날짜). 노선 상세에서 배송지마다 추가합니다."
         >
-          <DataTable columns={["배송지", "메모", "등록", ...(isAdmin ? ["관리"] : [])]}>
+          <DataTable columns={["배송지", "메모", "등록", ...(canRelease ? ["관리"] : [])]}>
             {excludes.map((x) => (
               <tr key={x.id}>
                 <td>{x.label ?? `주소ID ${x.address_id}`}</td>
                 <td>{x.memo ?? ""}</td>
                 <td className="muted small">{x.created_by ?? "-"}</td>
-                {isAdmin && (
+                {canRelease && (
                   <td><Button size="sm" variant="danger" disabled={busy} onClick={() => release(x)}>해제</Button></td>
                 )}
               </tr>
@@ -241,8 +242,8 @@ export default function ControlTable({ data, names, selected, onSelect, live, is
   );
 }
 
-function RouteDetail({ m, name, live, isAdmin, busy, excludes, noOf, onClose, onFocus, onExclude, onRelease }: {
-  m: Row; name: string; live: boolean; isAdmin: boolean; busy: boolean; excludes: ControlExclude[];
+function RouteDetail({ m, name, live, canExclude, busy, excludes, noOf, onClose, onFocus, onExclude, onRelease }: {
+  m: Row; name: string; live: boolean; canExclude: boolean; busy: boolean; excludes: ControlExclude[];
   noOf: (id: string) => number | undefined;
   onClose: () => void; onFocus: (id: string) => void; onExclude: (s: ControlStop) => void; onRelease: (x: ControlExclude) => void;
 }) {
@@ -267,7 +268,7 @@ function RouteDetail({ m, name, live, isAdmin, busy, excludes, noOf, onClose, on
       <div className="muted small" style={{ marginBottom: 6 }}>
         실제 순서 = 지도 마커 번호 (완료한 곳은 완료한 순서, 남은 곳은 계획 순서대로 이어서) · 계획 순서 = 처음 정한 배송 순서 — 두 값이 다르면 계획과 다르게 배송한 곳
       </div>
-      <DataTable columns={[{ label: "실제 순서", num: true }, { label: "계획 순서", num: true }, "고객사", "희망", "완료 / 예상 도착", "구분", { label: "정차", num: true }, { label: "희망 대비", num: true }, ...(isAdmin ? ["관제"] : [])]}>
+      <DataTable columns={[{ label: "실제 순서", num: true }, { label: "계획 순서", num: true }, "고객사", "희망", "완료 / 예상 도착", "구분", { label: "정차", num: true }, { label: "희망 대비", num: true }, ...(canExclude ? ["관제"] : [])]}>
         {list.map(({ s, kind }) => {
           const ex = kind === "excluded" ? exOf(s) : undefined;
           return (
@@ -293,7 +294,7 @@ function RouteDetail({ m, name, live, isAdmin, busy, excludes, noOf, onClose, on
                   ? <span className="muted">-</span>
                   : <Gap m={s.delay_min} done={kind === "done"} />}
               </td>
-              {isAdmin && (
+              {canExclude && (
                 <td onClick={(e) => e.stopPropagation()}>
                   {kind === "cancelled"
                     ? null

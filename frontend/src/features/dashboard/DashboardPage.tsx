@@ -26,7 +26,7 @@ import { usePolling } from "@/hooks/usePolling";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { todayISO } from "@/lib/date";
 import { kstDateTime } from "@/lib/format";
-import { useMe } from "@/layouts/shell";
+import { useCan } from "@/layouts/perm";
 
 const DWELL_KEY = "ll.dash.dwell";   // [S3-P2d-5c] 정차 시간 임의 설정(분), 빈 값 = 자동(중앙값)
 
@@ -79,7 +79,8 @@ export default function DashboardPage() {
   const [routesError, setRoutesError] = useState("");
   const [lastAt, setLastAt] = useState<Date | null>(null);
   const [focusStop, setFocusStop] = useState<{ id: string; n: number } | null>(null);   // [S3-P2d-5] 관제 → 지도 마커
-  const isAdmin = Boolean(useMe()?.is_admin);  
+  const canExclude = useCan("dashboard", "C");   // 관제 제외 추가 (서버: POST /control-excludes = C)
+  const canRelease = useCan("dashboard", "D");   // 관제 제외 해제 (서버: DELETE /control-excludes = D)
   const [dwellOpt, setDwellOpt] = useState<number | null>(() => {
     try { const v = Number(localStorage.getItem(DWELL_KEY)); return v >= 1 && v <= 30 ? v : null; } catch { return null; }
   });
@@ -274,7 +275,7 @@ export default function DashboardPage() {
           dwellOpt={dwellOpt}
           onDwell={setDwellOpt}
           noOf={(mid, id) => stopOrder.get(`${mid}:${id}`)}          
-          isAdmin={isAdmin}
+          canExclude={canExclude} canRelease={canRelease}
           onFocusStop={(id) => {
             setFocusStop((p) => ({ id, n: (p?.n ?? 0) + 1 }));
             document.querySelector(".map-box")?.scrollIntoView({ behavior: "smooth", block: "center" });
