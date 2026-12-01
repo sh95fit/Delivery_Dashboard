@@ -4,9 +4,12 @@
 - 수락 = 그 이메일로 첫 구글 로그인. '유효한 초대(미만료) + 이메일 접근 규칙'이 모두 있을 때만
   accounts 생성/갱신 + activated_at 기록 + 초대 accepted 처리
 - 비활성화된 계정은 초대로 되살리지 않음 (사용자 탭 편집에서 활성화)
+- Step3-9: 삭제(소프트)된 계정을 재초대하면 같은 행을 되살림 (accounts.email UNIQUE 충돌 방지),
+  이메일 비교는 lower()로 통일, 수락 실패는 로그로 남기고 로그인 거부 사유 코드를 돌려줌
 """
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime, timezone
 
@@ -14,6 +17,8 @@ from sqlalchemy import text
 
 from app.database import get_dash_engine
 from app.services import permission_service
+
+logger = logging.getLogger("auth")
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -72,11 +77,11 @@ def _now() -> datetime:
 
 # ── 로그인 시 활성화 (auth callback에서 호출) ──
 def accept_on_login(email: str) -> bool:
-    """활성화했으면 True. 오류가 나도 로그인 흐름을 깨지 않고 False(이후 can_login이 차단)."""
+    """활성화했으면 True. 오류가 나도 로그인 흐름을 깨지 않고 False(이후 can_login이 차단) — 오류는 로그로 남김."""
     try:
         e = normalize_email(email)
         acc = _rows("SELECT id, active, activated_at FROM accounts "
-                    "WHERE email = :e AND deleted_at IS NULL", e=e)
+                    "WHERE lower(email) = :e AND deleted_at IS NULL", e=e)
         inv = _rows("SELECT id, status, expires_at, accepted_at FROM auth_invitations "
                     "WHERE lower(email) = :e AND status = 'pending' "
                     "ORDER BY created_at DESC LIMIT 1", e=e)
@@ -89,11 +94,36 @@ def accept_on_login(email: str) -> bool:
                 c.execute(text("UPDATE accounts SET activated_at = now(), invitation_id = :i "
                                "WHERE id = :a"), {"i": invite["id"], "a": account["id"]})
             else:
-                c.execute(text("INSERT INTO accounts (email, active, invitation_id, activated_at) "
-                               "VALUES (:e, TRUE, :i, now())"), {"e": e, "i": invite["id"]})
+                # 삭제(소프트)된 옛 계정이 있으면 email UNIQUE 때문에 INSERT가 실패한다 → 그 행을 되살림
+                revived = c.execute(text(
+                    "UPDATE accounts SET email = :e, deleted_at = NULL, deleted_by = NULL, "
+                    "active = TRUE, is_super = FALSE, invitation_id = :i, activated_at = now() "
+                    "WHERE id = (SELECT id FROM accounts WHERE lower(email) = :e "
+                    "AND deleted_at IS NOT NULL ORDER BY id DESC LIMIT 1) RETURNING id"),
+                    {"e": e, "i": invite["id"]}).fetchall()
+                if not revived:
+                    c.execute(text("INSERT INTO accounts (email, active, invitation_id, activated_at) "
+                                   "VALUES (:e, TRUE, :i, now())"), {"e": e, "i": invite["id"]})
             c.execute(text("UPDATE auth_invitations SET status = 'accepted', accepted_at = now() "
                            "WHERE id = :i"), {"i": invite["id"]})
         permission_service.invalidate(e)
         return True
-    except Exception:
+    except Exception:  # noqa: BLE001
+        logger.exception("초대 수락 처리 실패 (%s)", email)
         return False
+
+
+def login_block_reason(email: str) -> str:
+    """로그인 거부 사유 코드 — 프론트 LoginPage MESSAGES 키: inactive | expired | not_invited."""
+    try:
+        e = normalize_email(email)
+        acc = _rows("SELECT active FROM accounts WHERE lower(email) = :e AND deleted_at IS NULL", e=e)
+        if acc and not acc[0]["active"]:
+            return "inactive"
+        inv = _rows("SELECT status, expires_at FROM auth_invitations WHERE lower(email) = :e "
+                    "ORDER BY created_at DESC LIMIT 1", e=e)
+        if inv and invitation_state(inv[0], _now()) == "expired":
+            return "expired"
+    except Exception:  # noqa: BLE001
+        logger.exception("로그인 거부 사유 조회 실패 (%s)", email)
+    return "not_invited"

@@ -21,12 +21,6 @@ oauth.register(
 )
 
 
-def is_admin_email(email: str) -> bool:
-    """호환용 — 관리자 = 시스템 마스터 (P11-c)."""
-    from app.services import permission_service
-    return permission_service.is_super(email)
-
-
 def get_current_email(request: Request) -> str:
     # 0) 내부 토큰 헤더 우회 (Swagger·curl·Postman·로컬 개발용)
     internal = os.environ.get("INTERNAL_API_TOKEN", "").strip()

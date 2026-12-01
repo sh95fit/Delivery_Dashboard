@@ -9,6 +9,7 @@ const MESSAGES: Record<string, string> = {
 export default function LoginPage() {
   const [params] = useSearchParams();
   const code = params.get("error");
+  const who = params.get("email");
   const msg = code ? MESSAGES[code] ?? "로그인할 수 없습니다. 관리자에게 문의하세요." : null;
 
   return (
@@ -16,7 +17,16 @@ export default function LoginPage() {
       <div className="login-card">
         <h1 className="login-title">LunchLab 배송 대시보드</h1>
         {msg ? (
-          <p className="error-box">{msg}</p>
+          <>
+            <p className="error-box">{msg}</p>
+            {who && (
+              <p className="login-desc">
+                로그인 시도한 계정: <b>{who}</b>
+                <br />
+                초대 메일을 받은 주소와 다르면 아래 버튼으로 그 주소의 구글 계정을 선택하세요.
+              </p>
+            )}
+          </>
         ) : (
           <p className="login-desc">세션이 없거나 만료되었습니다. 초대받은 구글 계정으로 로그인하세요.</p>
         )}

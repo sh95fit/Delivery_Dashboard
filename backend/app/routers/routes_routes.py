@@ -2,7 +2,8 @@ from datetime import date as date_type
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.auth import get_current_email, is_admin_email
+from app.auth import get_current_email
+from app.deps import require_admin
 from app.services import route_leg_service, routes_service
 
 router = APIRouter(prefix="/routes", tags=["routes"])
@@ -60,9 +61,7 @@ def get_route(target_date: date_type, manager_id: int,
 
 @router.post("/{target_date}/{manager_id}/refresh")
 def refresh_route(target_date: date_type, manager_id: int,
-                  email: str = Depends(get_current_email)):
-    if not is_admin_email(email):
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
+                  email: str = Depends(require_admin)):   # dashboard C (permissions.py)
     try:
         return routes_service.force_refresh(target_date, manager_id)
     except Exception as exc:

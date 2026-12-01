@@ -1,9 +1,9 @@
-"""라우터 공통 (S1-P1). 권한 세트(P11) 전까지 수정은 ADMIN_EMAILS만."""
+"""라우터 공통. 권한 판정: require_admin = 권한셋(permissions.allowed), require_super = 시스템 마스터."""
 import logging
 
 from fastapi import Depends, HTTPException, Request
 
-from app.auth import get_current_email, is_admin_email
+from app.auth import get_current_email
 
 logger = logging.getLogger("api")
 

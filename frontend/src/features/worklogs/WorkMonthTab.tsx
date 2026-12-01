@@ -86,7 +86,7 @@ export default function WorkMonthTab({ month, onMonth, managers, canEdit, onSave
               휴무 일괄 지정
             </Button>
           )}
-          {canEdit && view && <Button size="sm" variant="primary" onClick={() => setExp(true)}>근무표 다운로드</Button>}
+          {view && <Button size="sm" variant="primary" onClick={() => setExp(true)}>근무표 다운로드</Button>}
         </>
       }
       desc={<>

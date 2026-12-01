@@ -6,6 +6,7 @@
 3) can_login: 마스터이거나 perm_of가 있는 사용자만 로그인 허용
 - 60초 캐시 (권한 변경 시 invalidate 호출로 즉시 반영)
 - 테이블 오류 시 예외를 삼키고 '차단'(안전한 기본값)
+- 이메일 비교는 모두 lower() (Step3-9)
 """
 from __future__ import annotations
 
@@ -24,10 +25,10 @@ _SQL_PERM = text("""
     FROM accounts a
     JOIN auth_access_rules r
       ON r.active AND r.deleted_at IS NULL
-     AND r.kind = 'email' AND lower(r.value) = a.email
+     AND r.kind = 'email' AND lower(r.value) = lower(a.email)
     JOIN auth_permission_sets ps
       ON ps.id = r.permission_set_id AND ps.deleted_at IS NULL
-    WHERE a.email = :e
+    WHERE lower(a.email) = :e
       AND a.active AND a.deleted_at IS NULL
       AND a.activated_at IS NOT NULL
     LIMIT 1
@@ -51,7 +52,7 @@ def is_super(email: str) -> bool:
     try:
         with get_dash_engine().connect() as conn:
             r = conn.execute(text("SELECT is_super FROM accounts "
-                                  "WHERE email = :e AND active AND deleted_at IS NULL"),
+                                  "WHERE lower(email) = :e AND active AND deleted_at IS NULL"),
                              {"e": email}).fetchone()
         return bool(r and r[0])
     except Exception:
