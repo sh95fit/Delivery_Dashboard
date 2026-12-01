@@ -24,10 +24,10 @@ function shift(d: string, n: number) {
 }
 const initOf = (it: WorkDayItem) => logToForm(it.log, it.contract, it.off);
 
-type Props = { date: string; onDate: (d: string) => void; managers: ManagerRow[]; canEdit: boolean; reloadKey?: number };
+type Props = { date: string; onDate: (d: string) => void; managers: ManagerRow[]; canEdit: boolean; canDel: boolean; reloadKey?: number };
 type Result = { at: string; saved: number; unchanged: number; warns: Record<string, string[]> };
 
-export default function WorkDayTab({ date, onDate, managers, canEdit, reloadKey = 0 }: Props) {
+export default function WorkDayTab({ date, onDate, managers, canEdit, canDel, reloadKey = 0 }: Props) {
   const [view, setView] = useState<WorkDayView | null>(null);
   const [forms, setForms] = useState<Record<number, LogForm>>({});
   const [loading, setLoading] = useState(true);
@@ -65,7 +65,7 @@ export default function WorkDayTab({ date, onDate, managers, canEdit, reloadKey 
   const dirtyCount = rows.filter((r) => r.dirty).length;
   // 월 표 팝업에서 저장하면 다시 불러옴 (입력 중인 값이 있으면 덮어쓰지 않음)
   useEffect(() => { if (reloadKey && dirtyCount === 0) load(date); }, [reloadKey]);
-  const locked = !canEdit || !view || view.closed || view.future;
+  const delLocked = !canDel || !view || view.closed || view.future;   // 삭제 = D 권한
   const sortedManagers = useMemo(
     () => managers.filter((m) => m.name).sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "", "ko", { numeric: true })),
     [managers],
@@ -231,7 +231,7 @@ export default function WorkDayTab({ date, onDate, managers, canEdit, reloadKey 
                     : it.log ? <Chip tone="ok">저장됨</Chip>
                     : <span className="muted small">{it.workday ? "미입력" : "쉬는 요일"}</span>}
                 </td>
-                <td>{it.log && !locked && <Button size="sm" variant="ghost" disabled={busy} onClick={() => remove(it)}>삭제</Button>}</td>
+                <td>{it.log && !delLocked && <Button size="sm" variant="ghost" disabled={busy} onClick={() => remove(it)}>삭제</Button>}</td>
               </tr>
             );
           })}

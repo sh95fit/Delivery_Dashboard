@@ -11,7 +11,8 @@ import WorkMonthTab from "./WorkMonthTab";
 type Tab = "day" | "month";
 
 export default function WorkLogPage() {
-  const canEdit = useCan("worklogs", "U"); // 편집 권한
+  const canEdit = useCan("worklogs", "U"); // 편집 = 저장·휴무·마감 (PUT/POST, U)
+  const canDel = useCan("worklogs", "D");  // 일일 입력 기록 삭제 = DELETE /worklogs/{id} (D)
   const [sp] = useSearchParams();      // [S3-P2j] 물류비 확인 사항 바로가기 (?tab=month&month= / ?tab=day&date=)
   const qd = sp.get("date") ?? "";
   const qm = sp.get("month") ?? "";
@@ -33,7 +34,7 @@ export default function WorkLogPage() {
       </div>
       {/* 일일 입력은 숨기기만 해서 탭을 오가도 입력 중인 값 유지 */}
       <div hidden={tab !== "day"}>
-        <WorkDayTab date={date} managers={managers} canEdit={canEdit} reloadKey={ver}
+        <WorkDayTab date={date} managers={managers} canEdit={canEdit} canDel={canDel} reloadKey={ver}
           onDate={(d) => { setDate(d); setMonth(d.slice(0, 7)); }} />
       </div>
       {tab === "month" && (
