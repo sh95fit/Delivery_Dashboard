@@ -663,13 +663,13 @@ export default function WorkerEditor({ row, workers, managers, canEdit, canAdd, 
               <h3 className="sub-title">고정 계정 이력 <span className="muted small">조회 · 하루만 바뀌는 경우는 근무 입력에서 일 단위 예외로 처리</span></h3>
               <div className="kv-line">
                 <SaveNote note={note} sec="account" />
-                {canEdit && <Button size="sm" variant="primary" disabled={locked || aMode !== null} onClick={openAccAdd}>+ 계정 변경 추가</Button>}
+                {canAdd && <Button size="sm" variant="primary" disabled={locked || aMode !== null} onClick={openAccAdd}>+ 계정 변경 추가</Button>}
               </div>
             </div>
             {!detail ? <Spinner /> : accounts.length === 0 ? (
               <div className="muted small">배정된 계정이 없습니다. [+ 계정 변경 추가]로 입력하세요.</div>
             ) : (
-              <DataTable columns={["상태", "적용 기간", "계정", "입력자", ...(canEdit ? ["관리"] : [])]}>
+              <DataTable columns={["상태", "적용 기간", "계정", "입력자", ...(canEdit || canDel ? ["관리"] : [])]}>
                 {accounts.map((a, i) => {
                   const p = accPeriods[i];
                   const cls = [a.id === editAccId ? "ed-editing" : "", a.id === hl ? "row-new" : "",
@@ -682,10 +682,10 @@ export default function WorkerEditor({ row, workers, managers, canEdit, canAdd, 
                         ? <><span className="dot" style={{ background: a.manager_color ?? "#9ca3af" }} /> {a.manager_name ?? `#${a.manager_id}`}</>
                         : "계정 없음"}</td>
                       <td className="muted small">{a.created_by ?? "-"}</td>
-                      {canEdit && (
+                      {(canEdit || canDel) && (
                         <td className="ed-nowrap">
-                          <Button size="sm" disabled={locked || aMode !== null} onClick={() => openAccEdit(a)}>수정</Button>{" "}
-                          <Button size="sm" variant="danger" disabled={locked || aMode !== null} onClick={() => delAcc(a)}>삭제</Button>
+                          {canEdit && <Button size="sm" disabled={locked || aMode !== null} onClick={() => openAccEdit(a)}>수정</Button>}{" "}
+                          {canDel && <Button size="sm" variant="danger" disabled={locked || aMode !== null} onClick={() => delAcc(a)}>삭제</Button>}
                         </td>
                       )}
                     </tr>
@@ -695,7 +695,7 @@ export default function WorkerEditor({ row, workers, managers, canEdit, canAdd, 
             )}
           </section>
 
-          {canEdit && aMode && (
+          {aMode && (aMode.kind === "add" ? canAdd : canEdit) && (
             <section className={`ed-form ${aMode.kind === "edit" ? "is-edit" : "is-add"}`}>
               <div className="ed-head">
                 <h3 className="sub-title">
@@ -746,13 +746,13 @@ export default function WorkerEditor({ row, workers, managers, canEdit, canAdd, 
               <h3 className="sub-title">차량 이용 이력 <span className="muted small">시작일부터 다음 이력 전날까지 적용</span></h3>
               <div className="kv-line">
                 <SaveNote note={note} sec="vehicle" />
-                {canEdit && <Button size="sm" variant="primary" disabled={locked || vMode !== null || dOpen} onClick={openVehAdd}>+ 차량 변경 추가</Button>}
+                {canAdd && <Button size="sm" variant="primary" disabled={locked || vMode !== null || dOpen} onClick={openVehAdd}>+ 차량 변경 추가</Button>}
               </div>
             </div>
             {!vdata ? <Spinner /> : vHist.length === 0 ? (
               <div className="muted small">차량 이용 이력이 없습니다. 이력을 넣기 전까지 이 인력의 계정에는 차량비·유류비가 배분되지 않습니다.</div>
             ) : (
-              <DataTable columns={["상태", "적용 기간", "이용 구분", "차량", "메모 · 입력자", ...(canEdit ? ["관리"] : [])]}>
+              <DataTable columns={["상태", "적용 기간", "이용 구분", "차량", "메모 · 입력자", ...(canEdit || canDel ? ["관리"] : [])]}>
                 {vHist.map((h, i) => {
                   const p = vPeriods[i];
                   const cls = [h.id === editVehId ? "ed-editing" : "", h.id === hl ? "row-new" : "",
@@ -764,10 +764,10 @@ export default function WorkerEditor({ row, workers, managers, canEdit, canAdd, 
                       <td>{VEHICLE_MODE_LABEL[h.mode]}</td>
                       <td>{h.plate_no ?? "-"}</td>
                       <td className="small">{h.memo ?? ""}<div className="muted">{h.created_by ?? ""}</div></td>
-                      {canEdit && (
+                      {(canEdit || canDel) && (
                         <td className="ed-nowrap">
-                          <Button size="sm" disabled={locked || vMode !== null || dOpen} onClick={() => openVehEdit(h)}>수정</Button>{" "}
-                          <Button size="sm" variant="danger" disabled={locked || vMode !== null || dOpen} onClick={() => delVeh(h)}>삭제</Button>
+                          {canEdit && <Button size="sm" disabled={locked || vMode !== null || dOpen} onClick={() => openVehEdit(h)}>수정</Button>}{" "}
+                          {canDel && <Button size="sm" variant="danger" disabled={locked || vMode !== null || dOpen} onClick={() => delVeh(h)}>삭제</Button>}
                         </td>
                       )}
                     </tr>
@@ -777,7 +777,7 @@ export default function WorkerEditor({ row, workers, managers, canEdit, canAdd, 
             )}
           </section>
 
-          {canEdit && vMode && (
+          {vMode && (vMode.kind === "add" ? canAdd : canEdit) && (
             <section className={`ed-form ${vMode.kind === "edit" ? "is-edit" : "is-add"}`}>
               <div className="ed-head">
                 <h3 className="sub-title">
@@ -829,19 +829,19 @@ export default function WorkerEditor({ row, workers, managers, canEdit, canAdd, 
           <section className="ed-hist">
             <div className="ed-head">
               <h3 className="sub-title">그날 예외 <span className="muted small">고장·교대 등으로 하루만 다른 차량을 쓴 날 (같은 날 두 사람이 같은 차량을 써도 됨)</span></h3>
-              {canEdit && <Button size="sm" variant="primary" disabled={locked || vMode !== null || dOpen} onClick={openDayAdd}>+ 그날 예외 추가</Button>}
+              {canAdd && <Button size="sm" variant="primary" disabled={locked || vMode !== null || dOpen} onClick={openDayAdd}>+ 그날 예외 추가</Button>}
             </div>
             {!vdata ? <Spinner /> : vDays.length === 0 ? (
               <div className="muted small">그날 예외가 없습니다.</div>
             ) : (
-              <DataTable columns={["날짜", "차량", "사유", "메모 · 입력자", ...(canEdit ? ["관리"] : [])]}>
+              <DataTable columns={["날짜", "차량", "사유", "메모 · 입력자", ...(canDel ? ["관리"] : [])]}>
                 {vDays.map((d) => (
                   <tr key={d.id}>
                     <td className="ed-nowrap">{d.work_date}</td>
                     <td>{d.plate_no ?? "회사 차량 없음"}</td>
                     <td>{DAY_REASON_LABEL[d.reason]}</td>
                     <td className="small">{d.memo ?? ""}<div className="muted">{d.created_by ?? ""}</div></td>
-                    {canEdit && (
+                    {canDel && (
                       <td className="ed-nowrap">
                         <Button size="sm" variant="danger" disabled={locked || vMode !== null || dOpen} onClick={() => delDay(d)}>삭제</Button>
                       </td>
@@ -852,7 +852,7 @@ export default function WorkerEditor({ row, workers, managers, canEdit, canAdd, 
             )}
           </section>
 
-          {canEdit && dOpen && (
+          {canAdd && dOpen && (
             <section className="ed-form is-add">
               <div className="ed-head">
                 <h3 className="sub-title">그날 예외 추가</h3>

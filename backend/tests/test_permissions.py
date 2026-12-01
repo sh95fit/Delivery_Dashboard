@@ -100,3 +100,14 @@ def test_require_admin_routes_map_to_grants():
 def test_is_admin_email_removed():
     import app.auth as auth
     assert not hasattr(auth, "is_admin_email")
+
+
+def test_worker_history_check_is_read():
+    """Step3-12b: 저장 전 확인(check)은 저장하지 않는 미리보기 → R. 실제 저장은 C/U/D 그대로."""
+    from app.permissions import resolve
+    assert resolve("/workers/3/accounts/check", "POST") == ("workers", "R")
+    assert resolve("/api/workers/3/vehicles/check", "POST") == ("workers", "R")
+    assert resolve("/workers/3/accounts", "POST") == ("workers", "C")
+    assert resolve("/workers/accounts/5", "PUT") == ("workers", "U")
+    assert resolve("/workers/vehicles/5", "DELETE") == ("workers", "D")
+    assert resolve("/workers/3/vehicle-days", "POST") == ("workers", "C")

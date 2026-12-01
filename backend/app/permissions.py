@@ -52,6 +52,7 @@ RULES: list[tuple[str, re.Pattern, str | None, str | None]] = [
     ("ANY",  re.compile(r"^/fuel"), "vehicles", None),
     # 인력·담당자 (엑셀 가져오기는 C)
     ("ANY",  re.compile(r"^/workers/import"), "workers", "C"),
+    ("POST", re.compile(r"^/workers/[^/]+/(accounts|vehicles)/check$"), "workers", "R"),   # 저장 전 확인(저장 안 함) = R
     ("ANY",  re.compile(r"^/workers"), "workers", None),
     ("ANY",  re.compile(r"^/managers"), "managers", None),
     # 대시보드 부속 (관제 제외·현황·매출)
