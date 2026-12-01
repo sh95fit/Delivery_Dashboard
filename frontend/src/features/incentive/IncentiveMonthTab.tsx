@@ -10,7 +10,7 @@ import { num, todayKst } from "@/lib/format";
 import IncentiveAccountModal from "./IncentiveAccountModal";
 import { wd } from "./util";
 
-type Props = { month: string; onMonth: (m: string) => void; onPick: (d: string) => void; isAdmin: boolean };
+type Props = { month: string; onMonth: (m: string) => void; onPick: (d: string) => void; canEdit: boolean };
 
 function cellView(c: IncMonthCell, future: boolean): [string, string] {
   if (future) return ["inc-c-future", "예정"];
@@ -20,7 +20,7 @@ function cellView(c: IncMonthCell, future: boolean): [string, string] {
   return ["", num(c.total)];
 }
 
-export default function IncentiveMonthTab({ month, onMonth, onPick, isAdmin }: Props) {
+export default function IncentiveMonthTab({ month, onMonth, onPick, canEdit }: Props) {
   const [view, setView] = useState<IncMonthView | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -120,7 +120,7 @@ export default function IncentiveMonthTab({ month, onMonth, onPick, isAdmin }: P
       {open && opened && view && (
         <IncentiveAccountModal
           key={`${month}-${opened.manager_id}-${open.day ?? 0}`}
-          month={month} lastDay={view.last_day} person={opened} closed={view.closed} isAdmin={isAdmin}
+          month={month} lastDay={view.last_day} person={opened} closed={view.closed} canEdit={canEdit}
           focusDay={open.day} rates={view.rates}
           onClose={() => setOpen(null)}
           onChanged={() => setVer((v) => v + 1)}

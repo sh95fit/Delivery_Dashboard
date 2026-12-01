@@ -24,10 +24,10 @@ function shift(d: string, n: number) {
 }
 const initOf = (it: WorkDayItem) => logToForm(it.log, it.contract, it.off);
 
-type Props = { date: string; onDate: (d: string) => void; managers: ManagerRow[]; isAdmin: boolean; reloadKey?: number };
+type Props = { date: string; onDate: (d: string) => void; managers: ManagerRow[]; canEdit: boolean; reloadKey?: number };
 type Result = { at: string; saved: number; unchanged: number; warns: Record<string, string[]> };
 
-export default function WorkDayTab({ date, onDate, managers, isAdmin, reloadKey = 0 }: Props) {
+export default function WorkDayTab({ date, onDate, managers, canEdit, reloadKey = 0 }: Props) {
   const [view, setView] = useState<WorkDayView | null>(null);
   const [forms, setForms] = useState<Record<number, LogForm>>({});
   const [loading, setLoading] = useState(true);
@@ -65,7 +65,7 @@ export default function WorkDayTab({ date, onDate, managers, isAdmin, reloadKey 
   const dirtyCount = rows.filter((r) => r.dirty).length;
   // 월 표 팝업에서 저장하면 다시 불러옴 (입력 중인 값이 있으면 덮어쓰지 않음)
   useEffect(() => { if (reloadKey && dirtyCount === 0) load(date); }, [reloadKey]);
-  const locked = !isAdmin || !view || view.closed || view.future;
+  const locked = !canEdit || !view || view.closed || view.future;
   const sortedManagers = useMemo(
     () => managers.filter((m) => m.name).sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "", "ko", { numeric: true })),
     [managers],
@@ -128,7 +128,7 @@ export default function WorkDayTab({ date, onDate, managers, isAdmin, reloadKey 
           <input type="date" className="input input-sm" value={date} onChange={(e) => e.target.value && go(e.target.value)} />
           <Button size="sm" onClick={() => go(shift(date, 1))} aria-label="다음날">▶</Button>
           <Button size="sm" onClick={() => go(todayKst())}>오늘</Button>
-          {isAdmin && (
+          {canEdit && (
             <Button size="sm" variant="primary" onClick={save}
               disabled={locked || busy || toSave.length === 0 || blocked.length > 0 || needOut.length > 0}>
               {busy ? "저장 중…" : `${num(toSave.length)}건 저장`}

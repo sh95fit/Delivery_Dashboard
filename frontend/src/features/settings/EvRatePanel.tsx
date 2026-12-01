@@ -14,7 +14,7 @@ import { kstDateTime } from "@/lib/format";
 /* S3-P2g-1 전기차 충전 단가 — 로밍 요금 매트릭스(기후에너지환경부 카드 행) 업로드 · 예상 충전비 기준 설정
    S3-P2g-1d 여러 파일 한 번에 올리기 (최대 5개 · 속도마다 1개 · 하나라도 문제 있으면 전부 저장 안 함) */
 
-type Props = { isAdmin: boolean };
+type Props = { canEdit: boolean };
 type Row = {
   key: string; file: File; b64: string; prev: EvRatePreview | null; error: string;
   speed: EvSpeed | ""; eff: string;
@@ -32,7 +32,7 @@ const toB64 = (f: File) =>
     r.readAsDataURL(f);
   });
 
-export default function EvRatePanel({ isAdmin }: Props) {
+export default function EvRatePanel({ canEdit }: Props) {
   const [sets, setSets] = useState<EvRateSet[] | null>(null);
   const [cfg, setCfg] = useState<EvSettings | null>(null);
   const [speedIn, setSpeedIn] = useState<EvSpeed>("fast50");
@@ -179,7 +179,7 @@ export default function EvRatePanel({ isAdmin }: Props) {
     <>
       <Panel
         title="전기차 충전 단가 (예상 충전비 기준)"
-        right={isAdmin ? <Button size="sm" disabled={busy} onClick={openUpload}>요금 매트릭스 업로드</Button> : undefined}
+        right={canEdit ? <Button size="sm" disabled={busy} onClick={openUpload}>요금 매트릭스 업로드</Button> : undefined}
       >
         {error && !open && <div className="stack"><ErrorBox message={error} /></div>}
         <p className="muted small">
@@ -191,15 +191,15 @@ export default function EvRatePanel({ isAdmin }: Props) {
         {cfg && (
           <div className="row-gap">
             <span className="small">예상 기준</span>
-            <select className="input" value={speedIn} disabled={!isAdmin || busy}
+            <select className="input" value={speedIn} disabled={!canEdit || busy}
               onChange={(e) => setSpeedIn(e.target.value as EvSpeed)}>
               {SPEEDS.map((s) => <option key={s} value={s}>{EV_SPEED_LABEL[s]}</option>)}
             </select>
             <span className="small">기본 전비</span>
-            <input className="input input-sm" inputMode="decimal" value={kmIn} disabled={!isAdmin || busy}
+            <input className="input input-sm" inputMode="decimal" value={kmIn} disabled={!canEdit || busy}
               onChange={(e) => setKmIn(e.target.value)} />
             <span className="small">km/kWh</span>
-            {isAdmin && <Button size="sm" variant="primary" disabled={busy} onClick={saveSettings}>저장</Button>}
+            {canEdit && <Button size="sm" variant="primary" disabled={busy} onClick={saveSettings}>저장</Button>}
             {sets && !has(cfg.ev_speed) && (
               <Chip tone="warn">{EV_SPEED_LABEL[cfg.ev_speed]} 단가 없음 · 다른 속도 단가로 대신 계산</Chip>
             )}
@@ -239,7 +239,7 @@ export default function EvRatePanel({ isAdmin }: Props) {
                   <td>
                     <div className="row-gap">
                       <Button size="sm" disabled={busy} onClick={() => void show(s)}>보기</Button>
-                      {isAdmin && <Button size="sm" variant="danger" disabled={busy} onClick={() => remove(s)}>삭제</Button>}
+                      {canEdit && <Button size="sm" variant="danger" disabled={busy} onClick={() => remove(s)}>삭제</Button>}
                     </div>
                   </td>
                 </tr>
@@ -250,7 +250,7 @@ export default function EvRatePanel({ isAdmin }: Props) {
       </Panel>
 
       <Modal
-        open={isAdmin && open}
+        open={canEdit && open}
         title={`로밍 요금 매트릭스 업로드 (최대 ${MAX_FILES}개)`}
         onClose={() => setOpen(false)}
         footer={

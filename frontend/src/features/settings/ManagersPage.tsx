@@ -33,7 +33,7 @@ export function OpsChip({ r }: { r: ManagerRow }) {
 }
 
 export default function ManagersPage() {
-  const isAdmin = useCan("managers", "U"); // 편집 권한
+  const canEdit = useCan("managers", "U"); // 편집 권한
   const [rows, setRows] = useState<ManagerRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -140,7 +140,7 @@ export default function ManagersPage() {
                   </td>
                   <td>{r.workers.length ? r.workers.join(", ") : <span className="muted">-</span>}</td>
                   <td className="small">{r.memo ?? <span className="muted">-</span>}</td>
-                  <td><Button size="sm" onClick={() => setSel(r.manager_id)}>{isAdmin ? "편집" : "보기"}</Button></td>
+                  <td><Button size="sm" onClick={() => setSel(r.manager_id)}>{canEdit ? "편집" : "보기"}</Button></td>
                 </tr>
               );
             })}
@@ -152,7 +152,7 @@ export default function ManagersPage() {
         <ManagerEditor
           key={selRow.manager_id}
           row={selRow}
-          isAdmin={isAdmin}
+          canEdit={canEdit}
           onChanged={async () => {
             await reload();
             setLastSaved({ id: selRow.manager_id, at: nowHms() });

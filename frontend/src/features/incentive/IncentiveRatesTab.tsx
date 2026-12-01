@@ -88,7 +88,7 @@ function RateEditor({ base, onClose, onSaved }: { base: { id: number | null; set
   );
 }
 
-export default function IncentiveRatesTab({ isAdmin }: { isAdmin: boolean }) {
+export default function IncentiveRatesTab({ canEdit }: { canEdit: boolean }) {
   const [sets, setSets] = useState<RateSet[]>([]);
   const [items, setItems] = useState<ExtraItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -146,7 +146,7 @@ export default function IncentiveRatesTab({ isAdmin }: { isAdmin: boolean }) {
     <>
       {error && <ErrorBox message={error} />}
       <Panel title="인센티브 단가표"
-        right={isAdmin && <Button size="sm" variant="primary" onClick={() => setEditing({ id: null, set: current })}>새 단가표 추가</Button>}
+        right={canEdit && <Button size="sm" variant="primary" onClick={() => setEditing({ id: null, set: current })}>새 단가표 추가</Button>}
         desc="인센티브 = (수량 − 초과 기준) × 수량이 들어간 구간 단가. 마지막 구간 끝값이 있는데 수량이 넘으면 최대 구간 단가를 적용하고 경고를 표시합니다.">
         <div className="inc-rates">
           {sets.map((s) => (
@@ -154,7 +154,7 @@ export default function IncentiveRatesTab({ isAdmin }: { isAdmin: boolean }) {
               <div className="inc-card-h">
                 <span><b>{s.effective_from}</b>부터 {s.current && <Chip tone="ok">현재 적용</Chip>}
                   {s.memo && <span className="inc-ref"> · {s.memo}</span>}</span>
-                {isAdmin && <span className="inc-row">
+                {canEdit && <span className="inc-row">
                   <Button size="sm" onClick={() => setEditing({ id: s.id, set: s })}>수정</Button>
                   <Button size="sm" variant="ghost" onClick={() => remove(s)}>삭제</Button>
                 </span>}
@@ -172,7 +172,7 @@ export default function IncentiveRatesTab({ isAdmin }: { isAdmin: boolean }) {
         </div>
       </Panel>
       <Panel title="특수 수당 품목"
-        right={isAdmin && !iform && <Button size="sm" variant="primary"
+        right={canEdit && !iform && <Button size="sm" variant="primary"
           onClick={() => setIform({ id: null, name: "", mode: "free", unit: "", memo: "" })}>품목 추가</Button>}
         desc="고정 금액 = 기본 단가가 자동으로 채워집니다(그날만 다르면 바꿔서 저장 가능). 수시 입력 = 매번 단가를 입력합니다. 수당은 단가 × 건수로 계산하고, 단가를 바꿔도 이미 입력한 수당은 그대로입니다.">
         <table className="tbl inc-mini">
@@ -185,7 +185,7 @@ export default function IncentiveRatesTab({ isAdmin }: { isAdmin: boolean }) {
                 <td className="num">{i.unit_amount ? `${num(i.unit_amount)}원` : "-"}</td>
                 <td className="inc-ref">{i.memo ?? ""}</td>
                 <td>{i.active ? <Chip tone="ok">사용</Chip> : <Chip>사용 안 함</Chip>}</td>
-                <td className="inc-row">{isAdmin && <>
+                <td className="inc-row">{canEdit && <>
                   <Button size="sm" disabled={!!iform} onClick={() => setIform({ id: i.id, name: i.name,
                     mode: i.unit_amount ? "fixed" : "free", unit: i.unit_amount ? String(i.unit_amount) : "", memo: i.memo ?? "" })}>수정</Button>
                   <Button size="sm" variant="ghost" onClick={() => toggle(i)}>{i.active ? "사용 안 함" : "다시 사용"}</Button>

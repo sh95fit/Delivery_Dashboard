@@ -12,9 +12,9 @@ import { kstDateTime } from "@/lib/format";
 
 /* [S3-P2h-3a] 계정 = 운영 배송 기록 단위. 대시보드 상태·메모만 저장 (급여는 인력 계약 조건, 차량은 인력 차량 이용) */
 
-type Props = { row: ManagerRow; isAdmin: boolean; onChanged: () => Promise<void>; onClose: () => void };
+type Props = { row: ManagerRow; canEdit: boolean; onChanged: () => Promise<void>; onClose: () => void };
 
-export default function ManagerEditor({ row, isAdmin, onChanged, onClose }: Props) {
+export default function ManagerEditor({ row, canEdit, onChanged, onClose }: Props) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<SaveNoteState<"profile"> | null>(null);
@@ -73,7 +73,7 @@ export default function ManagerEditor({ row, isAdmin, onChanged, onClose }: Prop
         <div className="mt"><Chip tone="caution">운영 DB에서 비활성 계정입니다. 대시보드 상태도 비활성으로 바꾸는 것을 권장합니다</Chip></div>
       )}
 
-      {isAdmin ? (
+      {canEdit ? (
         <div className="form-grid mt">
           <label className="field">대시보드 상태
             <select className="input" value={active ? "1" : "0"} onChange={(e) => setActive(e.target.value === "1")}>

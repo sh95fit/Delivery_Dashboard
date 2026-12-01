@@ -11,7 +11,7 @@ import IncentivePeopleTab from "./IncentivePeopleTab";
 type Tab = "day" | "month" | "people" | "rates";
 
 export default function IncentivePage() {
-  const isAdmin = useCan("incentive", "U"); // 편집 권한
+  const canEdit = useCan("incentive", "U"); // 편집 권한
   const [sp] = useSearchParams();      // [S3-P2j] 물류비 확인 사항 바로가기 (?tab=month&month=)
   const qt = sp.get("tab");
   const qd = sp.get("date") ?? "";
@@ -37,17 +37,17 @@ export default function IncentivePage() {
       <div className="seg wl-tabs">
         {tabBtn("day", "일자별 입력")}
         {tabBtn("month", "월 보드")}
-        {isAdmin && tabBtn("people", "담당자별 목록")}
+        {canEdit && tabBtn("people", "담당자별 목록")}
         {tabBtn("rates", "단가표·품목")}
       </div>
       {/* 일자별 입력은 숨기기만 해서 탭을 오가도 입력 중인 값 유지 */}
       <div hidden={tab !== "day"}>
-        <IncentiveDayTab date={date} isAdmin={isAdmin} onDirty={(n) => { dirty.current = n; }}
+        <IncentiveDayTab date={date} canEdit={canEdit} onDirty={(n) => { dirty.current = n; }}
           onDate={(d) => { setDate(d); setMonth(d.slice(0, 7)); }} />
       </div>
-      {tab === "month" && <IncentiveMonthTab month={month} onMonth={setMonth} onPick={pick} isAdmin={isAdmin} />}
-      {tab === "people" && isAdmin && <IncentivePeopleTab month={month} onMonth={setMonth} />}
-      {tab === "rates" && <IncentiveRatesTab isAdmin={isAdmin} />}
+      {tab === "month" && <IncentiveMonthTab month={month} onMonth={setMonth} onPick={pick} canEdit={canEdit} />}
+      {tab === "people" && canEdit && <IncentivePeopleTab month={month} onMonth={setMonth} />}
+      {tab === "rates" && <IncentiveRatesTab canEdit={canEdit} />}
     </PageLayout>
   );
 }

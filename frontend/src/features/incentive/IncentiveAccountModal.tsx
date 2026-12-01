@@ -12,7 +12,7 @@ import IncentiveOwnerModal from "./IncentiveOwnerModal";
 import { STATUS, amt, previewDay, wd } from "./util";
 
 type Props = {
-  month: string; lastDay: number; person: IncMonthPerson; closed: boolean; isAdmin: boolean;
+  month: string; lastDay: number; person: IncMonthPerson; closed: boolean; canEdit: boolean;
   focusDay: number | null;          // 월 보드에서 누른 날짜 (이름으로 열면 null)
   rates: Record<string, Band[]>;    // [S2-P4c-3c] 단가표 id → 고객사 구간 (입력 미리보기)
   onClose: () => void; onChanged: () => void;   // onChanged: 월 보드 다시 불러오기 (창은 유지)
@@ -23,7 +23,7 @@ const MAX = 500;   // 서버 AccountDayItem le=500
 /** [S2-P4c-3] 한 계정의 한 달 고객사 수 입력 (근무표 월 표 한 달 입력과 같은 방식)
  *  [S2-P4c-3b] [상세]로 제외·조정·미지급·특수 수당·담당 변경까지 이 창에서 처리
  *  [S2-P4c-3c] 입력 즉시 데일리·합계·상태 미리보기, [저장하고 닫기] */
-export default function IncentiveAccountModal({ month, lastDay, person, closed, isAdmin, focusDay, rates, onClose, onChanged }: Props) {
+export default function IncentiveAccountModal({ month, lastDay, person, closed, canEdit, focusDay, rates, onClose, onChanged }: Props) {
   const today = todayKst();
   const iso = (d: number) => `${month}-${String(d).padStart(2, "0")}`;
   const days = useMemo(() => Array.from({ length: lastDay }, (_, i) => i + 1)
@@ -42,7 +42,7 @@ export default function IncentiveAccountModal({ month, lastDay, person, closed, 
   const rows = days.map((d) => {
     const c = person.days[String(d)];
     const future = iso(d) > today;
-    const lock = !isAdmin || closed || future || c.stops === 0;
+    const lock = !canEdit || closed || future || c.stops === 0;
     const f = forms[d] ?? str(c.accounts);
     const bad = f !== "" && (!/^\d{1,3}$/.test(f) || Number(f) > MAX);
     const chg = !lock && f !== str(c.accounts);
@@ -143,8 +143,8 @@ export default function IncentiveAccountModal({ month, lastDay, person, closed, 
     onChanged();
   }
   const dRow = detail?.items.find((x) => x.manager_id === person.manager_id) ?? null;
-  const dLocked = !isAdmin || !detail || detail.closed || detail.future;
-  const ownerLocked = !isAdmin || !detail || detail.closed;
+  const dLocked = !canEdit || !detail || detail.closed || detail.future;
+  const ownerLocked = !canEdit || !detail || detail.closed;
   const saveOff = closed || busy || dirty.length === 0 || bad.length > 0;
 
   const pending = rows.filter((r) => !r.future && r.c.stops > 0 && r.c.accounts == null).length;
@@ -158,7 +158,7 @@ export default function IncentiveAccountModal({ month, lastDay, person, closed, 
           {dirty.length > 0 && sumNew !== sumNow && <b className="inc-pv"> → {num(sumNew)}원 (저장 전)</b>}
         </span>
         <Button onClick={() => leave(onClose)}>닫기</Button>
-        {isAdmin && (
+        {canEdit && (
           <>
             <Button onClick={() => save(false)} disabled={saveOff}>
               {busy ? "저장 중…" : `${num(dirty.length)}일 저장 (계속 입력)`}
@@ -175,7 +175,7 @@ export default function IncentiveAccountModal({ month, lastDay, person, closed, 
       {closed && <Chip tone="warn">마감된 달 · 수정 불가 (근무 기록 › 월 표 › 마감 관리에서 해제)</Chip>}
       {bad.length > 0 && <div className="wl-block">고객사 수는 0~{MAX} 숫자로 입력하세요: {bad.map((r) => `${r.d}일`).join(", ")}</div>}
       <div className="bo-tools">
-        {isAdmin && !closed && (
+        {canEdit && !closed && (
           <Button size="sm" variant="ghost" onClick={fill} disabled={empty.length === 0}>
             빈 칸에 주문 고객사 수 채우기 ({num(empty.length)})
           </Button>

@@ -17,12 +17,12 @@ const isoOf = (month: string, d: number) => `${month}-${String(d).padStart(2, "0
 
 type Props = {
   person: WorkMonthPerson; month: string; lastDay: number; focusDay: number | null;
-  closed: boolean; isAdmin: boolean; managers: ManagerRow[];
+  closed: boolean; canEdit: boolean; managers: ManagerRow[];
   onClose: () => void; onSaved: (msg: string) => void;
 };
 
 /** 월 표에서 한 사람의 한 달 근무·휴무 입력 (이름 클릭 = 전체, 날짜 칸 클릭 = 그날로 이동) */
-export default function WorkPersonModal({ person, month, lastDay, focusDay, closed, isAdmin, managers, onClose, onSaved }: Props) {
+export default function WorkPersonModal({ person, month, lastDay, focusDay, closed, canEdit, managers, onClose, onSaved }: Props) {
   const today = todayKst();
   const [y, m] = month.split("-").map(Number);
   const contractOn = (d: number) => spanOn(person.contracts, isoOf(month, d))?.contract ?? null;
@@ -62,7 +62,7 @@ export default function WorkPersonModal({ person, month, lastDay, focusDay, clos
     };
   }), [forms, init, person, lastDay, month, today, missing]);
 
-  const locked = !isAdmin || closed;
+  const locked = !canEdit || closed;
   const multi = person.contracts.filter((s) => s.contract).length > 1;   // 월 중 계약 변경자만 날짜별 지정 칸
   const anyEarly = rows.some((r) => !r.isOff && (earlyAble(r.c, r.f.punch) || r.f.early));   // 조기 출근 체크칸이 있는 달만 출근 칸을 넓힘  
   const saves = rows.filter((r) => r.dirty && !r.isOff && r.f.out !== "");
@@ -200,7 +200,7 @@ export default function WorkPersonModal({ person, month, lastDay, focusDay, clos
       <div className="wp-tools">
         <span className="small">지정 근무: <b>{contractsText || "계약 없음"}</b></span>
         {closed && <Chip tone="warn">마감된 달 · 수정 불가</Chip>}
-        {!isAdmin && <Chip>조회 전용</Chip>}
+        {!canEdit && <Chip>조회 전용</Chip>}
         {!locked && <>
           <Button size="sm" onClick={fillWorkdays}>빈 근무일 → 지정 퇴근 채우기</Button>
           <Button size="sm" variant="ghost" disabled={dirtyCount === 0} onClick={() => setForms(init)}>저장 전 입력 취소</Button>

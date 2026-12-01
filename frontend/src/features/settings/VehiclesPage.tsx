@@ -22,7 +22,7 @@ const TABS: Array<[Tab, string]> = [["list", "차량"], ["period", "기간 비�
 const TAB_KEY = "ll.vehicles.tab";
 
 export default function VehiclesPage() {
-  const isAdmin = useCan("vehicles", "U"); // 편집 권한
+  const canEdit = useCan("vehicles", "U"); // 편집 권한
   const [tab, setTab] = useState<Tab>(() => {
     const v = localStorage.getItem(TAB_KEY);
     return TABS.some(([k]) => k === v) ? (v as Tab) : "list";
@@ -60,12 +60,12 @@ export default function VehiclesPage() {
         <Spinner />
       ) : (
         <>
-          {tab === "list" && <VehicleListTab vehicles={vehicles} managers={managers} isAdmin={isAdmin} onChanged={reload} />}
-          {tab === "period" && <PeriodCostTab vehicles={vehicles} isAdmin={isAdmin} />}
-          {tab === "expense" && <ExpenseTab vehicles={vehicles} isAdmin={isAdmin} />}
-          {tab === "fuel" && <FuelTab vehicles={vehicles} managers={managers} isAdmin={isAdmin} />}
+          {tab === "list" && <VehicleListTab vehicles={vehicles} managers={managers} canEdit={canEdit} onChanged={reload} />}
+          {tab === "period" && <PeriodCostTab vehicles={vehicles} canEdit={canEdit} />}
+          {tab === "expense" && <ExpenseTab vehicles={vehicles} canEdit={canEdit} />}
+          {tab === "fuel" && <FuelTab vehicles={vehicles} managers={managers} canEdit={canEdit} />}
           {tab === "summary" && <CostSummaryTab />}
-          {tab === "assign" && <AssignBoardTab isAdmin={isAdmin} />}   
+          {tab === "assign" && <AssignBoardTab canEdit={canEdit} />}   
         </>
       )}
     </PageLayout>
@@ -75,8 +75,8 @@ export default function VehiclesPage() {
 type VForm = { plate_no: string; model: string; fuel_type: FuelType; eff: string; pdate: string; price: string; memo: string; active: boolean; vat: boolean; disp: string };
 const EMPTY: VForm = { plate_no: "", model: "", fuel_type: "diesel", eff: "", pdate: "", price: "", memo: "", active: true, vat: false, disp: "" };
 
-function VehicleListTab({ vehicles, managers, isAdmin, onChanged }: {
-  vehicles: Vehicle[]; managers: ManagerRow[]; isAdmin: boolean; onChanged: () => Promise<void>;
+function VehicleListTab({ vehicles, managers, canEdit, onChanged }: {
+  vehicles: Vehicle[]; managers: ManagerRow[]; canEdit: boolean; onChanged: () => Promise<void>;
 }) {
   const [editing, setEditing] = useState<number | "new" | null>(null);
   const [f, setF] = useState<VForm>(EMPTY);
@@ -128,12 +128,12 @@ function VehicleListTab({ vehicles, managers, isAdmin, onChanged }: {
 
   return (
     <>
-      <Panel title={`차량 ${vehicles.length}대`} right={isAdmin && <Button size="sm" variant="primary" onClick={() => open()}>차량 추가</Button>}>
+      <Panel title={`차량 ${vehicles.length}대`} right={canEdit && <Button size="sm" variant="primary" onClick={() => open()}>차량 추가</Button>}>
         {error && !editing && <div className="stack"><ErrorBox message={error} /></div>}
         {vehicles.length === 0 ? (
           <div className="muted small">등록된 차량이 없습니다.</div>
         ) : (
-          <DataTable columns={["차량번호", "차종", "연료", "부가세", { label: "공인연비", num: true }, "구매일", { label: "구매가", num: true }, "연결된 인력", "상태", ...(isAdmin ? ["관리"] : [])]}>
+          <DataTable columns={["차량번호", "차종", "연료", "부가세", { label: "공인연비", num: true }, "구매일", { label: "구매가", num: true }, "연결된 인력", "상태", ...(canEdit ? ["관리"] : [])]}>
             {vehicles.map((v) => (
               <tr key={v.id} className={v.active ? undefined : "off"}>
                 <td>{v.plate_no}</td>
@@ -153,7 +153,7 @@ function VehicleListTab({ vehicles, managers, isAdmin, onChanged }: {
                   )}
                 </td>
                 <td>{v.active ? <Chip tone="ok">사용</Chip> : <Chip>{v.disposed_on ? `처분 ${v.disposed_on}` : "중지"}</Chip>}</td>
-                {isAdmin && (
+                {canEdit && (
                   <td>
                     <div className="row-actions">
                       <Button size="sm" onClick={() => open(v)}>편집</Button>
@@ -168,7 +168,7 @@ function VehicleListTab({ vehicles, managers, isAdmin, onChanged }: {
       </Panel>
 
       <Modal
-        open={isAdmin && editing != null}
+        open={canEdit && editing != null}
         title={editing === "new" ? "차량 추가" : "차량 수정"}
         onClose={() => setEditing(null)}
         footer={

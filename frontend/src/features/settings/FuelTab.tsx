@@ -16,7 +16,7 @@ import EvRatePanel from "./EvRatePanel";
 
 /* S3-P1b-2b 유류비 탭 — 주유 기록 입력·월 집계(차량·매니저·일자)·월 마감 */
 
-type Props = { vehicles: Vehicle[]; managers: ManagerRow[]; isAdmin: boolean };
+type Props = { vehicles: Vehicle[]; managers: ManagerRow[]; canEdit: boolean };
 type Form = { vid: string; date: string; total: string; supply: string; vat: string; qty: string; station: string; memo: string };
 
 const thisMonth = () => todayKst().slice(0, 7);
@@ -45,7 +45,7 @@ const kindText = (d: DailyPrices["days"][number]) => {
   return ks.size ? Array.from(ks).join(", ") : "없음";
 };
 
-export default function FuelTab({ vehicles, managers, isAdmin }: Props) {
+export default function FuelTab({ vehicles, managers, canEdit }: Props) {
   const [month, setMonth] = useState(thisMonth());
   const [filter, setFilter] = useState("");
   const [sum, setSum] = useState<FuelSummary | null>(null);
@@ -168,11 +168,11 @@ export default function FuelTab({ vehicles, managers, isAdmin }: Props) {
           <div className="row-gap">
             <input type="month" className="input" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
             {sum && (closed ? <Chip tone="ok">마감 · 확정</Chip> : <Chip tone="warn">미마감 · 예상</Chip>)}
-            {isAdmin && !closed && <Button size="sm" variant="primary" onClick={openAdd}>주유 입력</Button>}
-            {isAdmin && <Button size="sm" disabled={busy} onClick={() => { setError(""); setImporting(true); }}>엑셀 업로드</Button>}
+            {canEdit && !closed && <Button size="sm" variant="primary" onClick={openAdd}>주유 입력</Button>}
+            {canEdit && <Button size="sm" disabled={busy} onClick={() => { setError(""); setImporting(true); }}>엑셀 업로드</Button>}
             <Button size="sm" disabled={busy || !sum?.totals.count} onClick={exportMonth}>엑셀 내보내기</Button>
-            {isAdmin && !closed && <Button size="sm" disabled={busy || !sum?.totals.count} onClick={closeMonth}>월 마감</Button>}
-            {isAdmin && closed && <Button size="sm" variant="danger" disabled={busy} onClick={releaseMonth}>마감 해제</Button>}
+            {canEdit && !closed && <Button size="sm" disabled={busy || !sum?.totals.count} onClick={closeMonth}>월 마감</Button>}
+            {canEdit && closed && <Button size="sm" variant="danger" disabled={busy} onClick={releaseMonth}>마감 해제</Button>}
           </div>
         }
       >
@@ -286,7 +286,7 @@ export default function FuelTab({ vehicles, managers, isAdmin }: Props) {
           <DataTable columns={["일자", "차량", "연료", { label: "수량", num: true }, { label: "단가", num: true },
             { label: "오피넷 단가", num: true }, { label: "차이", num: true },
             { label: "합계", num: true }, { label: "공급가액", num: true }, { label: "부가세", num: true },
-            { label: "비용", num: true }, "주유소", "메모", "입력", ...(isAdmin && !closed ? ["관리"] : [])]}>
+            { label: "비용", num: true }, "주유소", "메모", "입력", ...(canEdit && !closed ? ["관리"] : [])]}>
             {logs.map((r) => (
               <tr key={r.id}>
                 <td>{r.fuel_date}</td>
@@ -306,7 +306,7 @@ export default function FuelTab({ vehicles, managers, isAdmin }: Props) {
                 <td>{r.station ?? ""}</td>
                 <td>{r.memo ?? ""}</td>
                 <td>{r.source === "excel" ? <Chip>엑셀</Chip> : <Chip>직접</Chip>}</td>
-                {isAdmin && !closed && (
+                {canEdit && !closed && (
                   <td><Button size="sm" variant="danger" disabled={busy} onClick={() => remove(r)}>삭제</Button></td>
                 )}
               </tr>
@@ -336,12 +336,12 @@ export default function FuelTab({ vehicles, managers, isAdmin }: Props) {
         </Panel>
       )}
 
-      <EvRatePanel isAdmin={isAdmin} />
+      <EvRatePanel canEdit={canEdit} />
 
       {imports.length > 0 && (
         <Panel title={`엑셀 업로드 기록 ${imports.length}건`}>
           <DataTable columns={["#", "파일", "기간", { label: "남은/저장", num: true }, { label: "합계", num: true },
-            "올린 사람", "상태", ...(isAdmin ? ["관리"] : [])]}>
+            "올린 사람", "상태", ...(canEdit ? ["관리"] : [])]}>
             {imports.map((im) => (
               <tr key={im.id} className={im.undone_at ? "off" : undefined}>
                 <td>{im.id}</td>
@@ -355,7 +355,7 @@ export default function FuelTab({ vehicles, managers, isAdmin }: Props) {
                     ? <Chip title={im.undo_reason ?? ""}>되돌림 · {kstDateTime(im.undone_at)} · {im.undo_reason ?? ""}</Chip>
                     : <Chip tone="ok">반영</Chip>}
                 </td>
-                {isAdmin && (
+                {canEdit && (
                   <td>
                     {!im.undone_at && (
                       <Button size="sm" variant="danger" disabled={busy} onClick={() => undoImport(im)}>되돌리기</Button>
@@ -369,7 +369,7 @@ export default function FuelTab({ vehicles, managers, isAdmin }: Props) {
       )}
 
       <Modal
-        open={isAdmin && adding}
+        open={canEdit && adding}
         title="주유 입력"
         onClose={() => setAdding(false)}
         footer={
@@ -419,7 +419,7 @@ export default function FuelTab({ vehicles, managers, isAdmin }: Props) {
           </label>
         </div>
       </Modal>
-      {isAdmin && importing && (
+      {canEdit && importing && (
         <FuelImport
           onClose={() => setImporting(false)}
           onDone={async (m) => { if (m && m !== month) setMonth(m); else await load(); }}

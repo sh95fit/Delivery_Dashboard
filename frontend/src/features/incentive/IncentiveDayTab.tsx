@@ -16,10 +16,10 @@ import type { ChipTone } from "@/components/ui/Chip";
 const OWNER_SRC: Record<string, [string, ChipTone]> = { chosen: ["지정", "internal"], log: ["근무 기록", "neutral"], fixed: ["고정", "neutral"] };
 
 
-type Props = { date: string; onDate: (d: string) => void; isAdmin: boolean; onDirty?: (n: number) => void };
+type Props = { date: string; onDate: (d: string) => void; canEdit: boolean; onDirty?: (n: number) => void };
 const str = (v: number | null) => (v == null ? "" : String(v));
 
-export default function IncentiveDayTab({ date, onDate, isAdmin, onDirty }: Props) {
+export default function IncentiveDayTab({ date, onDate, canEdit, onDirty }: Props) {
   const [view, setView] = useState<IncDayView | null>(null);
   const [forms, setForms] = useState<Record<number, string>>({});
   const [loading, setLoading] = useState(true);
@@ -65,8 +65,8 @@ export default function IncentiveDayTab({ date, onDate, isAdmin, onDirty }: Prop
   const dirty = rows.filter((r) => r.dirty);
   const bad = dirty.filter((r) => r.bad);
   const warned = rows.filter((r) => r.it.warns.length > 0);
-  const locked = !isAdmin || !view || view.closed || view.future;
-  const ownerLocked = !isAdmin || !view || view.closed;
+  const locked = !canEdit || !view || view.closed || view.future;
+  const ownerLocked = !canEdit || !view || view.closed;
   useEffect(() => { onDirty?.(dirty.length); }, [dirty.length]);
 
   function go(d: string) {
@@ -116,7 +116,7 @@ export default function IncentiveDayTab({ date, onDate, isAdmin, onDirty }: Prop
           <input type="date" className="input input-sm" value={date} onChange={(e) => e.target.value && go(e.target.value)} />
           <Button size="sm" onClick={() => go(shift(date, 1))} aria-label="다음날">▶</Button>
           <Button size="sm" onClick={() => go(todayKst())}>오늘</Button>
-          {isAdmin && (
+          {canEdit && (
             <Button size="sm" variant="primary" onClick={save}
               disabled={locked || busy || dirty.length === 0 || bad.length > 0}>
               {busy ? "저장 중…" : `고객사 수 ${num(dirty.length)}건 저장`}

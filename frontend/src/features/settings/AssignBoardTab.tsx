@@ -52,7 +52,7 @@ function exText(x: BoardExclude): string {
   return `${x.start_date} ~ ${x.end_date ?? "계속"}`;
 }
 
-export default function AssignBoardTab({ isAdmin }: { isAdmin: boolean }) {
+export default function AssignBoardTab({ canEdit }: { canEdit: boolean }) {
   const [month, setMonth] = useState(() => todayKst().slice(0, 7));
   const [data, setData] = useState<AssignBoard | null>(null);
   const [loading, setLoading] = useState(false);
@@ -188,7 +188,7 @@ export default function AssignBoardTab({ isAdmin }: { isAdmin: boolean }) {
       {!loading && data && (
         <Panel
           title={`점검 제외 계정 ${data.excludes.length}건`}
-          right={isAdmin && <Button size="sm" variant="primary" onClick={openForm}>제외 추가</Button>}
+          right={canEdit && <Button size="sm" variant="primary" onClick={openForm}>제외 추가</Button>}
         >
           <p className="small muted mb">
             일부러 담당을 비워 둔 계정(직원식·보류 등)은 고칠 칸 수에서 뺍니다. 표시만 바뀌고 인센티브·물류비 계산은 그대로입니다.
@@ -223,7 +223,7 @@ export default function AssignBoardTab({ isAdmin }: { isAdmin: boolean }) {
           {data.excludes.length === 0 ? (
             <div className="muted small">점검 제외 계정이 없습니다.</div>
           ) : (
-            <DataTable columns={["계정", "사유", "기간", "메모", "등록", ...(isAdmin ? ["관리"] : [])]}>
+            <DataTable columns={["계정", "사유", "기간", "메모", "등록", ...(canEdit ? ["관리"] : [])]}>
               {data.excludes.map((x) => (
                 <tr key={x.id}>
                   <td>{x.name}</td>
@@ -231,7 +231,7 @@ export default function AssignBoardTab({ isAdmin }: { isAdmin: boolean }) {
                   <td>{exText(x)}</td>
                   <td>{x.memo ?? "-"}</td>
                   <td className="small muted">{x.created_by ?? "-"}</td>
-                  {isAdmin && <td><Button size="sm" variant="danger" disabled={busy} onClick={() => removeExclude(x)}>해제</Button></td>}
+                  {canEdit && <td><Button size="sm" variant="danger" disabled={busy} onClick={() => removeExclude(x)}>해제</Button></td>}
                 </tr>
               ))}
             </DataTable>

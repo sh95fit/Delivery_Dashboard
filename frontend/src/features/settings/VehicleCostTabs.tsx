@@ -11,7 +11,7 @@ import Modal from "../../components/ui/Modal";
 
 
 type Vid = number | "";
-type Props = { vehicles: Vehicle[]; isAdmin: boolean };
+type Props = { vehicles: Vehicle[]; canEdit: boolean };
 
 
 const thisMonth = () => todayKst().slice(0, 7);
@@ -65,7 +65,7 @@ function ErrorLine({ error }: { error: string | null }) {
 }
 
 /* ───────── 기간 비용 ───────── */
-export function PeriodCostTab({ vehicles, isAdmin }: Props) {
+export function PeriodCostTab({ vehicles, canEdit }: Props) {
   const [filter, setFilter] = useState<Vid>("");
   const [items, setItems] = useState<PeriodCost[] | null>(null);
 
@@ -110,7 +110,7 @@ export function PeriodCostTab({ vehicles, isAdmin }: Props) {
         right={
           <div className="row-gap">
             <VehicleSelect vehicles={vehicles} value={filter} onChange={setFilter} all />
-            {isAdmin && <Button size="sm" variant="primary" onClick={() => { setError(null); setAdding(true); }}>기간 비용 추가</Button>}
+            {canEdit && <Button size="sm" variant="primary" onClick={() => { setError(null); setAdding(true); }}>기간 비용 추가</Button>}
           </div>
         }
       >
@@ -124,7 +124,7 @@ export function PeriodCostTab({ vehicles, isAdmin }: Props) {
             columns={[
               "차량", "항목", "기간", { label: "일수", num: true },
               { label: "금액", num: true }, { label: "일 환산", num: true }, "메모",
-              ...(isAdmin ? ["관리"] : []),
+              ...(canEdit ? ["관리"] : []),
             ]}
           >
             {items.map((r) => {
@@ -138,7 +138,7 @@ export function PeriodCostTab({ vehicles, isAdmin }: Props) {
                   <td className="num">{won(r.amount)}</td>
                   <td className="num">{won(Math.floor(r.amount / d))}</td>
                   <td>{r.memo ?? ""}</td>
-                  {isAdmin && (
+                  {canEdit && (
                     <td>
                       <Button
                         size="sm" variant="danger" disabled={busy}
@@ -159,7 +159,7 @@ export function PeriodCostTab({ vehicles, isAdmin }: Props) {
       </Panel>
 
       <Modal
-        open={isAdmin && adding}
+        open={canEdit && adding}
         title="기간 비용 추가"
         onClose={() => setAdding(false)}
         footer={
@@ -201,7 +201,7 @@ export function PeriodCostTab({ vehicles, isAdmin }: Props) {
 }
 
 /* ───────── 지출 내역 ───────── */
-export function ExpenseTab({ vehicles, isAdmin }: Props) {
+export function ExpenseTab({ vehicles, canEdit }: Props) {
   const [month, setMonth] = useState(thisMonth());
   const [filter, setFilter] = useState<Vid>("");
   const [items, setItems] = useState<Expense[] | null>(null);
@@ -247,7 +247,7 @@ export function ExpenseTab({ vehicles, isAdmin }: Props) {
           <div className="row-gap">
             <input type="month" className="input" value={month} onChange={(e) => setMonth(e.target.value)} />
             <VehicleSelect vehicles={vehicles} value={filter} onChange={setFilter} all />
-            {isAdmin && <Button size="sm" variant="primary" onClick={() => { setError(null); setAdding(true); }}>지출 추가</Button>}
+            {canEdit && <Button size="sm" variant="primary" onClick={() => { setError(null); setAdding(true); }}>지출 추가</Button>}
           </div>
         }
       >
@@ -260,7 +260,7 @@ export function ExpenseTab({ vehicles, isAdmin }: Props) {
           <DataTable
             columns={[
               "일자", "차량", "항목", { label: "금액", num: true }, "메모", "입력자",
-              ...(isAdmin ? ["관리"] : []),
+              ...(canEdit ? ["관리"] : []),
             ]}
           >
             {items.map((r) => (
@@ -271,7 +271,7 @@ export function ExpenseTab({ vehicles, isAdmin }: Props) {
                 <td className="num">{won(r.amount)}</td>
                 <td>{r.memo ?? ""}</td>
                 <td>{r.created_by ?? "-"}</td>
-                {isAdmin && (
+                {canEdit && (
                   <td>
                     <Button
                       size="sm" variant="danger" disabled={busy}
@@ -289,14 +289,14 @@ export function ExpenseTab({ vehicles, isAdmin }: Props) {
             <tr className="sum">
               <td colSpan={3}>합계</td>
               <td className="num">{won(total)}</td>
-              <td colSpan={isAdmin ? 3 : 2} />
+              <td colSpan={canEdit ? 3 : 2} />
             </tr>
           </DataTable>
         )}
       </Panel>
 
       <Modal
-        open={isAdmin && adding}
+        open={canEdit && adding}
         title="지출 추가"
         onClose={() => setAdding(false)}
         footer={

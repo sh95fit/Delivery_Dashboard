@@ -22,7 +22,7 @@ type View = "active" | "inactive" | "all";
 const VIEWS: Array<[View, string]> = [["active", "활성"], ["inactive", "비활성"], ["all", "전체"]];
 
 export default function WorkersPage() {
-  const isAdmin = useCan("workers", "U");   // 편집 (하위 컴포넌트 prop 이름은 마지막 단계에서 정리)
+  const canEdit = useCan("workers", "U");   // 편집 = PUT /workers (U)
   const canAdd = useCan("workers", "C");    // 인력 추가·일괄 등록 = POST /workers, /workers/import (C)
   const [rows, setRows] = useState<WorkerRow[]>([]);
   const [managers, setManagers] = useState<ManagerRow[]>([]);
@@ -159,7 +159,7 @@ export default function WorkersPage() {
                     )}
                   </td>
                   <td>{r.active ? <Chip tone="ok">활성</Chip> : <Chip>비활성</Chip>}</td>
-                  <td><Button size="sm" onClick={() => setSel(r.id)}>{isAdmin ? "편집" : "보기"}</Button></td>
+                  <td><Button size="sm" onClick={() => setSel(r.id)}>{canEdit ? "편집" : "보기"}</Button></td>
                 </tr>
               );
             })}
@@ -173,7 +173,7 @@ export default function WorkersPage() {
           row={selRow}
           workers={rows}
           managers={managers}
-          isAdmin={isAdmin}
+          canEdit={canEdit}
           justCreated={selRow !== null && created === selRow.id}
           initialTab={linked && sel === linked.id ? linked.tab ?? undefined : undefined}          
           onChanged={async (id, isCreated) => {

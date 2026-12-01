@@ -21,10 +21,10 @@ const WD = "일월화수목금토";
 
 type Props = {
   month: string; onMonth: (m: string) => void;
-  managers: ManagerRow[]; isAdmin: boolean; onSaved: () => void;
+  managers: ManagerRow[]; canEdit: boolean; onSaved: () => void;
 };
 
-export default function WorkMonthTab({ month, onMonth, managers, isAdmin, onSaved }: Props) {
+export default function WorkMonthTab({ month, onMonth, managers, canEdit, onSaved }: Props) {
   const [view, setView] = useState<WorkMonthView | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -47,7 +47,7 @@ export default function WorkMonthTab({ month, onMonth, managers, isAdmin, onSave
     return () => { alive = false; };
   }, [month, ver]);
   useEffect(() => { setNote(""); setEdit(null); setExp(false); setBulk(null); setClosing(false); setCloseNote(""); }, [month]);
-  const canBulk = isAdmin && !!view && !view.closed;
+  const canBulk = canEdit && !!view && !view.closed;
 
   const [y, m] = month.split("-").map(Number);
   const all = view?.people ?? [];
@@ -86,7 +86,7 @@ export default function WorkMonthTab({ month, onMonth, managers, isAdmin, onSave
               휴무 일괄 지정
             </Button>
           )}
-          {isAdmin && view && <Button size="sm" variant="primary" onClick={() => setExp(true)}>근무표 다운로드</Button>}
+          {canEdit && view && <Button size="sm" variant="primary" onClick={() => setExp(true)}>근무표 다운로드</Button>}
         </>
       }
       desc={<>
@@ -223,7 +223,7 @@ export default function WorkMonthTab({ month, onMonth, managers, isAdmin, onSave
         <WorkPersonModal
           key={`${editing.worker_id}-${month}`}
           person={editing} month={month} lastDay={view.last_day} focusDay={edit?.day ?? null}
-          closed={view.closed} isAdmin={isAdmin} managers={managers}
+          closed={view.closed} canEdit={canEdit} managers={managers}
           onClose={() => setEdit(null)}
           onSaved={(msg) => { setEdit(null); if (closing) setCloseNote(msg); else setNote(msg); setVer((v) => v + 1); onSaved(); }}
         />
@@ -240,7 +240,7 @@ export default function WorkMonthTab({ month, onMonth, managers, isAdmin, onSave
         />
       )}
       {closing && view && !editing && (
-        <CloseModal month={month} isAdmin={isAdmin} note={closeNote}
+        <CloseModal month={month} canEdit={canEdit} note={closeNote}
           onClose={() => { setClosing(false); setCloseNote(""); }}
           onJump={(wid, day) => { setCloseNote(""); setEdit({ wid, day }); }}
           onChanged={(msg) => { setClosing(false); setCloseNote(""); setNote(msg); setVer((v) => v + 1); onSaved(); }}

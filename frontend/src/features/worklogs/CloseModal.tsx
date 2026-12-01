@@ -10,7 +10,7 @@ import { errText } from "@/lib/form";
 import { num, won } from "@/lib/format";
 
 type Props = {
-  month: string; isAdmin: boolean;
+  month: string; canEdit: boolean;
   onClose: () => void; onJump: (wid: number, day: number | null) => void; onChanged: (msg: string) => void;
   note?: string;   // 바로가기 입력 창에서 저장하고 돌아왔을 때 결과
 };
@@ -20,7 +20,7 @@ const totText = (t: CloseTotals | null) =>
   t ? `${num(t.people)}명 · ${num(t.days)}일 · 유급 ${hmm(t.paid_min)} · 근무표 지급 ${won(t.sheet_total)}` : "-";
 
 /** 월 표 → 마감 점검 / 마감 / 해제 / 이력. [입력 바로가기] → 그 사람 입력 창 → 저장·닫기 후 이 창으로 돌아와 다시 점검 */
-export default function CloseModal({ month, isAdmin, onClose, onJump, onChanged, note }: Props) {
+export default function CloseModal({ month, canEdit, onClose, onJump, onChanged, note }: Props) {
   const [chk, setChk] = useState<CloseCheck | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -78,12 +78,12 @@ export default function CloseModal({ month, isAdmin, onClose, onJump, onChanged,
       title={<>{y}년 {m}월 마감 관리</>}
       footer={<>
         <Button onClick={onClose}>닫기</Button>
-        {isAdmin && chk && !chk.closed && (
+        {canEdit && chk && !chk.closed && (
           <Button variant="primary" onClick={doClose} disabled={busy || !chk.can_close}>
             {busy ? "처리 중…" : chk.can_close ? `${m}월 마감` : `마감 불가 (차단 ${errs}건)`}
           </Button>
         )}
-        {isAdmin && chk?.closed && (
+        {canEdit && chk?.closed && (
           <Button variant="danger" onClick={doReopen} disabled={busy || reason.trim().length < 2}>
             {busy ? "처리 중…" : "마감 해제"}
           </Button>
@@ -127,13 +127,13 @@ export default function CloseModal({ month, isAdmin, onClose, onJump, onChanged,
             </div>
           )}
 
-          {isAdmin && !chk.closed && (
+          {canEdit && !chk.closed && (
             <div className="cm-form">
               <input className="input input-sm" value={memo} maxLength={200} placeholder="마감 메모 (선택)"
                 onChange={(e) => setMemo(e.target.value)} />
             </div>
           )}
-          {isAdmin && chk.closed && (
+          {canEdit && chk.closed && (
             <div className="cm-form">
               <input className="input input-sm" value={reason} maxLength={200}
                 placeholder="해제 사유 (필수, 예: 10/14 퇴근 오기 수정)" onChange={(e) => setReason(e.target.value)} />
