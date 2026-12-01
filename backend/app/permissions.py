@@ -61,7 +61,7 @@ RULES: list[tuple[str, re.Pattern, str | None, str | None]] = [
     ("GET",  re.compile(r"^/internal-targets/search"), "internal", "C"),
     ("ANY",  re.compile(r"^/internal-targets"), "internal", None),
     # 경로 → 대시보드 권한으로 통합 — 미리보기 = R, 강제 갱신 = C
-    ("POST", re.compile(r"^/routes/[^/]+/refresh"), "dashboard", "C"),
+    ("POST", re.compile(r"^/routes/[^/]+/[^/]+/refresh"), "dashboard", "C"),   # /routes/{날짜}/{매니저}/refresh
     ("POST", re.compile(r"^/routes/.*preview"), "dashboard", "R"),
     ("ANY",  re.compile(r"^/routes"), "dashboard", None),
 ]

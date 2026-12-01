@@ -22,7 +22,9 @@ const TABS: Array<[Tab, string]> = [["list", "차량"], ["period", "기간 비�
 const TAB_KEY = "ll.vehicles.tab";
 
 export default function VehiclesPage() {
-  const canEdit = useCan("vehicles", "U"); // 편집 권한
+  const canEdit = useCan("vehicles", "U"); // 편집 = PUT /vehicles (U)
+  const canAdd = useCan("vehicles", "C");  // 차량 추가 = POST /vehicles (C)
+  const canDel = useCan("vehicles", "D");  // 차량 삭제 = DELETE /vehicles (D)
   const [tab, setTab] = useState<Tab>(() => {
     const v = localStorage.getItem(TAB_KEY);
     return TABS.some(([k]) => k === v) ? (v as Tab) : "list";
@@ -60,7 +62,7 @@ export default function VehiclesPage() {
         <Spinner />
       ) : (
         <>
-          {tab === "list" && <VehicleListTab vehicles={vehicles} managers={managers} canEdit={canEdit} onChanged={reload} />}
+          {tab === "list" && <VehicleListTab vehicles={vehicles} managers={managers} canEdit={canEdit} canAdd={canAdd} canDel={canDel} onChanged={reload} />}
           {tab === "period" && <PeriodCostTab vehicles={vehicles} canEdit={canEdit} />}
           {tab === "expense" && <ExpenseTab vehicles={vehicles} canEdit={canEdit} />}
           {tab === "fuel" && <FuelTab vehicles={vehicles} managers={managers} canEdit={canEdit} />}
@@ -75,8 +77,8 @@ export default function VehiclesPage() {
 type VForm = { plate_no: string; model: string; fuel_type: FuelType; eff: string; pdate: string; price: string; memo: string; active: boolean; vat: boolean; disp: string };
 const EMPTY: VForm = { plate_no: "", model: "", fuel_type: "diesel", eff: "", pdate: "", price: "", memo: "", active: true, vat: false, disp: "" };
 
-function VehicleListTab({ vehicles, managers, canEdit, onChanged }: {
-  vehicles: Vehicle[]; managers: ManagerRow[]; canEdit: boolean; onChanged: () => Promise<void>;
+function VehicleListTab({ vehicles, managers, canEdit, canAdd, canDel, onChanged }: {
+  vehicles: Vehicle[]; managers: ManagerRow[]; canEdit: boolean; canAdd: boolean; canDel: boolean; onChanged: () => Promise<void>;
 }) {
   const [editing, setEditing] = useState<number | "new" | null>(null);
   const [f, setF] = useState<VForm>(EMPTY);
@@ -128,12 +130,12 @@ function VehicleListTab({ vehicles, managers, canEdit, onChanged }: {
 
   return (
     <>
-      <Panel title={`차량 ${vehicles.length}대`} right={canEdit && <Button size="sm" variant="primary" onClick={() => open()}>차량 추가</Button>}>
+      <Panel title={`차량 ${vehicles.length}대`} right={canAdd && <Button size="sm" variant="primary" onClick={() => open()}>차량 추가</Button>}>
         {error && !editing && <div className="stack"><ErrorBox message={error} /></div>}
         {vehicles.length === 0 ? (
           <div className="muted small">등록된 차량이 없습니다.</div>
         ) : (
-          <DataTable columns={["차량번호", "차종", "연료", "부가세", { label: "공인연비", num: true }, "구매일", { label: "구매가", num: true }, "연결된 인력", "상태", ...(canEdit ? ["관리"] : [])]}>
+          <DataTable columns={["차량번호", "차종", "연료", "부가세", { label: "공인연비", num: true }, "구매일", { label: "구매가", num: true }, "연결된 인력", "상태", ...(canEdit || canDel ? ["관리"] : [])]}>
             {vehicles.map((v) => (
               <tr key={v.id} className={v.active ? undefined : "off"}>
                 <td>{v.plate_no}</td>
@@ -153,11 +155,11 @@ function VehicleListTab({ vehicles, managers, canEdit, onChanged }: {
                   )}
                 </td>
                 <td>{v.active ? <Chip tone="ok">사용</Chip> : <Chip>{v.disposed_on ? `처분 ${v.disposed_on}` : "중지"}</Chip>}</td>
-                {canEdit && (
+                {(canEdit || canDel) && (
                   <td>
                     <div className="row-actions">
-                      <Button size="sm" onClick={() => open(v)}>편집</Button>
-                      <Button size="sm" variant="danger" disabled={busy} onClick={() => remove(v)}>삭제</Button>
+                      {canEdit && <Button size="sm" onClick={() => open(v)}>편집</Button>}
+                      {canDel && <Button size="sm" variant="danger" disabled={busy} onClick={() => remove(v)}>삭제</Button>}
                     </div>
                   </td>
                 )}
@@ -168,7 +170,7 @@ function VehicleListTab({ vehicles, managers, canEdit, onChanged }: {
       </Panel>
 
       <Modal
-        open={canEdit && editing != null}
+        open={editing != null && (editing === "new" ? canAdd : canEdit)}
         title={editing === "new" ? "차량 추가" : "차량 수정"}
         onClose={() => setEditing(null)}
         footer={

@@ -219,7 +219,6 @@ export type Grants = Record<string, Partial<Record<CrudOp, boolean>>>;
 
 export interface MeResp {
   email: string;
-  is_admin?: boolean;
   is_super?: boolean;        // 시스템 마스터
   grants?: Grants | null;    // 화면키별 C/R/U/D (백엔드 PAGE_KEYS 기준)
 }

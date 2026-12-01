@@ -82,3 +82,21 @@ def test_grants_crud(monkeypatch):
     assert permissions.allowed("u@a.com", "worklogs", "C") is True
     assert permissions.allowed("u@a.com", "worklogs", "U") is False   # 마감 불가
     assert permissions.allowed("u@a.com", "vehicles", "R") is False
+
+
+def test_require_admin_routes_map_to_grants():
+    # Step3-9: 관제 제외·직원식·경로 갱신 라우터가 require_admin(권한셋 판정)을 쓰므로 매핑이 정확해야 한다
+    assert resolve("/control-excludes", "POST") == ("dashboard", "C")
+    assert resolve("/control-excludes/3", "DELETE") == ("dashboard", "D")
+    assert resolve("/internal-targets/search", "GET") == ("internal", "C")
+    assert resolve("/internal-targets", "POST") == ("internal", "C")
+    assert resolve("/internal-targets/5", "DELETE") == ("internal", "D")
+    assert resolve("/routes/2026-12-01/7/refresh", "POST") == ("dashboard", "C")
+    assert resolve("/vehicles", "POST") == ("vehicles", "C")
+    assert resolve("/vehicles/3", "PUT") == ("vehicles", "U")
+    assert resolve("/vehicles/3", "DELETE") == ("vehicles", "D")
+
+
+def test_is_admin_email_removed():
+    import app.auth as auth
+    assert not hasattr(auth, "is_admin_email")

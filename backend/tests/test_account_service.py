@@ -78,3 +78,21 @@ def test_deactivated_account_not_revived_by_invite():
     acc = {"id": 1, "activated_at": None, "active": False}
     assert svc.decide_activation(acc, _inv(), True, NOW) == "skip"
 
+
+# ── Step3-9 로그인 거부 사유 ──
+def test_block_reason_inactive(monkeypatch):
+    monkeypatch.setattr(svc, "_rows", lambda sql, **p: [{"active": False}] if "FROM accounts" in sql else [])
+    assert svc.login_block_reason("a@b.com") == "inactive"
+
+
+def test_block_reason_expired(monkeypatch):
+    old = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(svc, "_rows", lambda sql, **p: [] if "FROM accounts" in sql
+                        else [{"status": "pending", "expires_at": old}])
+    assert svc.login_block_reason("a@b.com") == "expired"
+
+
+def test_block_reason_default_not_invited(monkeypatch):
+    monkeypatch.setattr(svc, "_rows", lambda sql, **p: [])
+    assert svc.login_block_reason("a@b.com") == "not_invited"
+    assert svc.login_block_reason("형식아님") == "not_invited"
