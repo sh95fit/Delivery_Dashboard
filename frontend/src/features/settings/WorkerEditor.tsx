@@ -30,6 +30,8 @@ type Props = {
   workers: WorkerRow[];
   managers: ManagerRow[];
   canEdit: boolean;
+  canAdd: boolean;   // 새 인력·이력 추가 = POST (C)
+  canDel: boolean;   // 이력 삭제 = DELETE (D)
   justCreated?: boolean;
   initialTab?: string;   // [S3-P2n] ?tab= 바로가기. 모르는 값이면 무시  
   onChanged: (id: number, created?: boolean) => Promise<void>;
@@ -79,7 +81,7 @@ const toForm = (r: WorkerRate | null, from: string, defVat: boolean, memo = ""):
   memo, days: r?.work_days ?? 31,
 });
 
-export default function WorkerEditor({ row, workers, managers, canEdit, justCreated, initialTab, onChanged, onClose }: Props) {
+export default function WorkerEditor({ row, workers, managers, canEdit, canAdd, canDel, justCreated, initialTab, onChanged, onClose }: Props) {
   const isNew = row === null;
   const today = todayKst();
   const [tab, setTab] = useState<Tab>(
@@ -455,7 +457,7 @@ export default function WorkerEditor({ row, workers, managers, canEdit, justCrea
               </Chip>
             </div>
           )}
-          {canEdit ? (
+          {(isNew ? canAdd : canEdit) ? (
             <div className="form-grid">
               <label className="field">이름
                 <input className="input" value={name} maxLength={50} onChange={(e) => setName(e.target.value)} placeholder="예: 홍길동" />
@@ -525,14 +527,14 @@ export default function WorkerEditor({ row, workers, managers, canEdit, justCrea
               <h3 className="sub-title">계약 이력 <span className="muted small">조회 · 시작일부터 다음 이력 전날까지 적용</span></h3>
               <div className="kv-line">
                 <SaveNote note={note} sec="rate" />
-                {canEdit && <Button size="sm" variant="primary" disabled={locked || rMode !== null} onClick={openRateAdd}>+ 새 계약 추가</Button>}
+                {canAdd && <Button size="sm" variant="primary" disabled={locked || rMode !== null} onClick={openRateAdd}>+ 새 계약 추가</Button>}
               </div>
             </div>
             {!detail ? <Spinner /> : rates.length === 0 ? (
               <div className="muted small">입력된 계약 조건이 없습니다. [+ 새 계약 추가]로 입력하세요.</div>
             ) : (
               <DataTable columns={["상태", "적용 기간", "급여", "지정 근무", "초과수당", "부가세",
-                { label: "계약 일 기본급", num: true }, "메모 · 입력자", ...(canEdit ? ["관리"] : [])]}>
+                { label: "계약 일 기본급", num: true }, "메모 · 입력자", ...(canEdit || canDel ? ["관리"] : [])]}>
                 {rates.map((r, i) => {
                   const p = ratePeriods[i];
                   const cls = [r.id === editRateId ? "ed-editing" : "", r.id === hl ? "row-new" : "",
@@ -547,10 +549,10 @@ export default function WorkerEditor({ row, workers, managers, canEdit, justCrea
                       <td>{r.vat_applied ? "포함" : "-"}</td>
                       <td className="num">{r.daily_base != null ? won(r.daily_base) : "-"}</td>
                       <td className="small">{r.memo ?? ""}<div className="muted">{r.created_by ?? ""}</div></td>
-                      {canEdit && (
+                      {(canEdit || canDel) && (
                         <td className="ed-nowrap">
-                          <Button size="sm" disabled={locked || rMode !== null} onClick={() => openRateEdit(r)}>수정</Button>{" "}
-                          <Button size="sm" variant="danger" disabled={locked || rMode !== null} onClick={() => delRate(r)}>삭제</Button>
+                          {canEdit && <Button size="sm" disabled={locked || rMode !== null} onClick={() => openRateEdit(r)}>수정</Button>}{" "}
+                          {canDel && <Button size="sm" variant="danger" disabled={locked || rMode !== null} onClick={() => delRate(r)}>삭제</Button>}
                         </td>
                       )}
                     </tr>
@@ -560,7 +562,7 @@ export default function WorkerEditor({ row, workers, managers, canEdit, justCrea
             )}
           </section>
 
-          {canEdit && rMode && (
+          {rMode && (rMode.kind === "add" ? canAdd : canEdit) && (
             <section className={`ed-form ${rMode.kind === "edit" ? "is-edit" : "is-add"}`}>
               <div className="ed-head">
                 <h3 className="sub-title">
