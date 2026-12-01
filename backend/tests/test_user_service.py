@@ -104,13 +104,19 @@ def test_can_delete_only_inactive_normal_user():
     assert can_delete("me@x.com", False, False, "me@x.com") is False # 본인
     
     
-def test_accepted_without_account_follows_rule_active():
+def test_accepted_without_account_is_hidden():
+    # Step3-11: 수락 후 계정이 삭제되면 '활성·미지정' 유령 행으로 보이지 않게 숨김
     from datetime import datetime
-    from app.services.user_service import user_status
+    from app.services.user_service import build_rows, user_status
     now = datetime(2026, 1, 1)
-    inv = {"status": "accepted", "expires_at": now}
-    assert user_status(None, inv, now, True) == ("active", None)
-    assert user_status(None, inv, now, False) == ("inactive", None)
+    inv = {"email": "a@x.com", "status": "accepted", "expires_at": now, "memo": None}
+    assert user_status(None, inv, now, True) == ("none", None)
+    assert build_rows([], [], [inv], now, "me@x.com") == []
+    rule = {"value": "a@x.com", "active": True, "permission_set_id": 1, "permission_set_name": "열람"}
+    assert build_rows([rule], [], [inv], now, "me@x.com") == []      # 규칙만 다시 생겨도 숨김
+    acc = {"email": "a@x.com", "active": True, "is_super": False, "activated_at": None, "last_login_at": None}
+    assert user_status(acc, inv, now, True) == ("active", None)       # 계정이 있으면 기존 동작 유지
+    assert user_status(acc, inv, now, False) == ("inactive", None)
 
 
 def test_revoked_invite_hidden():

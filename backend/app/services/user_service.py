@@ -51,6 +51,8 @@ def user_status(account: dict | None, invite: dict | None, now: datetime,
     if account and account.get("activated_at"):
         return "active", None
     if invite and invite["status"] == "accepted":
+        if not account:
+            return "none", None       # Step3-11: 수락 후 계정 삭제(소프트) → 목록에서 숨김, 다시 쓰려면 '사용자 추가'
         return ("active" if rule_active else "inactive"), None
     if not invite:
         return "none", None

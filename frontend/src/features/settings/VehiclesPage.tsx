@@ -63,11 +63,11 @@ export default function VehiclesPage() {
       ) : (
         <>
           {tab === "list" && <VehicleListTab vehicles={vehicles} managers={managers} canEdit={canEdit} canAdd={canAdd} canDel={canDel} onChanged={reload} />}
-          {tab === "period" && <PeriodCostTab vehicles={vehicles} canEdit={canEdit} />}
-          {tab === "expense" && <ExpenseTab vehicles={vehicles} canEdit={canEdit} />}
-          {tab === "fuel" && <FuelTab vehicles={vehicles} managers={managers} canEdit={canEdit} />}
+          {tab === "period" && <PeriodCostTab vehicles={vehicles} canAdd={canAdd} canDel={canDel} />}
+          {tab === "expense" && <ExpenseTab vehicles={vehicles} canAdd={canAdd} canDel={canDel} />}
+          {tab === "fuel" && <FuelTab vehicles={vehicles} managers={managers} canAdd={canAdd} canDel={canDel} />}
           {tab === "summary" && <CostSummaryTab />}
-          {tab === "assign" && <AssignBoardTab canEdit={canEdit} />}   
+          {tab === "assign" && <AssignBoardTab canAdd={canAdd} canDel={canDel} />}   
         </>
       )}
     </PageLayout>
