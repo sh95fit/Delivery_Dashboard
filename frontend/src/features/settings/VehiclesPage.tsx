@@ -6,7 +6,7 @@ import Chip from "@/components/ui/Chip";
 import DataTable from "@/components/ui/DataTable";
 import ErrorBox from "@/components/ui/ErrorBox";
 import Spinner from "@/components/ui/Spinner";
-import { useMe } from "@/layouts/shell";
+import { useCan } from "@/layouts/perm";
 import * as api from "@/api/masters";
 import { FUEL_LABEL } from "@/api/masters";
 import type { FuelType, ManagerRow, Vehicle, VehicleInput } from "@/api/masters";
@@ -22,7 +22,7 @@ const TABS: Array<[Tab, string]> = [["list", "차량"], ["period", "기간 비�
 const TAB_KEY = "ll.vehicles.tab";
 
 export default function VehiclesPage() {
-  const isAdmin = Boolean(useMe()?.is_admin);
+  const isAdmin = useCan("vehicles", "U"); // 편집 권한
   const [tab, setTab] = useState<Tab>(() => {
     const v = localStorage.getItem(TAB_KEY);
     return TABS.some(([k]) => k === v) ? (v as Tab) : "list";

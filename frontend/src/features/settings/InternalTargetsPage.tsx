@@ -7,7 +7,7 @@ import Chip from "@/components/ui/Chip";
 import DataTable from "@/components/ui/DataTable";
 import ErrorBox from "@/components/ui/ErrorBox";
 import Spinner from "@/components/ui/Spinner";
-import { useMe } from "@/layouts/shell";
+import { useCan } from "@/layouts/perm";
 import { addInternalTarget, deleteInternalTarget, listInternalTargets, searchInternalTargets } from "@/api/internalTargets";
 import type { InternalTarget, TargetCandidate, TargetKind } from "@/api/internalTargets";
 import { kstDateTime } from "@/lib/format";
@@ -17,7 +17,8 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const targetName = (t: InternalTarget) => t.name ?? t.label ?? `ID ${t.target_id}`;
 
 export default function InternalTargetsPage() {
-  const isAdmin = Boolean(useMe()?.is_admin);
+  const canAdd = useCan("internal", "C");   // 검색·추가 = GET /internal-targets/search, POST (C)
+  const canDel = useCan("internal", "D");   // 해제 = DELETE /internal-targets (D)
   const [items, setItems] = useState<InternalTarget[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -98,7 +99,7 @@ export default function InternalTargetsPage() {
         ) : items.length === 0 ? (
           <div className="muted small">지정된 직원식 대상이 없습니다. 모든 주문이 매출에 포함됩니다.</div>
         ) : (
-          <DataTable columns={["구분", "ID", "이름", "소속 고객사", "메모", "등록", ...(isAdmin ? ["관리"] : [])]}>
+          <DataTable columns={["구분", "ID", "이름", "소속 고객사", "메모", "등록", ...(canDel ? ["관리"] : [])]}>
             {items.map((t) => (
               <tr key={t.id}>
                 <td><Chip tone="internal">{KIND_LABEL[t.kind]}</Chip></td>
@@ -110,7 +111,7 @@ export default function InternalTargetsPage() {
                   {t.created_by ?? "-"}
                   <div className="muted small">{kstDateTime(t.created_at)}</div>
                 </td>
-                {isAdmin && (
+                {canDel && (
                   <td><Button size="sm" variant="danger" disabled={busy} onClick={() => onDelete(t)}>해제</Button></td>
                 )}
               </tr>
@@ -119,7 +120,7 @@ export default function InternalTargetsPage() {
         )}
       </Panel>
 
-      {isAdmin ? (
+      {canAdd ? (
         <Panel title="대상 추가">
           <form onSubmit={onSearch} className="form-row">
             <select className="input" value={kind} onChange={(e) => { setKind(e.target.value as TargetKind); setResults(null); }}>
@@ -158,7 +159,7 @@ export default function InternalTargetsPage() {
             ))}
         </Panel>
       ) : (
-        <Panel><div className="muted small">대상 추가·해제는 관리자만 할 수 있습니다.</div></Panel>
+        <Panel><div className="muted small">대상 추가는 권한이 있는 사용자만 할 수 있습니다.</div></Panel>
       )}
     </PageLayout>
   );

@@ -7,7 +7,7 @@ import DataTable from "@/components/ui/DataTable";
 import ErrorBox from "@/components/ui/ErrorBox";
 import Spinner from "@/components/ui/Spinner";
 import { nowHms } from "@/components/ui/SaveNote";
-import { useMe } from "@/layouts/shell";
+import { useCan } from "@/layouts/perm";
 import { OPS_LABEL, listManagers } from "@/api/masters";
 import type { ManagerRow } from "@/api/masters";
 import { errText } from "@/lib/form";
@@ -33,7 +33,7 @@ export function OpsChip({ r }: { r: ManagerRow }) {
 }
 
 export default function ManagersPage() {
-  const isAdmin = Boolean(useMe()?.is_admin);
+  const isAdmin = useCan("managers", "U"); // 편집 권한
   const [rows, setRows] = useState<ManagerRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");

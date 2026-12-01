@@ -212,7 +212,7 @@ export default function ControlTable({ data, names, selected, onSelect, live, ca
       {sel && (
         <div ref={detailRef} style={{ scrollMarginTop: 72 }}>
           <RouteDetail
-            m={sel} name={nameOf(sel.manager_id)} live={live} canExclude={canExclude} busy={busy} excludes={excludes}
+            m={sel} name={nameOf(sel.manager_id)} live={live} canExclude={canExclude} canRelease={canRelease} busy={busy} excludes={excludes}
             noOf={(id) => noOf(sel.manager_id, id)}
             onClose={() => onSelect(null)} onFocus={onFocusStop} onExclude={exclude} onRelease={release}
           />
@@ -242,8 +242,8 @@ export default function ControlTable({ data, names, selected, onSelect, live, ca
   );
 }
 
-function RouteDetail({ m, name, live, canExclude, busy, excludes, noOf, onClose, onFocus, onExclude, onRelease }: {
-  m: Row; name: string; live: boolean; canExclude: boolean; busy: boolean; excludes: ControlExclude[];
+function RouteDetail({ m, name, live, canExclude, canRelease, busy, excludes, noOf, onClose, onFocus, onExclude, onRelease }: {
+  m: Row; name: string; live: boolean; canExclude: boolean; canRelease: boolean; busy: boolean; excludes: ControlExclude[];
   noOf: (id: string) => number | undefined;
   onClose: () => void; onFocus: (id: string) => void; onExclude: (s: ControlStop) => void; onRelease: (x: ControlExclude) => void;
 }) {
@@ -299,7 +299,7 @@ function RouteDetail({ m, name, live, canExclude, busy, excludes, noOf, onClose,
                   {kind === "cancelled"
                     ? null
                     : kind === "excluded"
-                      ? ex && <Button size="sm" disabled={busy} onClick={() => onRelease(ex)}>해제</Button>
+                      ? ex && canRelease && <Button size="sm" disabled={busy} onClick={() => onRelease(ex)}>해제</Button>
                       : s.address_id != null && <Button size="sm" variant="ghost" disabled={busy} onClick={() => onExclude(s)}>제외</Button>}
                 </td>
               )}

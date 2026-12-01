@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import PageLayout from "@/layouts/PageLayout";
-import { useMe } from "@/layouts/shell";
+import { useCan } from "@/layouts/perm";
 import { todayKst } from "@/lib/format";
 import IncentiveDayTab from "./IncentiveDayTab";
 import IncentiveMonthTab from "./IncentiveMonthTab";
@@ -11,7 +11,7 @@ import IncentivePeopleTab from "./IncentivePeopleTab";
 type Tab = "day" | "month" | "people" | "rates";
 
 export default function IncentivePage() {
-  const isAdmin = Boolean(useMe()?.is_admin);
+  const isAdmin = useCan("incentive", "U"); // 편집 권한
   const [sp] = useSearchParams();      // [S3-P2j] 물류비 확인 사항 바로가기 (?tab=month&month=)
   const qt = sp.get("tab");
   const qd = sp.get("date") ?? "";

@@ -8,7 +8,7 @@ import DataTable from "@/components/ui/DataTable";
 import ErrorBox from "@/components/ui/ErrorBox";
 import Spinner from "@/components/ui/Spinner";
 import { nowHms } from "@/components/ui/SaveNote";
-import { useMe } from "@/layouts/shell";
+import { useCan } from "@/layouts/perm";
 import { listManagers } from "@/api/masters";
 import type { ManagerRow } from "@/api/masters";
 import { INCOME_LABEL, listWorkers, needsName, otText, rateText, workText } from "@/api/workers";
@@ -22,7 +22,8 @@ type View = "active" | "inactive" | "all";
 const VIEWS: Array<[View, string]> = [["active", "활성"], ["inactive", "비활성"], ["all", "전체"]];
 
 export default function WorkersPage() {
-  const isAdmin = Boolean(useMe()?.is_admin);
+  const isAdmin = useCan("workers", "U");   // 편집 (하위 컴포넌트 prop 이름은 마지막 단계에서 정리)
+  const canAdd = useCan("workers", "C");    // 인력 추가·일괄 등록 = POST /workers, /workers/import (C)
   const [rows, setRows] = useState<WorkerRow[]>([]);
   const [managers, setManagers] = useState<ManagerRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -114,8 +115,8 @@ export default function WorkersPage() {
               ))}
             </div>
             <input className="input input-sm" value={q} onChange={(e) => setQ(e.target.value)} placeholder="이름·계정 검색" />
-            {isAdmin && <Button size="sm" onClick={() => setImportOpen(true)}>일괄 등록</Button>}
-            {isAdmin && <Button size="sm" variant="primary" onClick={() => setSel("new")}>인력 추가</Button>}
+            {canAdd && <Button size="sm" onClick={() => setImportOpen(true)}>일괄 등록</Button>}
+            {canAdd && <Button size="sm" variant="primary" onClick={() => setSel("new")}>인력 추가</Button>}
           </>
         }
       >
@@ -125,7 +126,7 @@ export default function WorkersPage() {
             rows.length === 0 ? (
                 <div className="stack">
                   <div className="muted small">등록된 인력이 없습니다. 근무표 엑셀(시급제)과 운영 계정(정규직·개인 계정)에서 한 번에 등록할 수 있습니다.</div>
-                  {isAdmin && <div className="mt"><Button variant="primary" onClick={() => setImportOpen(true)}>일괄 등록 시작</Button></div>}
+                  {canAdd && <div className="mt"><Button variant="primary" onClick={() => setImportOpen(true)}>일괄 등록 시작</Button></div>}
                 </div>
             ) : <div className="muted small">표시할 인력이 없습니다.</div>    
         ) : (

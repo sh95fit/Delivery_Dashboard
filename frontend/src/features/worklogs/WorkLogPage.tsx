@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import PageLayout from "@/layouts/PageLayout";
-import { useMe } from "@/layouts/shell";
+import { useCan } from "@/layouts/perm";
 import { listManagers } from "@/api/masters";
 import type { ManagerRow } from "@/api/masters";
 import { todayKst } from "@/lib/format";
@@ -11,7 +11,7 @@ import WorkMonthTab from "./WorkMonthTab";
 type Tab = "day" | "month";
 
 export default function WorkLogPage() {
-  const isAdmin = Boolean(useMe()?.is_admin);
+  const isAdmin = useCan("worklogs", "U"); // 편집 권한
   const [sp] = useSearchParams();      // [S3-P2j] 물류비 확인 사항 바로가기 (?tab=month&month= / ?tab=day&date=)
   const qd = sp.get("date") ?? "";
   const qm = sp.get("month") ?? "";

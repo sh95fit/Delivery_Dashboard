@@ -8,7 +8,7 @@ import Chip from "@/components/ui/Chip";
 import DataTable from "@/components/ui/DataTable";
 import ErrorBox from "@/components/ui/ErrorBox";
 import Spinner from "@/components/ui/Spinner";
-import { useMe } from "@/layouts/shell";
+import { useCan } from "@/layouts/perm";
 import * as api from "@/api/logistics";
 import type { CostRow, CostView } from "@/api/logistics";
 import { daysIncl, errText } from "@/lib/form";
@@ -146,7 +146,8 @@ function Body({ view, showDays, onShowDays }: { view: CostView; showDays: boolea
 }
 
 export default function LogisticsPage() {
-  const isAdmin = Boolean(useMe()?.is_admin);
+  const canView = useCan("logistics", "R");     // 조회 = GET /logistics (R)
+  const canExport = useCan("logistics", "C");   // 엑셀 내보내기 = GET /logistics/export (C)
   const thisMonth = todayKst().slice(0, 7);
   const [mode, setMode] = useState<Mode>("month");
   const [month, setMonth] = useState(thisMonth);
@@ -163,7 +164,7 @@ export default function LogisticsPage() {
   const [qf, qt] = mode === "month" ? monthRange(month) : range;
 
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!canView) return;
     let alive = true;
     setLoading(true);
     setError("");
@@ -172,7 +173,7 @@ export default function LogisticsPage() {
       .catch((e) => { if (alive) { setView(null); setError(errText(e)); } })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [qf, qt, tick, isAdmin]);
+  }, [qf, qt, tick, canView]);
 
   function applyRange() {
     if (!from || !to || to < from) return setError("종료일이 시작일보다 빠릅니다");
@@ -195,7 +196,7 @@ export default function LogisticsPage() {
     <PageLayout
       title="물류비"
       right={
-        isAdmin && (
+        canView && (
           <div className="row-gap">
             <div className="seg">{segBtn("month", "월")}{segBtn("range", "기간")}</div>
             {mode === "month" ? (
@@ -209,13 +210,13 @@ export default function LogisticsPage() {
                 <Button size="sm" onClick={applyRange}>조회</Button>
               </>
             )}
-            <Button size="sm" disabled={!view || busy || loading} onClick={exportXlsx}>엑셀 내보내기</Button>
+            {canExport && <Button size="sm" disabled={!view || busy || loading} onClick={exportXlsx}>엑셀 내보내기</Button>}
           </div>
         )
       }
     >
-      {!isAdmin ? (
-        <Panel><p className="muted">물류비는 관리자만 볼 수 있습니다.</p></Panel>
+      {!canView ? (
+        <Panel><p className="muted">물류비를 볼 권한이 없습니다. 필요하면 시스템 관리자에게 요청하세요.</p></Panel>
       ) : (
         <>
           {error && <div className="mt"><ErrorBox message={error} /></div>}
