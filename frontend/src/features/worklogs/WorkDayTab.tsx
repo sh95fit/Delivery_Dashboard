@@ -65,6 +65,7 @@ export default function WorkDayTab({ date, onDate, managers, canEdit, canDel, re
   const dirtyCount = rows.filter((r) => r.dirty).length;
   // 월 표 팝업에서 저장하면 다시 불러옴 (입력 중인 값이 있으면 덮어쓰지 않음)
   useEffect(() => { if (reloadKey && dirtyCount === 0) load(date); }, [reloadKey]);
+  const locked = !canEdit || !view || view.closed || view.future;
   const delLocked = !canDel || !view || view.closed || view.future;   // 삭제 = D 권한
   const sortedManagers = useMemo(
     () => managers.filter((m) => m.name).sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "", "ko", { numeric: true })),
