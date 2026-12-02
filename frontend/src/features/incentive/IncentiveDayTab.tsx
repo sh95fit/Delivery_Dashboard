@@ -140,7 +140,7 @@ export default function IncentiveDayTab({ date, onDate, canEdit, onDirty }: Prop
       }
       desc={<>
         제품 수 = 중식 가정식 + 밀(프레시밀·라이트밀) + 파일럿 가정식(2026-12-01부터 자동, 11월까지는 조정으로 반영)을 셉니다.
-        석식은 참고로만 보여주고 집계하지 않습니다. 단, 혼합 배송 고객사(중식·석식을 한 번에 배송) 배송지는 중식·석식 구분 없이 전부 합산합니다(배송지·제품 수 아래 '혼합 배송'으로 표시).
+        석식은 배송지 수·제품 수에서 빼고 참고로만 보여줍니다(배송지 아래 '석식 배송지 제외 N개소', 석식(참고) 칸). 단, 혼합 배송 고객사(중식·석식을 한 번에 배송) 배송지는 중식·석식 구분 없이 전부 합산합니다(배송지·제품 수 아래 '혼합 배송'으로 표시).
         고객사 수(수거 포함)만 입력하고 Enter로 다음 계정으로 넘어가세요. 입력하기 전에는 인센티브가 확정되지 않습니다.
         퀵 발송·다른 매니저 처리 같은 배송지 제외, 제품 수 조정(목록), 미지급, 특수 수당은 [상세]에서 처리합니다.
       </>}
@@ -195,7 +195,7 @@ export default function IncentiveDayTab({ date, onDate, canEdit, onDirty }: Prop
               </td>              
               <td className="num">{num(sOf(it))}
                 {mode === "pay" && it.mixed_stops ? <div className="inc-ref" title="혼합 배송 고객사 배송지 (중식·석식 구분 없이 인센티브 포함)">혼합 배송 {num(it.mixed_stops)}개소</div> : null}
-                {mode !== "mixed" && it.dinner_stops ? <div className="inc-ref" title="일반 석식 배송지 (인센티브 제외)">석식 {num(it.dinner_stops)}</div> : null}
+                {mode !== "mixed" && it.dinner_stops ? <div className="inc-ref" title="일반 석식 배송지 — 위 배송지 수에서 뺐습니다 (인센티브 제외 · 수량은 석식(참고) 칸)">석식 배송지 제외 {num(it.dinner_stops)}개소</div> : null}
               </td>
               <td className="num">{num(gOf(it))}</td>
               <td className="num">{num(mOf(it))}</td>

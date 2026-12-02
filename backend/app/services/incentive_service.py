@@ -80,7 +80,7 @@ _C = "(COALESCE(ac.combined_meal_delivery, 0) = 1)"
 SQL_STOPS_V2 = f"""
 SELECT d.date AS work_date, d.manager_id, d.address_id, MAX(a.name) AS address_name,
        MAX(CASE WHEN {_T} THEN 1 ELSE 0 END) AS inc_target,
-       MAX(CASE WHEN {_C} THEN 1 ELSE 0 END) AS mixed,
+       MAX(CASE WHEN NOT {_T} THEN 1 ELSE 0 END) AS dinner_ref,
        SUM(CASE WHEN ({_T} AND od.product_id IN :gajung) OR ({_C} AND od.product_id IN :d_gajung)
                 THEN od.quantity ELSE 0 END) AS gajung_qty,
        SUM(CASE WHEN ({_T} AND od.product_id IN :fresh) OR ({_C} AND od.product_id IN :d_fresh)
@@ -384,7 +384,7 @@ def _build(s: date, e: date, *, detail: bool) -> dict[tuple[date, int], dict]:
                       include_pilot=d >= meal_rules.INC_V2_FROM)
         # [D1] 일반 석식 배송 = 금액 제외, 참고 수량·배송지 수만
         row["dinner_qty"] += sum(int(st.get("dinner_qty") or 0) for st in ref)
-        row["dinner_stops"] = len(ref)
+        row["dinner_stops"] = len(ref) + sum(1 for st in lst if int(st.get("dinner_ref") or 0))   # [D1-d] 같은 매니저가 중식·석식 함께 맡은 배송지 포함
         row["mixed_stops"] = sum(1 for st in lst if int(st.get("mixed") or 0))
         row["order_accounts"] = sum(int(st.get("order_accounts") or 0) for st in lst)
         row["rate_id"] = rs["id"] if rs else None   # [S2-P4c-3c] 화면 입력 미리보기용 (그날 단가표)

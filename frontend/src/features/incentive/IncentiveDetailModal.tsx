@@ -211,7 +211,7 @@ export default function IncentiveDetailModal({ row, view, locked, onClose, onCha
         </div>
         <div className="inc-ref">
           {!row.pilot_in_total && `파일럿 가정식 ${num(row.pilot_qty)} (합계 미포함 · 11월까지 조정으로 반영) · `}
-          석식(참고·집계 제외) {num(row.dinner_qty)}{row.dinner_stops ? ` · 석식 배송지 ${num(row.dinner_stops)}곳` : ""}
+          석식(참고·집계 제외) {num(row.dinner_qty)}{row.dinner_stops ? ` · 석식 배송지 ${num(row.dinner_stops)}개소 제외` : ""}
           {row.mixed_qty > 0 && ` · 혼합 배송 ${num(row.mixed_stops)}개소 ${num(row.mixed_qty)}개 (석식 ${num(row.mix_qty)} 포함) — 제품 인센 = 혼합 배송 제외분 ${wonOr(row.nomix_product_incentive)} + 혼합 배송분 ${wonOr(row.mixed_product_incentive)}`}
         </div>
         <div className="inc-calc-sum">
