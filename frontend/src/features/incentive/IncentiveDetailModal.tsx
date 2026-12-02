@@ -209,7 +209,11 @@ export default function IncentiveDetailModal({ row, view, locked, onClose, onCha
                 {row.account_unit ? <span className="inc-ref"> (초과분 × {num(row.account_unit)}원)</span> : null}</>}
           <span className="inc-ref"> · 참고: 배송지 {num(row.stops)} · 주문 고객사 {num(row.order_accounts)}</span>
         </div>
-        <div className="inc-ref">참고(집계 제외): 석식 {num(row.dinner_qty)} · 파일럿 가정식 {num(row.pilot_qty)}</div>
+        <div className="inc-ref">
+          {!row.pilot_in_total && `파일럿 가정식 ${num(row.pilot_qty)} (합계 미포함 · 11월까지 조정으로 반영) · `}
+          석식(참고·집계 제외) {num(row.dinner_qty)}{row.dinner_stops ? ` · 석식 배송지 ${num(row.dinner_stops)}곳` : ""}
+          {row.mix_qty > 0 && ` · 혼합 석식 상품 ${num(row.mix_qty)}개 포함 — 제품 인센 = 중식분 ${wonOr(row.lunch_only_product_incentive)} + 혼합 석식분 ${wonOr(row.mix_product_incentive)}`}
+        </div>
         <div className="inc-calc-sum">
           데일리 인센티브 {row.held ? <><s>{wonOr(row.incentive)}</s> 0원 (미지급)</>
             : row.payable == null ? <span className="inc-ref">보류</span> : `${num(row.payable)}원`}
@@ -224,18 +228,22 @@ export default function IncentiveDetailModal({ row, view, locked, onClose, onCha
         <p className="hint">퀵 발송·다른 매니저 처리·미배송처럼 이 매니저가 처리하지 않은 배송지는 [제외]하세요. 그 배송지의 가정식·밀 수량이 전부 빠집니다.</p>
         <table className="tbl inc-mini">
           <thead><tr><th>배송지</th><th className="num">가정식</th><th className="num">프레시</th><th className="num">라이트</th>
-            <th className="num">석식·파일럿</th><th className="num">주문 고객사</th><th>상태</th><th /></tr></thead>
+            <th className="num">파일럿</th><th className="num">석식(참고)</th><th className="num">주문 고객사</th><th>상태</th><th /></tr></thead>
           <tbody>
             {row.stop_list.map((s) => {
               const x = s.exclusion;
               const name = s.address_name ?? `배송지 ${s.address_id}`;
               return (
                 <tr key={s.address_id} className={x ? "excluded" : undefined}>
-                  <td>{name}{s.shared && !x && <Chip tone="caution" title="같은 날 다른 계정에도 배정됨">함께 배정</Chip>}</td>
+                  <td>{name}{s.shared && !x && <Chip tone="caution" title="같은 날 다른 계정에도 배정됨">함께 배정</Chip>}
+                    {s.mixed && <Chip tone="internal" title="혼합 배송 고객사의 석식 배송 — 중식으로 보고 석식 상품을 가정식·밀에 포함 (빼려면 [제외] → 혼합 배송 미포함)">
+                      혼합(석식){s.mix_qty ? ` +${num(s.mix_qty)}` : ""}</Chip>}
+                  </td>
                   <td className="num">{num(s.gajung_qty)}</td>
                   <td className="num">{num(s.fresh_qty)}</td>
                   <td className="num">{num(s.light_qty)}</td>
-                  <td className="num inc-ref">{num(s.dinner_qty)} · {num(s.pilot_qty)}</td>
+                  <td className="num">{num(s.pilot_qty)}</td>
+                  <td className="num inc-ref">{num(s.dinner_qty)}</td>
                   <td className="num">{num(s.order_accounts)}</td>
                   <td className="keep">
                     {x ? <Chip tone="warn" title={`${x.created_by ?? ""} ${x.memo ?? ""}`}>제외 · {x.reason_label}</Chip>
@@ -266,9 +274,13 @@ export default function IncentiveDetailModal({ row, view, locked, onClose, onCha
                 </tr>
               );
             })}
-            {row.stop_list.length === 0 && <tr><td colSpan={8} className="muted small">배정된 배송지가 없습니다.</td></tr>}
+            {row.stop_list.length === 0 && <tr><td colSpan={9} className="muted small">배정된 배송지가 없습니다.</td></tr>}
           </tbody>
         </table>
+        {(row.dinner_list ?? []).length > 0 && (
+          <p className="hint">일반 석식 배송 (인센티브 제외 · 참고): {(row.dinner_list ?? []).map((s) =>
+            `${s.address_name ?? `배송지 ${s.address_id}`} ${num(s.dinner_qty)}`).join(", ")}</p>
+        )}
       </section>
 
       <section className="inc-sec">

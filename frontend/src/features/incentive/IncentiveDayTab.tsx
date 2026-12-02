@@ -6,7 +6,7 @@ import DataTable from "@/components/ui/DataTable";
 import ErrorBox from "@/components/ui/ErrorBox";
 import Spinner from "@/components/ui/Spinner";
 import { getIncDay, saveIncAccounts } from "@/api/incentive";
-import type { IncDayView } from "@/api/incentive";
+import type { IncDayRow, IncDayView } from "@/api/incentive";
 import { errText } from "@/lib/form";
 import { num, todayKst } from "@/lib/format";
 import IncentiveDetailModal from "./IncentiveDetailModal";
@@ -28,6 +28,7 @@ export default function IncentiveDayTab({ date, onDate, canEdit, onDirty }: Prop
   const [note, setNote] = useState("");
   const [openId, setOpenId] = useState<number | null>(null);
   const [ownerId, setOwnerId] = useState<number | null>(null);
+  const [mode, setMode] = useState<"pay" | "lunch" | "mix">("pay");   // [D1] 보기: 지급 기준 / 중식 상품만 / 혼합 석식만
   const refs = useRef<Record<number, HTMLInputElement | null>>({});
   const base = useRef<Record<number, string>>({});
 
@@ -104,6 +105,17 @@ export default function IncentiveDayTab({ date, onDate, canEdit, onDirty }: Prop
   const sum = (k: "stops" | "gajung_qty" | "mil_qty" | "product_total" | "extras" | "total") =>
     rows.reduce((a, r) => a + (r.it[k] ?? 0), 0);
   const openRow = view?.items.find((x) => x.manager_id === openId) ?? null;
+  // [D1] 보기 필터 — 수량·제품 인센만 바뀜. 데일리·합계는 항상 지급 기준
+  const mixOf = (it: IncDayRow, pids: number[]) =>
+    (it.mix_lineups ?? []).filter((x) => pids.includes(x.product_id)).reduce((a, x) => a + x.qty, 0);
+  const pick = (base: number, mix: number) => (mode === "lunch" ? base - mix : mode === "mix" ? mix : base);
+  const gOf = (it: IncDayRow) => pick(it.gajung_qty, mixOf(it, [4]));
+  const mOf = (it: IncDayRow) => pick(it.mil_qty, mixOf(it, [23, 29]));
+  const qtyOf = (it: IncDayRow) =>
+    mode === "lunch" ? it.lunch_only_total : mode === "mix" ? it.mix_qty : it.product_total;
+  const prodAmt = (it: IncDayRow) =>
+    mode === "lunch" ? it.lunch_only_product_incentive : mode === "mix" ? it.mix_product_incentive : it.product_incentive;
+  const tot = (f: (it: IncDayRow) => number | null) => rows.reduce((a, r) => a + (f(r.it) ?? 0), 0);
 
   return (
     <Panel
@@ -125,7 +137,8 @@ export default function IncentiveDayTab({ date, onDate, canEdit, onDirty }: Prop
         </>
       }
       desc={<>
-        제품 수 = 중식 가정식 + 중식 밀(프레시·라이트)을 자동으로 셉니다. 석식·파일럿 가정식은 참고용으로만 보여주고 집계하지 않습니다.
+        제품 수 = 중식 가정식 + 밀(프레시밀·라이트밀) + 파일럿 가정식(2026-12-01부터 자동, 11월까지는 조정으로 반영)을 셉니다.
+        석식은 참고로만 보여주고 집계하지 않습니다. 단, 혼합 배송 고객사는 석식 배송이어도 중식으로 보고 석식 상품까지 합산합니다(제품 수 아래 '혼합 석식'으로 표시).
         고객사 수(수거 포함)만 입력하고 Enter로 다음 계정으로 넘어가세요. 입력하기 전에는 인센티브가 확정되지 않습니다.
         퀵 발송·다른 매니저 처리 같은 배송지 제외, 제품 수 조정(목록), 미지급, 특수 수당은 [상세]에서 처리합니다.
       </>}
@@ -141,6 +154,17 @@ export default function IncentiveDayTab({ date, onDate, canEdit, onDirty }: Prop
         </div>
       )}
       {view && (
+        <div className="inc-row mt">
+          <span className="muted small">보기</span>
+          <select className="input input-sm" value={mode} onChange={(e) => setMode(e.target.value as "pay" | "lunch" | "mix")}>
+            <option value="pay">지급 기준 (혼합 석식 포함)</option>
+            <option value="lunch">중식 상품만</option>
+            <option value="mix">혼합 석식 상품만</option>
+          </select>
+          {mode !== "pay" && <span className="muted small">가정식·밀·제품 수·제품 인센 칸만 바뀝니다. 데일리·합계는 지급 기준입니다 (중식분 + 혼합 석식분 = 실제 제품 인센)</span>}
+        </div>
+      )}
+      {view && (
         <div className="muted small mt">
           지급 예정 합계 {num(view.totals.total)}원 (데일리 인센티브 {num(view.totals.payable)} + 특수 수당 {num(view.totals.extras)})
           {view.totals.need_accounts > 0 && ` · 고객사 수 입력 필요 ${view.totals.need_accounts}곳`}
@@ -153,7 +177,7 @@ export default function IncentiveDayTab({ date, onDate, canEdit, onDirty }: Prop
         <div className="muted small">이 날짜에 배정된 배송이 없습니다.</div>
       ) : (
         <DataTable columns={["계정", "담당", { label: "배송지", num: true }, { label: "가정식", num: true },
-          { label: "밀", num: true }, { label: "석식·파일럿(참고)", num: true }, { label: "제외·조정", num: true },
+          { label: "밀", num: true }, { label: "파일럿", num: true }, { label: "석식(참고)", num: true }, { label: "제외·조정", num: true },
           { label: "제품 수", num: true }, "고객사 수", { label: "제품 인센", num: true },
           { label: "고객사 인센", num: true }, { label: "데일리", num: true }, { label: "특수 수당", num: true },
           { label: "합계", num: true }, "상태", ""]}>
@@ -167,14 +191,22 @@ export default function IncentiveDayTab({ date, onDate, canEdit, onDirty }: Prop
                 ) : it.stops > 0 || it.extras > 0 ? <Chip tone="warn" title={it.owner.why ?? ""}>미확인</Chip> : "-"}
                 {!ownerLocked && <Button size="sm" onClick={() => setOwnerId(it.manager_id)}>변경</Button>}
               </td>              
-              <td className="num">{num(it.stops)}</td>
-              <td className="num">{num(it.gajung_qty)}</td>
-              <td className="num">{num(it.mil_qty)}</td>
-              <td className="num inc-ref" title="석식 · 파일럿 가정식 (집계 제외)">
-                {it.dinner_qty || it.pilot_qty ? `${num(it.dinner_qty)} · ${num(it.pilot_qty)}` : "-"}
+              <td className="num">{num(it.stops)}
+                {it.dinner_stops ? <div className="inc-ref" title="일반 석식 배송지 (인센티브 제외)">석식 {num(it.dinner_stops)}</div> : null}
               </td>
+              <td className="num">{num(gOf(it))}</td>
+              <td className="num">{num(mOf(it))}</td>
+              <td className={`num${it.pilot_in_total ? "" : " inc-ref"}`}
+                title={it.pilot_in_total ? "제품 수에 포함" : "합계 미포함 (11월까지는 조정으로 반영)"}>
+                {mode === "mix" || !it.pilot_qty ? "-" : num(it.pilot_qty)}
+              </td>
+              <td className="num inc-ref" title="일반 석식 배송 상품 (집계 제외)">{it.dinner_qty ? num(it.dinner_qty) : "-"}</td>
               <td className="num">{adjText(it)}</td>
-              <td className="num"><b>{num(it.product_total)}</b></td>
+              <td className="num"><b>{num(qtyOf(it))}</b>
+                {mode === "pay" && it.mix_qty > 0 && (
+                  <div className="inc-ref" title="혼합 배송 고객사 석식 상품 (가정식·밀에 포함)">혼합 석식 +{num(it.mix_qty)}</div>
+                )}
+              </td>
               <td>
                 {it.stops > 0 ? (
                   <>
@@ -187,7 +219,7 @@ export default function IncentiveDayTab({ date, onDate, canEdit, onDirty }: Prop
                   </>
                 ) : <span className="muted small">배송 없음</span>}
               </td>
-              <td className="num">{amt(it.product_incentive)}</td>
+              <td className="num">{amt(prodAmt(it))}</td>
               <td className="num">{pv ? <span className="inc-pv" title="저장 전 미리보기">{amt(pv.account)}</span> : amt(it.account_incentive)}</td>
               <td className="num">
                 {it.held ? <span className="inc-held"><s>{amt(it.incentive)}</s> 0</span>
@@ -207,10 +239,12 @@ export default function IncentiveDayTab({ date, onDate, canEdit, onDirty }: Prop
           <tr className="inc-total">
             <td>합계</td><td />
             <td className="num">{num(sum("stops"))}</td>
-            <td className="num">{num(sum("gajung_qty"))}</td>
-            <td className="num">{num(sum("mil_qty"))}</td>
-            <td /><td />
-            <td className="num">{num(sum("product_total"))}</td>
+            <td className="num">{num(tot(gOf))}</td>
+            <td className="num">{num(tot(mOf))}</td>
+            <td className="num">{mode === "mix" ? "-" : num(tot((x) => x.pilot_qty))}</td>
+            <td className="num inc-ref">{num(tot((x) => x.dinner_qty))}</td>
+            <td />
+            <td className="num">{num(tot(qtyOf))}</td>
             <td /><td /><td />
             <td className="num">{num(view?.totals.payable)}</td>
             <td className="num">{num(sum("extras"))}</td>

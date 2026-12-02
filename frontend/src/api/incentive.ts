@@ -1,7 +1,7 @@
 import { del, http, post, put } from "./client";
 
 export type IncStatus = "ok" | "held" | "need_accounts" | "no_rate";
-export type ExcludeReason = "quick" | "other_manager" | "not_delivered" | "other";
+export type ExcludeReason = "quick" | "other_manager" | "not_delivered" | "mixed_skip" | "other";
 export type BandKind = "product" | "account";
 export interface Band { start: number; end: number | null; amount: number }
 export interface RateSet {
@@ -26,12 +26,17 @@ export interface AdjInfo { value: number; reason: string | null; created_by: str
 export interface IncStop {
   address_id: number; address_name: string | null; gajung_qty: number; fresh_qty: number; light_qty: number;
   mil_qty: number; dinner_qty: number; pilot_qty: number; order_accounts: number; shared: boolean;
+  mix_qty: number; mixed: boolean;   // [D1] 혼합 배송(석식) · 합계에 포함된 석식 상품 수량
   exclusion: Exclusion | null;
 }
 export interface IncDayRow {
   manager_id: number; manager_name: string; color: string | null;
   stops: number; gajung_qty: number; fresh_qty: number; light_qty: number; mil_qty: number;
   dinner_qty: number; pilot_qty: number;
+  // [D1] 파일럿 합산 여부 · 혼합 석식 상품 · 보기 필터 값 (지급 금액은 product_incentive/payable)
+  pilot_in_total: boolean; mix_qty: number; mix_lineups: Array<{ product_id: number; qty: number }>;
+  lunch_only_total: number; lunch_only_product_incentive: number | null; mix_product_incentive: number | null;
+  dinner_stops: number; mixed_stops: number; dinner_list?: IncStop[];
   auto_qty: number; excluded_qty: number; adj_total: number; delta: number; lineups: IncLineup[];
   product_total: number; accounts: number | null;
   product_incentive: number | null; product_unit: number | null;
