@@ -704,3 +704,6 @@ tr.wl-dirty td { background: #fffbeb; }
 .login-desc { margin: 0 0 24px; color: var(--muted); }
 .login-card .error-box { margin: 0 0 24px; text-align: center; word-break: keep-all; }
 .login-btn { display: inline-flex; justify-content: center; width: 100%; height: 42px; align-items: center; text-decoration: none; }
+/* [D1-e] 인센티브 숫자 칸 아래 설명 줄: 칸 폭을 넓히지 않고 줄바꿈 */
+.tbl td.num .inc-sub { white-space: normal; word-break: keep-all; max-width: 8em; margin-left: auto; line-height: 1.3; font-size: var(--fs-xs); }
+.inc-row { flex-wrap: wrap; }

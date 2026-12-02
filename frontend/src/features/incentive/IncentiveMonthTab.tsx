@@ -102,7 +102,7 @@ export default function IncentiveMonthTab({ month, onMonth, onPick, canEdit }: P
                     const [cls, label] = cellView(c, iso(d) > today);
                     return (
                       <td key={d} className={`cell ${cls}`} onClick={() => setOpen({ mid: p.manager_id, day: d })}
-                        title={`제품 ${num(c.product_total)} · 고객사 ${c.accounts ?? "미입력"} · 특수 수당 ${num(c.extras)}원${c.warn ? " · ⚠ 확인 필요" : ""}`}>
+                      title={`배송지 ${num(c.stops)} · 제품 ${num(c.product_total)}${(c as typeof c & { mixed_stops?: number }).mixed_stops ? ` (혼합 배송 ${num((c as typeof c & { mixed_stops?: number }).mixed_stops)}개소 포함)` : ""}${(c as typeof c & { dinner_stops?: number }).dinner_stops ? ` · 석식 배송지 제외 ${num((c as typeof c & { dinner_stops?: number }).dinner_stops)}개소` : ""} · 고객사 ${c.accounts ?? "미입력"} · 특수 수당 ${num(c.extras)}원${c.warn ? " · ⚠ 확인 필요" : ""}`}>
                         <span className="inc-cv">{label}{c.extras > 0 && <i className="inc-dot" />}{c.warn && <em className="inc-cw">⚠</em>}</span>
                       </td>
                     );

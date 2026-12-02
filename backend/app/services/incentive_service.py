@@ -80,6 +80,7 @@ _C = "(COALESCE(ac.combined_meal_delivery, 0) = 1)"
 SQL_STOPS_V2 = f"""
 SELECT d.date AS work_date, d.manager_id, d.address_id, MAX(a.name) AS address_name,
        MAX(CASE WHEN {_T} THEN 1 ELSE 0 END) AS inc_target,
+       MAX(CASE WHEN {_C} THEN 1 ELSE 0 END) AS mixed,
        MAX(CASE WHEN NOT {_T} THEN 1 ELSE 0 END) AS dinner_ref,
        SUM(CASE WHEN ({_T} AND od.product_id IN :gajung) OR ({_C} AND od.product_id IN :d_gajung)
                 THEN od.quantity ELSE 0 END) AS gajung_qty,
@@ -459,7 +460,7 @@ def month_board(month: date) -> dict:
             "incentive": 0, "extras": 0, "total": 0, "work_days": 0, "held_days": 0, "pending_days": 0, "warn_days": 0}})
         p["days"][str(d.day)] = {k: r[k] for k in ("payable", "extras", "total", "status", "product_total",
                                                    "accounts", "stops", "order_accounts",
-                                                   "product_incentive", "held", "rate_id")} | {
+                                                   "product_incentive", "held", "rate_id")} | {k: int(r.get(k) or 0) for k in ("dinner_stops", "mixed_stops", "mixed_qty", "mix_qty")} | {
             "warn": bool(r["warns"]), "warns": r["warns"]}   # [S2-P4c-3] 계정별 한 달 입력 창 참고값
         sm = p["sum"]
         sm["incentive"] += r["payable"] or 0

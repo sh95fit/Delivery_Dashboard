@@ -19,6 +19,7 @@ type Props = {
 };
 const str = (v: number | null) => (v == null ? "" : String(v));
 const MAX = 500;   // 서버 AccountDayItem le=500
+type CellX = { dinner_stops?: number; mixed_stops?: number; mixed_qty?: number; mix_qty?: number };   // [D1-e] 지급 기준 참고
 
 /** [S2-P4c-3] 한 계정의 한 달 고객사 수 입력 (근무표 월 표 한 달 입력과 같은 방식)
  *  [S2-P4c-3b] [상세]로 제외·조정·미지급·특수 수당·담당 변경까지 이 창에서 처리
@@ -201,11 +202,17 @@ export default function IncentiveAccountModal({ month, lastDay, person, closed, 
             {rows.map((r, i) => {
               const cls = [r.c.stops === 0 || r.future ? "off" : "", r.d === focusDay ? "ia-focus" : ""].filter(Boolean).join(" ");
               const st = r.pv ? r.pv.status : r.c.status;
+              const x = r.c as typeof r.c & CellX;              
               return (
                 <tr key={r.d} className={cls || undefined} ref={(el) => { rowRefs.current[r.d] = el; }}>
                   <td>{r.d}일 ({wd(iso(r.d))})</td>
-                  <td className="num">{num(r.c.stops)}</td>
-                  <td className="num">{num(r.c.product_total)}</td>
+                  <td className="num">{num(r.c.stops)}
+                    {x.mixed_stops ? <div className="inc-ref inc-sub">혼합 배송 {num(x.mixed_stops)}개소</div> : null}
+                    {x.dinner_stops ? <div className="inc-ref inc-sub">석식 배송지 제외 {num(x.dinner_stops)}개소</div> : null}
+                  </td>
+                  <td className="num">{num(r.c.product_total)}
+                    {x.mixed_qty ? <div className="inc-ref inc-sub">혼합 배송 {num(x.mixed_qty)}{x.mix_qty ? ` (석식 ${num(x.mix_qty)} 포함)` : ""}</div> : null}
+                  </td>
                   <td className="num inc-ref">{num(r.c.order_accounts)}</td>
                   <td>
                     {r.c.stops > 0 ? (
