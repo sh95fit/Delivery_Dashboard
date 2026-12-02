@@ -131,16 +131,18 @@ def test_pilot_total_only_from_v2():
     assert day_row(s, {1: {}}, [], 40, RATE, False, 0, include_pilot=True)["product_total"] == 0
 
 
-def test_mixed_dinner_split_sums_to_total():
-    """D1: 혼합 석식 상품은 합계에 포함, 보기용 중식분 + 석식분 = 실제 제품 인센티브"""
-    s = [{"address_id": 1, "gajung_qty": 318, "fresh_qty": 4, "light_qty": 0, "mix_gajung_qty": 18}]
+def test_mixed_delivery_split_sums_to_total():
+    """[D1-c] 혼합 배송 배송지는 합계에 포함, 보기용 혼합 배송 제외분 + 혼합 배송분 = 실제 제품 인센티브"""
+    s = [{"address_id": 1, "gajung_qty": 18, "fresh_qty": 4, "light_qty": 0, "mix_gajung_qty": 18, "mixed": 1},
+         {"address_id": 2, "gajung_qty": 300, "fresh_qty": 0, "light_qty": 0}]
     r = day_row(s, {}, [], 40, RATE, False, 0, include_pilot=True)
-    assert r["product_total"] == 322 and r["mix_qty"] == 18 and r["lunch_only_total"] == 304
+    assert r["product_total"] == 322 and r["mixed_qty"] == 22 and r["mix_qty"] == 18 and r["nomix_total"] == 300
     assert r["product_incentive"] == 1_100
-    assert r["lunch_only_product_incentive"] == 200
-    assert r["mix_product_incentive"] == 900
+    assert r["nomix_product_incentive"] == 0
+    assert r["mixed_product_incentive"] == 1_100
     ex = day_row(s, {1: {}}, [], 40, RATE, False, 0, include_pilot=True)
-    assert ex["mix_qty"] == 0 and ex["product_total"] == 0
+    assert ex["mixed_qty"] == 0 and ex["mix_qty"] == 0 and ex["product_total"] == 300
+    assert ex["nomix_product_incentive"] + ex["mixed_product_incentive"] == ex["product_incentive"]
 
 
 def test_mixed_delivery_by_address():
