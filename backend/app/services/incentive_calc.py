@@ -16,6 +16,14 @@ KIND_LABEL = {"product": "제품 수", "account": "고객사 수"}
 OVER_MAX_MSG = "해당 구간에 지정된 단가가 없어 최대 구간 단가를 적용합니다"
 # 조정 가능한 라인업 = 집계 대상만. product_id → (배송지 수량 키, 표시명)
 ADJ_LINEUPS = {4: ("gajung_qty", "가정식"), 23: ("fresh_qty", "프레시밀"), 29: ("light_qty", "라이트밀")}
+# [D1] 파일럿 가정식 — 2026-12-01부터 제품 수 합산 (meal_rules.INC_V2_FROM). 이전은 표시만
+PILOT_LINEUP = {21: ("pilot_qty", "파일럿 가정식")}
+# [D1] 라인업 수량에 이미 포함된 혼합 배송 석식 상품 수량 키
+MIX_KEYS = {4: "mix_gajung_qty", 23: "mix_fresh_qty", 29: "mix_light_qty"}
+
+
+def lineups_for(include_pilot: bool) -> dict:
+    return {**ADJ_LINEUPS, **PILOT_LINEUP} if include_pilot else dict(ADJ_LINEUPS)
 
 
 def check_bands(kind: str, bands: list[dict]) -> list[dict]:
@@ -68,9 +76,9 @@ def band_pay(q: int, bands: list[dict]) -> dict:
     return {"amount": (q - th) * last["amount"], "excess": q - th, "unit": last["amount"], "over_max": True}
 
 
-def _lineup_qty(s: dict) -> dict[int, int]:
+def _lineup_qty(s: dict, lineups: dict) -> dict[int, int]:
     """배송지 한 곳의 라인업별 수량. 프레시·라이트 구분이 없으면(이전 형식) mil_qty를 프레시 칸에 둔다."""
-    out = {pid: int(s.get(key) or 0) for pid, (key, _) in ADJ_LINEUPS.items()}
+    out = {pid: int(s.get(key) or 0) for pid, (key, _) in lineups.items()}
     if s.get("fresh_qty") is None and s.get("light_qty") is None:
         out[23] = int(s.get("mil_qty") or 0)
     return out
@@ -78,31 +86,39 @@ def _lineup_qty(s: dict) -> dict[int, int]:
 
 def day_row(stops: list[dict], excluded: dict, adjs: list[dict], accounts: int | None,
             rate: dict | None, held: bool, extras_total: int,
-            shared: set | frozenset = frozenset()) -> dict:
+            shared: set | frozenset = frozenset(), *, include_pilot: bool = False) -> dict:
     """계정 하루 계산.
-    stops: [{"address_id", "gajung_qty", "fresh_qty", "light_qty", "dinner_qty", "pilot_qty"}]
-    excluded: {address_id: 제외 기록}   adjs: [{"product_id": 4|23|29|None, "qty": ±n}] (None = 제품 총량)
+    stops: [{"address_id", "gajung_qty", "fresh_qty", "light_qty", "pilot_qty", "dinner_qty",
+             "mix_gajung_qty", "mix_fresh_qty", "mix_light_qty"}]
+           mix_* = 라인업 수량에 이미 포함된 혼합 배송 고객사의 석식 상품 (D1)
+    excluded: {address_id: 제외 기록}   adjs: [{"product_id": 4|23|29|21|None, "qty": ±n}] (None = 제품 총량)
     accounts: 입력한 고객사 수(None = 미입력)   rate: {"product": 구간, "account": 구간} 또는 None
-    shared: 그날 '제외하지 않은' 계정 2곳 이상에 배정된 배송지 id"""
-    auto_by = {pid: 0 for pid in ADJ_LINEUPS}
-    excl_by = {pid: 0 for pid in ADJ_LINEUPS}
+    shared: 그날 '제외하지 않은' 계정 2곳 이상에 배정된 배송지 id
+    include_pilot: [D1] True(2026-12-01~) = 파일럿 가정식 합산. False = 표시만 (이전 금액 보존)"""
+    lu = lineups_for(include_pilot)
+    auto_by = {pid: 0 for pid in lu}
+    excl_by = {pid: 0 for pid in lu}
+    mix_by = {pid: 0 for pid in MIX_KEYS}
     dinner = pilot = 0
     here: set[int] = set()
     shared_left = False
     for s in stops:
         aid = int(s["address_id"])
         here.add(aid)
-        for pid, v in _lineup_qty(s).items():
+        for pid, v in _lineup_qty(s, lu).items():
             auto_by[pid] += v
             if aid in excluded:
                 excl_by[pid] += v
+        if aid not in excluded:
+            for pid, key in MIX_KEYS.items():
+                mix_by[pid] += int(s.get(key) or 0)
         dinner += int(s.get("dinner_qty") or 0)
         pilot += int(s.get("pilot_qty") or 0)
         if aid not in excluded and aid in shared:
             shared_left = True
 
     warns: list[str] = []
-    adj_by = {pid: 0 for pid in ADJ_LINEUPS}
+    adj_by = {pid: 0 for pid in lu}
     adj_total = 0
     for a in adjs or []:
         pid, v = a.get("product_id"), int(a.get("qty") or 0)
@@ -121,7 +137,7 @@ def day_row(stops: list[dict], excluded: dict, adjs: list[dict], accounts: int |
         warns.append("다른 계정과 함께 배정된 배송지가 있습니다 — 실제로 처리하지 않은 계정에서 배송지를 제외하세요")
 
     lineups = []
-    for pid, (_, label) in ADJ_LINEUPS.items():
+    for pid, (_, label) in lu.items():
         final = auto_by[pid] - excl_by[pid] + adj_by[pid]
         lineups.append({"product_id": pid, "label": label, "auto": auto_by[pid],
                         "excluded": excl_by[pid], "adjust": adj_by[pid], "final": final})
@@ -135,12 +151,16 @@ def day_row(stops: list[dict], excluded: dict, adjs: list[dict], accounts: int |
     product_total = max(0, raw)
     if raw < 0:
         warns.append("조정 후 제품 수가 0보다 작아 0으로 계산했습니다")
+    mix_qty = sum(mix_by.values())
+    lunch_total = max(0, raw - mix_qty)     # [D1] 혼합 석식 상품을 뺀 제품 수 (보기 전용)
 
     need_accounts = accounts is None and bool(stops)      # 배송이 없는 날(특수 수당만)은 입력 불필요
     has_rate = bool(rate and rate.get("product") and rate.get("account"))
     prod = acc = None
+    lunch_prod = None
     if has_rate:
         prod = band_pay(product_total, rate["product"])
+        lunch_prod = band_pay(lunch_total, rate["product"])["amount"]
         if prod["over_max"]:
             warns.append(f"제품 수 {product_total} — {OVER_MAX_MSG} ({prod['unit']:,}원)")
         if not need_accounts:
@@ -173,7 +193,15 @@ def day_row(stops: list[dict], excluded: dict, adjs: list[dict], accounts: int |
         "incentive": incentive, "held": held, "payable": payable,
         "extras": extras_total, "total": (payable or 0) + extras_total,
         "status": status, "warns": warns,
+        # [D1] 파일럿 합산 여부 · 혼합 석식 상품 (보기 필터용 — 지급 금액은 위 값)
+        "pilot_in_total": include_pilot,
+        "mix_qty": mix_qty,
+        "mix_lineups": [{"product_id": pid, "qty": q} for pid, q in mix_by.items()],
+        "lunch_only_total": lunch_total,
+        "lunch_only_product_incentive": lunch_prod,
+        "mix_product_incentive": None if prod is None else prod["amount"] - lunch_prod,
     }
+
 
 def assign_owner(mid: int, logged: list[int], fixed: list[int],
                  day_acc: dict[int, int | None], off: set[int],

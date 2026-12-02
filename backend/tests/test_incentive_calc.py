@@ -109,3 +109,35 @@ def test_assign_owner_rules():
     # 여러 명 → 미배정 (사유 포함)
     wid, src, why = assign_owner(5, [11, 13], [], {11: 5, 13: 5}, set())
     assert wid is None and src is None and "여러 명" in why
+
+
+def test_meal_rules_same_product():
+    """D1: 2≡35, 31≡37, 30≡36 — 상품 ID 매핑은 meal_rules 한 곳"""
+    from app.services import meal_rules as m
+    assert m.DINNER_IDS == (2, 30, 31, 35, 36, 37)
+    assert m.dinner_ids("gajung") == (2, 35)
+    assert m.dinner_ids("fresh") == (31, 37)
+    assert m.dinner_ids("light") == (30, 36)
+
+
+def test_pilot_total_only_from_v2():
+    """D1: 파일럿은 include_pilot=True(12/01~)일 때만 합산. 이전은 표시만 → 마감 금액 보존"""
+    s = [{"address_id": 1, "gajung_qty": 300, "fresh_qty": 0, "light_qty": 0, "pilot_qty": 10}]
+    old = day_row(s, {}, [], 40, RATE, False, 0)
+    new = day_row(s, {}, [], 40, RATE, False, 0, include_pilot=True)
+    assert old["product_total"] == 300 and old["pilot_qty"] == 10 and old["pilot_in_total"] is False
+    assert new["product_total"] == 310 and new["pilot_in_total"] is True
+    assert [x["product_id"] for x in new["lineups"]] == [4, 23, 29, 21]
+    assert day_row(s, {1: {}}, [], 40, RATE, False, 0, include_pilot=True)["product_total"] == 0
+
+
+def test_mixed_dinner_split_sums_to_total():
+    """D1: 혼합 석식 상품은 합계에 포함, 보기용 중식분 + 석식분 = 실제 제품 인센티브"""
+    s = [{"address_id": 1, "gajung_qty": 318, "fresh_qty": 4, "light_qty": 0, "mix_gajung_qty": 18}]
+    r = day_row(s, {}, [], 40, RATE, False, 0, include_pilot=True)
+    assert r["product_total"] == 322 and r["mix_qty"] == 18 and r["lunch_only_total"] == 304
+    assert r["product_incentive"] == 1_100
+    assert r["lunch_only_product_incentive"] == 200
+    assert r["mix_product_incentive"] == 900
+    ex = day_row(s, {1: {}}, [], 40, RATE, False, 0, include_pilot=True)
+    assert ex["mix_qty"] == 0 and ex["product_total"] == 0

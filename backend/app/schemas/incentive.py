@@ -59,7 +59,7 @@ class ExclusionIn(BaseModel):
     work_date: date
     manager_id: int
     address_id: int
-    reason: Literal["quick", "other_manager", "not_delivered", "other"]
+    reason: Literal["quick", "other_manager", "not_delivered", "mixed_skip", "other"]
     memo: str | None = Field(default=None, max_length=200)
 
 

@@ -21,9 +21,9 @@ from datetime import date, timedelta
 from sqlalchemy import bindparam, text
 
 from app.database import get_dash_engine, get_engine
-from app.services import dash_db
+from app.services import dash_db, meal_rules
 from app.services.cost_calc import effective_on
-from app.services.incentive_calc import ADJ_LINEUPS, assign_owner, check_bands, day_row
+from app.services.incentive_calc import assign_owner, check_bands, day_row, lineups_for
 from app.services.manager_service import _iso, _rds_managers, today
 from app.services.worker_service import check_unlocked
 
@@ -31,11 +31,11 @@ GAJUNG_IDS = (4,)
 FRESH_IDS = (23,)
 LIGHT_IDS = (29,)
 MIL_IDS = FRESH_IDS + LIGHT_IDS
-DINNER_REF_IDS = (2, 31, 30)    # 석식 가정식·프레시밀·라이트밀 — 참고 표시만
-PILOT_REF_IDS = (21,)           # 파일럿 가정식 — 참고 표시만
+DINNER_REF_IDS = meal_rules.DINNER_IDS   # 석식 상품(구 2·30·31 + 신 35·36·37) — 참고 (혼합 배송 고객사는 합산, D1)
+PILOT_REF_IDS = (21,)           # 파일럿 가정식 — 2026-12-01부터 합산, 이전은 표시만
 ALL_IDS = GAJUNG_IDS + MIL_IDS + DINNER_REF_IDS + PILOT_REF_IDS
 EXCLUDE_REASONS = {"quick": "퀵 발송", "other_manager": "다른 매니저 처리",
-                   "not_delivered": "미배송·취소", "other": "기타"}
+                   "not_delivered": "미배송·취소", "mixed_skip": "혼합 배송 미포함", "other": "기타"}
 TOTAL_LABEL = "제품 총량"
 
 # 배송지별 수량. 수량은 배송지 단위로 먼저 묶은 뒤 붙임 → delivery 행이 여러 개여도 수량이 두 번 잡히지 않음
@@ -71,6 +71,40 @@ LEFT JOIN (
 LEFT JOIN addresses a ON a.id = x.address_id
 ORDER BY x.work_date, x.manager_id, x.address_id
 """
+
+# [D1] 2026-12-01~ : 주문 → 배송 건 직접 연결 (orders.delivery_id = delivery.id, 인덱스 있음)
+# 인센티브 대상 = 중식 배송 + 혼합 배송 고객사(accounts.combined_meal_delivery = 1) 주문
+# 석식 상품은 혼합 배송 고객사 주문만 같은 라인업에 합산(mix_*로 따로도 셈), 나머지는 참고(dinner_qty)
+_T = "(d.meal_type = 'lunch' OR COALESCE(ac.combined_meal_delivery, 0) = 1)"
+_C = "(COALESCE(ac.combined_meal_delivery, 0) = 1)"
+SQL_STOPS_V2 = f"""
+SELECT d.date AS work_date, d.manager_id, d.address_id, MAX(a.name) AS address_name,
+       MAX(CASE WHEN {_T} THEN 1 ELSE 0 END) AS inc_target,
+       MAX(CASE WHEN d.meal_type = 'dinner' AND {_C} THEN 1 ELSE 0 END) AS mixed,
+       SUM(CASE WHEN ({_T} AND od.product_id IN :gajung) OR ({_C} AND od.product_id IN :d_gajung)
+                THEN od.quantity ELSE 0 END) AS gajung_qty,
+       SUM(CASE WHEN ({_T} AND od.product_id IN :fresh) OR ({_C} AND od.product_id IN :d_fresh)
+                THEN od.quantity ELSE 0 END) AS fresh_qty,
+       SUM(CASE WHEN ({_T} AND od.product_id IN :light) OR ({_C} AND od.product_id IN :d_light)
+                THEN od.quantity ELSE 0 END) AS light_qty,
+       SUM(CASE WHEN {_T} AND od.product_id IN :pilot THEN od.quantity ELSE 0 END) AS pilot_qty,
+       SUM(CASE WHEN {_C} AND od.product_id IN :d_gajung THEN od.quantity ELSE 0 END) AS mix_gajung_qty,
+       SUM(CASE WHEN {_C} AND od.product_id IN :d_fresh THEN od.quantity ELSE 0 END) AS mix_fresh_qty,
+       SUM(CASE WHEN {_C} AND od.product_id IN :d_light THEN od.quantity ELSE 0 END) AS mix_light_qty,
+       SUM(CASE WHEN (NOT {_C} AND od.product_id IN :dinner) OR (NOT {_T} AND od.product_id IN :lunch_all)
+                THEN od.quantity ELSE 0 END) AS dinner_qty,
+       COUNT(DISTINCT CASE WHEN {_T} THEN o.account_id END) AS order_accounts
+FROM delivery d
+LEFT JOIN orders o ON o.delivery_id = d.id AND o.deleted_at IS NULL
+LEFT JOIN accounts ac ON ac.id = o.account_id
+LEFT JOIN `order-details` od ON od.order_id = o.id AND od.is_refund = 0
+     AND od.deleted_at IS NULL AND od.product_id IN :all_ids
+LEFT JOIN addresses a ON a.id = d.address_id
+WHERE d.date BETWEEN :s AND :e AND d.deleted_at IS NULL AND d.manager_id IS NOT NULL
+GROUP BY d.date, d.manager_id, d.address_id
+ORDER BY d.date, d.manager_id, d.address_id
+"""
+
 SQL_ACC = """
 SELECT DISTINCT ON (manager_id, adj_date) id, manager_id, adj_date, value, reason, created_by, created_at
 FROM incentive_adjustments
@@ -88,13 +122,30 @@ FROM incentive_holds WHERE released_at IS NULL AND hold_date BETWEEN :s AND :e O
 
 
 # ---------- 운영 DB (RDS) ----------
-def _fetch_stops(s: date, e: date) -> list[dict]:
-    keys = ("gajung", "fresh", "light", "dinner", "pilot", "all_ids")
-    stmt = text(SQL_STOPS).bindparams(*(bindparam(k, expanding=True) for k in keys))
-    p = {"s": s, "e": e, "gajung": list(GAJUNG_IDS), "fresh": list(FRESH_IDS), "light": list(LIGHT_IDS),
-         "dinner": list(DINNER_REF_IDS), "pilot": list(PILOT_REF_IDS), "all_ids": list(ALL_IDS)}
+_V1_KEYS = ("gajung", "fresh", "light", "dinner", "pilot", "all_ids")
+_V2_KEYS = ("gajung", "fresh", "light", "pilot", "d_gajung", "d_fresh", "d_light", "dinner", "lunch_all", "all_ids")
+
+
+def _query_stops(sql: str, keys: tuple, s: date, e: date) -> list[dict]:
+    lists = {"gajung": GAJUNG_IDS, "fresh": FRESH_IDS, "light": LIGHT_IDS, "pilot": PILOT_REF_IDS,
+             "dinner": DINNER_REF_IDS, "all_ids": ALL_IDS, "lunch_all": GAJUNG_IDS + MIL_IDS + PILOT_REF_IDS,
+             "d_gajung": meal_rules.dinner_ids("gajung"), "d_fresh": meal_rules.dinner_ids("fresh"),
+             "d_light": meal_rules.dinner_ids("light")}
+    stmt = text(sql).bindparams(*(bindparam(k, expanding=True) for k in keys))
+    p = {"s": s, "e": e, **{k: list(lists[k]) for k in keys}}
     with get_engine().connect() as conn:
         return [dict(r) for r in conn.execute(stmt, p).mappings().all()]
+
+
+def _fetch_stops(s: date, e: date) -> list[dict]:
+    """[D1] 2026-12-01 이전 = 기존 조회 그대로(마감 금액 보존), 이후 = 배송 건 연결 조회."""
+    v2 = meal_rules.INC_V2_FROM
+    out: list[dict] = []
+    if s < v2:
+        out += _query_stops(SQL_STOPS, _V1_KEYS, s, min(e, v2 - timedelta(days=1)))
+    if e >= v2:
+        out += _query_stops(SQL_STOPS_V2, _V2_KEYS, max(s, v2), e)
+    return out
 
 
 def _safe_fetch_stops(s: date, e: date) -> list[dict]:
@@ -111,7 +162,7 @@ def _safe_fetch_stops(s: date, e: date) -> list[dict]:
         return _fetch_stops(s, e)
 
 
-STOPS_CACHE = "dash:stops:v1"
+STOPS_CACHE = "dash:stops:v2" # D1: 석식 ID 35~37 참고 추가 + 12월 새 조회
 STOPS_TTL = 21600 # 6시간 (day_cache TTL_OLD와 같음)
 STOPS_TTL_ARCHIVE = 604800  # 7일 — 구간 끝이 35일보다 지난 달 (day_cache TTL_ARCHIVE와 같음)
 STOPS_RECENT_DAYS = 3      # 최근 3일·이번 달은 저장 안 함 (당일 수정 반영)
@@ -239,7 +290,8 @@ def delete_rate_set(sid: int, email: str) -> dict:
 def _lineup_label(pid: int | None) -> str:
     if pid is None:
         return TOTAL_LABEL
-    return ADJ_LINEUPS[pid][1] if pid in ADJ_LINEUPS else f"상품 {pid}"
+    lu = lineups_for(True)
+    return lu[pid][1] if pid in lu else f"상품 {pid}"
 
 
 def _excl_out(x: dict) -> dict:
@@ -267,6 +319,17 @@ def _acc_out(a: dict | None) -> dict | None:
             "created_at": _iso(a.get("created_at"))}
 
 
+def _stop_out(st: dict, ex: dict, sh: set) -> dict:
+    aid = int(st["address_id"])
+    g = lambda key: int(st.get(key) or 0)  # noqa: E731
+    return {"address_id": aid, "address_name": st.get("address_name"),
+            "gajung_qty": g("gajung_qty"), "fresh_qty": g("fresh_qty"), "light_qty": g("light_qty"),
+            "mil_qty": g("fresh_qty") + g("light_qty"), "pilot_qty": g("pilot_qty"), "dinner_qty": g("dinner_qty"),
+            "mix_qty": g("mix_gajung_qty") + g("mix_fresh_qty") + g("mix_light_qty"),
+            "mixed": bool(g("mixed")), "order_accounts": g("order_accounts"),
+            "shared": aid in sh, "exclusion": _excl_out(ex[aid]) if aid in ex else None}
+
+
 def _build(s: date, e: date, *, detail: bool) -> dict[tuple[date, int], dict]:
     stops = fetch_stops_range(s, e)
     p = {"s": s, "e": e}
@@ -275,8 +338,10 @@ def _build(s: date, e: date, *, detail: bool) -> dict[tuple[date, int], dict]:
     sets = _rate_sets()
 
     by_stop: dict = {}
+    by_ref: dict = {}       # [D1] 인센티브 대상이 아닌 배송(일반 석식) — 참고 표시만
     for r in stops:
-        by_stop.setdefault((r["work_date"], int(r["manager_id"])), []).append(r)
+        k = (r["work_date"], int(r["manager_id"]))
+        (by_stop if int(r.get("inc_target", 1)) else by_ref).setdefault(k, []).append(r)
     by_acc = {(r["adj_date"], int(r["manager_id"])): r for r in acc_rows}
     by_qadj: dict = {}
     for r in qadj:
@@ -305,29 +370,27 @@ def _build(s: date, e: date, *, detail: bool) -> dict[tuple[date, int], dict]:
             shared.setdefault(d, set()).add(aid)
 
     out: dict = {}
-    for k in set(by_stop) | set(by_acc) | set(by_qadj) | set(by_excl) | set(by_extra) | set(by_hold):
+    for k in set(by_stop) | set(by_ref) | set(by_acc) | set(by_qadj) | set(by_excl) | set(by_extra) | set(by_hold):
         d, _mid = k
         rs = effective_on(sets, d, "effective_from")
         acc, ex, qa = by_acc.get(k), by_excl.get(k, {}), by_qadj.get(k, [])
         xs, hs, lst = by_extra.get(k, []), by_hold.get(k, []), by_stop.get(k, [])
+        ref = by_ref.get(k, [])
         sh = shared.get(d, set())
         adjs = [{"product_id": None if a["product_id"] is None else int(a["product_id"]), "qty": int(a["qty"])}
                 for a in qa]
         row = day_row(lst, ex, adjs, int(acc["value"]) if acc else None, rs["bands"] if rs else None,
-                      bool(hs), sum(int(x["amount"]) for x in xs), sh)
+                      bool(hs), sum(int(x["amount"]) for x in xs), sh,
+                      include_pilot=d >= meal_rules.INC_V2_FROM)
+        # [D1] 일반 석식 배송 = 금액 제외, 참고 수량·배송지 수만
+        row["dinner_qty"] += sum(int(st.get("dinner_qty") or 0) for st in ref)
+        row["dinner_stops"] = len(ref)
+        row["mixed_stops"] = sum(1 for st in lst if int(st.get("mixed") or 0))
         row["order_accounts"] = sum(int(st.get("order_accounts") or 0) for st in lst)
-        row["rate_id"] = rs["id"] if rs else None   # [S2-P4c-3c] 화면 입력 미리보기용 (그날 단가표)        
+        row["rate_id"] = rs["id"] if rs else None   # [S2-P4c-3c] 화면 입력 미리보기용 (그날 단가표)
         if detail:
-            row["stop_list"] = [{
-                "address_id": int(st["address_id"]), "address_name": st.get("address_name"),
-                "gajung_qty": int(st.get("gajung_qty") or 0),
-                "fresh_qty": int(st.get("fresh_qty") or 0), "light_qty": int(st.get("light_qty") or 0),
-                "mil_qty": int(st.get("mil_qty") or 0),
-                "dinner_qty": int(st.get("dinner_qty") or 0), "pilot_qty": int(st.get("pilot_qty") or 0),
-                "order_accounts": int(st.get("order_accounts") or 0),
-                "shared": int(st["address_id"]) in sh,
-                "exclusion": _excl_out(ex[int(st["address_id"])]) if int(st["address_id"]) in ex else None,
-            } for st in lst]
+            row["stop_list"] = [_stop_out(st, ex, sh) for st in lst]
+            row["dinner_list"] = [_stop_out(st, {}, set()) for st in ref]
             row["exclusions"] = [_excl_out(x) for x in ex.values()]
             row["adj_list"] = [_qadj_out(a) for a in qa]
             row["extra_list"] = [_extra_out(x) for x in xs]
@@ -364,8 +427,10 @@ def day_view(d: date) -> dict:
         "rate": _set_out(rs) if rs else None,
         "extra_items": [i for i in list_extra_items()["items"] if i["active"]],
         "exclude_reasons": EXCLUDE_REASONS,
+        "pilot_in_total": d >= meal_rules.INC_V2_FROM,     # [D1] 파일럿 합산 여부 (12/01~)
         "adj_lineups": [{"product_id": None, "label": TOTAL_LABEL}]
-                       + [{"product_id": pid, "label": lbl} for pid, (_, lbl) in ADJ_LINEUPS.items()],
+                       + [{"product_id": pid, "label": lbl}
+                          for pid, (_, lbl) in lineups_for(d >= meal_rules.INC_V2_FROM).items()],
         "items": items,
         # 담당 지정 후보 = 그날 계약(월급·시급)이 있는 활성 인력
         "workers": [{"worker_id": v["worker_id"], "name": v["name"], "pay_type": v["pay_type"],
@@ -501,8 +566,8 @@ def save_accounts_manager(mid: int, items: list[dict], email: str) -> dict:
 def add_qty_adj(body: dict, email: str) -> dict:
     d, mid = body["work_date"], int(body["manager_id"])
     pid = body.get("product_id")
-    if pid is not None and int(pid) not in ADJ_LINEUPS:
-        raise ValueError("조정할 수 없는 구분입니다 (가정식·프레시밀·라이트밀 또는 제품 총량)")
+    if pid is not None and int(pid) not in lineups_for(d >= meal_rules.INC_V2_FROM):
+        raise ValueError("조정할 수 없는 구분입니다 (가정식·프레시밀·라이트밀·파일럿 가정식(12월부터) 또는 제품 총량)")
     qty = int(body["qty"])
     if qty == 0:
         raise ValueError("조정 수량은 0이 아니어야 합니다 (예: -3, +2)")
@@ -533,8 +598,9 @@ def delete_qty_adj(aid: int, reason: str, email: str) -> dict:
 # ---------- 배송지 제외 ----------
 def add_exclusion(body: dict, email: str) -> dict:
     d, mid, aid = body["work_date"], int(body["manager_id"]), int(body["address_id"])
-    if not any(int(r["manager_id"]) == mid and int(r["address_id"]) == aid for r in _safe_fetch_stops(d, d)):
-        raise ValueError("그날 이 계정에 배정된 배송지가 아닙니다 (새로고침 후 다시 선택하세요)")
+    if not any(int(r["manager_id"]) == mid and int(r["address_id"]) == aid and int(r.get("inc_target", 1))
+               for r in _safe_fetch_stops(d, d)):
+        raise ValueError("그날 이 계정의 인센티브 대상 배송지가 아닙니다 (일반 석식 배송은 제외할 필요 없음 — 새로고침 후 다시 선택하세요)")
     with get_dash_engine().begin() as conn:
         _check_open(conn, d)
         if conn.execute(text("""SELECT 1 FROM incentive_exclusions WHERE manager_id = :m AND work_date = :d
