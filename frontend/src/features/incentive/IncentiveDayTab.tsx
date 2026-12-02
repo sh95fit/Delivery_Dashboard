@@ -58,7 +58,7 @@ export default function IncentiveDayTab({ date, onDate, canEdit, onDirty }: Prop
   const rows = useMemo(() => (view?.items ?? []).map((it) => {
     const f = forms[it.manager_id] ?? str(it.accounts);
     const chg = f !== str(it.accounts);
-    const bad = f !== "" && !/^\d{1,3}$/.test(f);
+    const bad = f !== "" && (!/^\d{1,3}$/.test(f) || Number(f) > 500);   // 서버 AccountItem le=500
     // [S2-P4c-3c] 입력 즉시 금액 미리보기 (저장 후에는 서버 값)
     const pv = chg && !bad && it.stops > 0 ? previewDay(it, f === "" ? null : Number(f), view?.rate?.bands.account) : null;
     return { it, f, dirty: chg, bad, pv };
@@ -148,7 +148,7 @@ export default function IncentiveDayTab({ date, onDate, canEdit, onDirty }: Prop
       {error && <ErrorBox message={error} />}
       {note && <div className="notice mt">{note}</div>}
       {bad.length > 0 && (
-        <div className="wl-block">고객사 수는 0~999 숫자로 입력하세요: {bad.map((r) => r.it.manager_name).join(", ")}</div>
+        <div className="wl-block">고객사 수는 0~500 숫자로 입력하세요: {bad.map((r) => r.it.manager_name).join(", ")}</div>
       )}
       {warned.length > 0 && (
         <div className="notice mt">
@@ -194,8 +194,8 @@ export default function IncentiveDayTab({ date, onDate, canEdit, onDirty }: Prop
                 {!ownerLocked && <Button size="sm" onClick={() => setOwnerId(it.manager_id)}>변경</Button>}
               </td>              
               <td className="num">{num(sOf(it))}
-                {mode === "pay" && it.mixed_stops ? <div className="inc-ref" title="혼합 배송 고객사 배송지 (중식·석식 구분 없이 인센티브 포함)">혼합 배송 {num(it.mixed_stops)}개소</div> : null}
-                {mode !== "mixed" && it.dinner_stops ? <div className="inc-ref" title="일반 석식 배송지 — 위 배송지 수에서 뺐습니다 (인센티브 제외 · 수량은 석식(참고) 칸)">석식 배송지 제외 {num(it.dinner_stops)}개소</div> : null}
+                {mode === "pay" && it.mixed_stops ? <div className="inc-ref inc-sub" title="혼합 배송 고객사 배송지 (중식·석식 구분 없이 인센티브 포함)">혼합 배송 {num(it.mixed_stops)}개소</div> : null}
+                {mode !== "mixed" && it.dinner_stops ? <div className="inc-ref inc-sub" title="일반 석식 배송지 — 위 배송지 수에서 뺐습니다 (인센티브 제외 · 수량은 석식(참고) 칸)">석식 배송지 제외 {num(it.dinner_stops)}개소</div> : null}
               </td>
               <td className="num">{num(gOf(it))}</td>
               <td className="num">{num(mOf(it))}</td>
@@ -207,7 +207,7 @@ export default function IncentiveDayTab({ date, onDate, canEdit, onDirty }: Prop
               <td className="num">{adjText(it)}</td>
               <td className="num"><b>{num(qtyOf(it))}</b>
               {mode === "pay" && it.mixed_qty > 0 && (
-                  <div className="inc-ref" title="혼합 배송 고객사 배송지 수량 (중식·석식 구분 없이 제품 수에 포함)">
+                  <div className="inc-ref inc-sub" title="혼합 배송 고객사 배송지 수량 (중식·석식 구분 없이 제품 수에 포함)">
                     혼합 배송 {num(it.mixed_qty)}{it.mix_qty > 0 ? ` (석식 ${num(it.mix_qty)} 포함)` : ""}</div>
                 )}
               </td>
