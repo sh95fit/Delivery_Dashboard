@@ -99,16 +99,23 @@ def day_row(stops: list[dict], excluded: dict, adjs: list[dict], accounts: int |
     auto_by = {pid: 0 for pid in lu}
     excl_by = {pid: 0 for pid in lu}
     mix_by = {pid: 0 for pid in MIX_KEYS}
+    mixed_auto_by = {pid: 0 for pid in lu}   # [D1-c] 혼합 배송 배송지 라인업 수량 (제외 전, 가정식·밀 칸 기준)
+    mixed_left = 0                           # [D1-c] 혼합 배송 배송지 수량 합 (제외 후, 금액 기준)    
     dinner = pilot = 0
     here: set[int] = set()
     shared_left = False
     for s in stops:
         aid = int(s["address_id"])
         here.add(aid)
+        is_mixed = bool(int(s.get("mixed") or 0))
         for pid, v in _lineup_qty(s, lu).items():
             auto_by[pid] += v
             if aid in excluded:
                 excl_by[pid] += v
+            if is_mixed:
+                mixed_auto_by[pid] += v
+                if aid not in excluded:
+                    mixed_left += v
         if aid not in excluded:
             for pid, key in MIX_KEYS.items():
                 mix_by[pid] += int(s.get(key) or 0)
@@ -151,16 +158,16 @@ def day_row(stops: list[dict], excluded: dict, adjs: list[dict], accounts: int |
     product_total = max(0, raw)
     if raw < 0:
         warns.append("조정 후 제품 수가 0보다 작아 0으로 계산했습니다")
-    mix_qty = sum(mix_by.values())
-    lunch_total = max(0, raw - mix_qty)     # [D1] 혼합 석식 상품을 뺀 제품 수 (보기 전용)
+    mix_qty = sum(mix_by.values())          # 혼합 배송 배송지 중 석식 상품 (제외 후)
+    nomix_total = max(0, raw - mixed_left)  # [D1-c] 혼합 배송 배송지를 뺀 제품 수 (보기 전용, 조정 목록은 여기에 남김)
 
     need_accounts = accounts is None and bool(stops)      # 배송이 없는 날(특수 수당만)은 입력 불필요
     has_rate = bool(rate and rate.get("product") and rate.get("account"))
     prod = acc = None
-    lunch_prod = None
+    nomix_prod = None
     if has_rate:
         prod = band_pay(product_total, rate["product"])
-        lunch_prod = band_pay(lunch_total, rate["product"])["amount"]
+        nomix_prod = band_pay(nomix_total, rate["product"])["amount"]
         if prod["over_max"]:
             warns.append(f"제품 수 {product_total} — {OVER_MAX_MSG} ({prod['unit']:,}원)")
         if not need_accounts:
@@ -196,10 +203,11 @@ def day_row(stops: list[dict], excluded: dict, adjs: list[dict], accounts: int |
         # [D1] 파일럿 합산 여부 · 혼합 석식 상품 (보기 필터용 — 지급 금액은 위 값)
         "pilot_in_total": include_pilot,
         "mix_qty": mix_qty,
-        "mix_lineups": [{"product_id": pid, "qty": q} for pid, q in mix_by.items()],
-        "lunch_only_total": lunch_total,
-        "lunch_only_product_incentive": lunch_prod,
-        "mix_product_incentive": None if prod is None else prod["amount"] - lunch_prod,
+        "mixed_qty": mixed_left,
+        "mixed_lineups": [{"product_id": pid, "qty": q} for pid, q in mixed_auto_by.items()],
+        "nomix_total": nomix_total,
+        "nomix_product_incentive": nomix_prod,
+        "mixed_product_incentive": None if prod is None else prod["amount"] - nomix_prod,
     }
 
 

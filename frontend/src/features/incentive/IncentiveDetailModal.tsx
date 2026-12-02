@@ -212,7 +212,7 @@ export default function IncentiveDetailModal({ row, view, locked, onClose, onCha
         <div className="inc-ref">
           {!row.pilot_in_total && `파일럿 가정식 ${num(row.pilot_qty)} (합계 미포함 · 11월까지 조정으로 반영) · `}
           석식(참고·집계 제외) {num(row.dinner_qty)}{row.dinner_stops ? ` · 석식 배송지 ${num(row.dinner_stops)}곳` : ""}
-          {row.mix_qty > 0 && ` · 혼합 석식 상품 ${num(row.mix_qty)}개 포함 — 제품 인센 = 중식분 ${wonOr(row.lunch_only_product_incentive)} + 혼합 석식분 ${wonOr(row.mix_product_incentive)}`}
+          {row.mixed_qty > 0 && ` · 혼합 배송 ${num(row.mixed_stops)}개소 ${num(row.mixed_qty)}개 (석식 ${num(row.mix_qty)} 포함) — 제품 인센 = 혼합 배송 제외분 ${wonOr(row.nomix_product_incentive)} + 혼합 배송분 ${wonOr(row.mixed_product_incentive)}`}
         </div>
         <div className="inc-calc-sum">
           데일리 인센티브 {row.held ? <><s>{wonOr(row.incentive)}</s> 0원 (미지급)</>
@@ -236,8 +236,8 @@ export default function IncentiveDetailModal({ row, view, locked, onClose, onCha
               return (
                 <tr key={s.address_id} className={x ? "excluded" : undefined}>
                   <td>{name}{s.shared && !x && <Chip tone="caution" title="같은 날 다른 계정에도 배정됨">함께 배정</Chip>}
-                    {s.mixed && <Chip tone="internal" title="혼합 배송 고객사의 석식 배송 — 중식으로 보고 석식 상품을 가정식·밀에 포함 (빼려면 [제외] → 혼합 배송 미포함)">
-                      혼합(석식){s.mix_qty ? ` +${num(s.mix_qty)}` : ""}</Chip>}
+                  {s.mixed && <Chip tone="internal" title="혼합 배송 고객사 배송지 — 중식·석식 구분 없이 전부 제품 수에 포함 (빼려면 [제외] → 혼합 배송 미포함)">
+                    혼합 배송 {num(s.gajung_qty + s.fresh_qty + s.light_qty + s.pilot_qty)}{s.mix_qty ? ` (석식 ${num(s.mix_qty)} 포함)` : ""}</Chip>}
                   </td>
                   <td className="num">{num(s.gajung_qty)}</td>
                   <td className="num">{num(s.fresh_qty)}</td>

@@ -80,7 +80,7 @@ _C = "(COALESCE(ac.combined_meal_delivery, 0) = 1)"
 SQL_STOPS_V2 = f"""
 SELECT d.date AS work_date, d.manager_id, d.address_id, MAX(a.name) AS address_name,
        MAX(CASE WHEN {_T} THEN 1 ELSE 0 END) AS inc_target,
-       MAX(CASE WHEN d.meal_type = 'dinner' AND {_C} THEN 1 ELSE 0 END) AS mixed,
+       MAX(CASE WHEN {_C} THEN 1 ELSE 0 END) AS mixed,
        SUM(CASE WHEN ({_T} AND od.product_id IN :gajung) OR ({_C} AND od.product_id IN :d_gajung)
                 THEN od.quantity ELSE 0 END) AS gajung_qty,
        SUM(CASE WHEN ({_T} AND od.product_id IN :fresh) OR ({_C} AND od.product_id IN :d_fresh)

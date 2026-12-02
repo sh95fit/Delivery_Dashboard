@@ -141,3 +141,17 @@ def test_mixed_dinner_split_sums_to_total():
     assert r["mix_product_incentive"] == 900
     ex = day_row(s, {1: {}}, [], 40, RATE, False, 0, include_pilot=True)
     assert ex["mix_qty"] == 0 and ex["product_total"] == 0
+
+
+def test_mixed_delivery_by_address():
+    """[D1-c] 혼합 배송 = 배송지 단위(중식·석식 구분 없음). 금액용은 제외 후, 표시용 라인업은 제외 전"""
+    stops = [{"address_id": 1, "gajung_qty": 18, "fresh_qty": 4, "light_qty": 0, "pilot_qty": 0,
+              "mix_gajung_qty": 18, "mixed": 1},
+             {"address_id": 2, "gajung_qty": 300, "fresh_qty": 60, "light_qty": 0, "pilot_qty": 4}]
+    r = day_row(stops, {}, [], 50, None, False, 0, include_pilot=True)
+    assert r["product_total"] == 386
+    assert r["mixed_qty"] == 22 and r["mix_qty"] == 18
+    assert r["nomix_total"] == 364
+    x = day_row(stops, {1: {"reason": "mixed_skip"}}, [], 50, None, False, 0, include_pilot=True)
+    assert x["mixed_qty"] == 0 and x["nomix_total"] == 364
+    assert {m["product_id"]: m["qty"] for m in x["mixed_lineups"]}[4] == 18
