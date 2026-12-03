@@ -311,7 +311,7 @@ export default function MapSection({
   const openKeyRef = useRef<string | null>(null);
   const fitKeyRef = useRef<string | null>(null);
   const overlayClickAt = useRef(0);
-  const lastGoodRoutesRef = useRef<RouteSummary[]>([]);
+  const lastGoodRoutesRef = useRef<{ tab: string; routes: RouteSummary[] }>({ tab: "all", routes: [] });   // [D2-c6] 탭별로만 이전 선 재사용
   const [ready, setReady] = useState(false);
   const [built, setBuilt] = useState(0);
   const [sized, setSized] = useState(0);
@@ -326,7 +326,10 @@ export default function MapSection({
   const phase = phaseOf(state);
   const select = onSelectManager ?? (() => {});
   const groups = useMemo(() => groupStops(stops), [stops]);
-  const effectiveRoutes = useMemo(() => mergeWithStaleRoutes(routes, lastGoodRoutesRef.current), [routes]);
+  const effectiveRoutes = useMemo(
+    () => mergeWithStaleRoutes(routes, lastGoodRoutesRef.current.tab === mealTab ? lastGoodRoutesRef.current.routes : []),
+    [routes, mealTab],
+  );   // [D2-c6] 다른 탭(중식) 선을 석식 탭에 쓰지 않음
   const originRoute = effectiveRoutes.find((r) => Number.isFinite(r.origin_latitude) && Number.isFinite(r.origin_longitude));
   const oLat = originRoute?.origin_latitude ?? null;
   const oLng = originRoute?.origin_longitude ?? null;
@@ -342,8 +345,8 @@ export default function MapSection({
 
 
   useEffect(() => {
-    if (routes.some(hasLine)) lastGoodRoutesRef.current = routes;
-  }, [routes]);
+    if (routes.some(hasLine)) lastGoodRoutesRef.current = { tab: mealTab, routes };   // [D2-c6]
+  }, [routes, mealTab]);
 
   useEffect(() => {
     try { localStorage.setItem(LIST_KEY, listOpen ? "1" : "0"); } catch { /* 무시 */ }
