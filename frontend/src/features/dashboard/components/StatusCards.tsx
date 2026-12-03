@@ -1,14 +1,17 @@
 import Card from "@/components/ui/Card";
-import type { StatusResp } from "@/api/types";
+import type { LineupSummary, StatusResp } from "@/api/types";
 import { num, won } from "@/lib/format";
 
-export default function StatusCards({ status }: { status: StatusResp }) {
+export default function StatusCards({ status, byLineup }: { status: StatusResp; byLineup?: Record<string, LineupSummary> }) {
   const t = status.totals;
   const p = status.progress;
   const est = status.state === "PREVIEW" || Boolean(status.estimated);
   const tag = est ? " (예상)" : "";
   const internalOn = Boolean(status.internal?.enabled);
   const pct = p.total > 0 ? Math.round((p.completed / p.total) * 100) : 0;
+  const pilot = byLineup?.["21"];   // [D2-c3] 파일럿 가정식 (meal_rules 21) — 중식·석식 카드에 '포함' 표시
+  const pilotLunch = pilot && pilot.meal !== "dinner" ? pilot.qty : 0;
+  const pilotDinner = pilot && pilot.meal === "dinner" ? pilot.qty : 0;
 
   return (
     <section>
@@ -30,8 +33,12 @@ export default function StatusCards({ status }: { status: StatusResp }) {
             <Card title="총 식수" sub={internalOn && t.internal_meals > 0 ? `직원식 ${num(t.internal_meals)}식 포함` : undefined}>
               {num(t.meals)}
             </Card>
-            <Card title="중식">{num(t.lunch_meals)}</Card>
-            <Card title="석식">{num(t.dinner_meals)}</Card>
+            <Card title="중식" sub={pilotLunch > 0 ? `파일럿 가정식 ${num(pilotLunch)}식 포함` : undefined}>
+              {num(t.lunch_meals)}
+            </Card>
+            <Card title="석식" sub={pilotDinner > 0 ? `파일럿 가정식 ${num(pilotDinner)}식 포함` : undefined}>
+              {num(t.dinner_meals)}
+            </Card>
             <Card title="웹">{num(t.web_qty)}</Card>
             <Card title="어드민">{num(t.admin_qty)}</Card>
             <Card

@@ -713,17 +713,19 @@ tr.wl-dirty td { background: #fffbeb; }
 :root { --lunch: #0369a1; --lunch-soft: #f0f9ff; --lunch-line: #bae6fd; --dinner: #1e1b4b; --dinner-mix: #6366f1; }
 .chip-lunch { background: var(--lunch-soft); color: var(--lunch); border-color: var(--lunch-line); }
 .chip-dinner { background: var(--dinner); color: #fff; border-color: var(--dinner); }
-.mk-num.meal-mix { color: var(--dinner-mix); }
-.mk-num.meal-dn { color: var(--dinner); }
-.mk-num.meal-mix, .mk-num.meal-dn { text-shadow: -1px 0 #fff, 1px 0 #fff, 0 -1px #fff, 0 1px #fff; }   /* 어두운 매니저 색에서도 읽히게 */
+/* [D2-c3] 마커 번호: 중식 흰색 / 중식+석식 연노랑 / 석식 진노랑 */
+:root { --dn-num: #facc15; --dn-mix-num: #fef08a; --dn-text: #b45309; }
+.mk-num.meal-mix { color: var(--dn-mix-num); }
+.mk-num.meal-dn { color: var(--dn-num); }
+.mk-num.meal-mix, .mk-num.meal-dn { text-shadow: 0 1px 2px rgba(0, 0, 0, .55); }
 
 /* [D2-c] 노선 목록 석식 수 · 범례 글자색 견본 */
 .rl-count { white-space: nowrap; }
-.rl-dn { margin-left: 4px; font-size: var(--fs-xs); font-weight: 600; color: var(--dinner-mix); }
+.rl-dn { margin-left: 4px; font-size: var(--fs-xs); font-weight: 600; color: var(--dn-text); }
 .lg-num {
   display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-right: 4px;
   border-radius: 50%; background: var(--muted); color: #fff; font-size: 10px; font-weight: 800;
 }
-.lg-num.meal-mix { color: var(--dinner-mix); }
-.lg-num.meal-dn { color: var(--dinner); }
-.lg-num.meal-mix, .lg-num.meal-dn { text-shadow: -1px 0 #fff, 1px 0 #fff, 0 -1px #fff, 0 1px #fff; }
+.lg-num.meal-mix { color: var(--dn-mix-num); }
+.lg-num.meal-dn { color: var(--dn-num); }
+.lg-num.meal-mix, .lg-num.meal-dn { text-shadow: 0 1px 2px rgba(0, 0, 0, .55); }

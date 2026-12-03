@@ -232,7 +232,7 @@ export default function DashboardPage() {
 
       {!error && st && (
         <>
-          <StatusCards status={st} />
+          <StatusCards status={st} byLineup={byLineup} />
           <WarningsBar warnings={st.warnings} />
         </>
       )}
