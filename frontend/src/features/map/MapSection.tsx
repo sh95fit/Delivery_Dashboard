@@ -54,6 +54,8 @@ type Props = {
   routesLoading?: boolean;
   /** [S3-P2d-5b] 관제 → 지도: 이 배송지(delivery_id) 마커로 이동. n은 같은 곳을 다시 눌러도 다시 실행하기 위한 번호 */
   focusStop?: { id: string; n: number } | null;
+  /** [D2-c4] 대시보드 식사 탭 (all = 전체) */
+  mealTab?: "all" | "lunch" | "dinner";
 };
 
 /* ---------- 유틸 ---------- */
@@ -70,7 +72,8 @@ const okPt = (p: any): p is Pt => Boolean(p) && Number.isFinite(p.lat) && Number
 const isPreviewStop = (s: StopPoint) => String(s.delivery_id).startsWith("preview-");
 const isDinner = (s: StopPoint) => s.meal === "dinner";   // [D2-c]
 const hasLine = (r?: RouteSummary) =>
-  Boolean(r) && ((r!.completed_path?.length ?? 0) >= 2 || (r!.remaining_path?.length ?? 0) >= 2);
+  Boolean(r) && [r!.completed_path, r!.remaining_path, r!.dinner_completed_path, r!.dinner_remaining_path]
+    .some((p) => (p?.length ?? 0) >= 2);   // [D2-c4] 석식 선 포함
 
 const hhmm = (iso?: string | null) => {
   if (!iso) return "";
@@ -294,7 +297,7 @@ function popupEl(
 /* ---------- 컴포넌트 ---------- */
 export default function MapSection({
   stops, routes, state, selectedManagerId, onSelectManager, autoFitKey, loading = false, routesLoading = false,
-  focusStop = null,
+  focusStop = null, mealTab = "all",
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -440,7 +443,8 @@ export default function MapSection({
     for (const g of groups) if (sel == null || g.items.some((x) => x.manager_id === sel)) pts.push([g.latitude, g.longitude]);
     for (const r of effectiveRoutes) {
       if (sel != null && r.manager_id !== sel) continue;
-      for (const p of [...(r.completed_path ?? []), ...(r.remaining_path ?? [])]) if (okPt(p)) pts.push([p.lat, p.lng]);
+      for (const p of [...(r.completed_path ?? []), ...(r.remaining_path ?? []),
+        ...(r.dinner_completed_path ?? []), ...(r.dinner_remaining_path ?? [])]) if (okPt(p)) pts.push([p.lat, p.lng]);   // [D2-c4]
     }
     if (pts.length === 0) return false;
     if (pts.length === 1) {
@@ -579,7 +583,8 @@ export default function MapSection({
       const dim = sel != null && !focus;
       const opacity = focus ? 1 : dim ? 0.18 : 0.85;
       const color = dim ? DIM_LINE : colorById.get(r.manager_id) ?? safeColor(r.manager_color);
-      const segments: Array<[Array<Pt> | undefined, boolean]> = [[r.completed_path, false], [r.remaining_path, true]];
+      const segments: Array<[Array<Pt> | undefined, boolean]> = [[r.completed_path, false], [r.remaining_path, true],
+        [r.dinner_completed_path, false], [r.dinner_remaining_path, true]];   // [D2-c4] 중식·석식 선 따로
       for (const [path, dashed] of segments) {
         const raw = (path ?? []).filter(okPt);
         if (raw.length < 2) continue;
@@ -720,7 +725,7 @@ export default function MapSection({
               >
                 <div className="rl-line">
                   <span className="rl-name">전체 노선 {num(rows.length)}개</span>
-                  <span className="rl-count">{phase === "preview" ? num(totals.stops) : `${num(totals.done)}/${num(totals.stops)}`}{totals.dinner > 0 && <span className="rl-dn">(석식 {num(totals.dinner)})</span>}</span>
+                  <span className="rl-count">{phase === "preview" ? num(totals.stops) : `${num(totals.done)}/${num(totals.stops)}`}{mealTab === "all" && totals.dinner > 0 && <span className="rl-dn">(석식 {num(totals.dinner)})</span>}</span>
                 </div>
               </button>
               {listRows.map((r) => {
@@ -737,7 +742,7 @@ export default function MapSection({
                     <div className="rl-line">
                       <span className="dot" style={{ background: r.color }} />
                       <span className="rl-name">{r.name}</span>
-                      <span className="rl-count">{phase === "preview" ? `${num(r.stops)}곳` : `${num(r.done)}/${num(r.stops)}`}{r.dinner > 0 && <span className="rl-dn">(석식 {num(r.dinner)})</span>}</span>
+                      <span className="rl-count">{phase === "preview" ? `${num(r.stops)}곳` : `${num(r.done)}/${num(r.stops)}`}{mealTab === "all" && r.dinner > 0 && <span className="rl-dn">(석식 {num(r.dinner)})</span>}</span>
                     </div>
                     {phase !== "preview" && <div className="rl-bar"><i style={{ width: `${pct}%` }} /></div>}
                     <div className="rl-meta">
@@ -784,7 +789,7 @@ export default function MapSection({
         ) : (
           <div className="map-legend">
             {/* [D2-c] 마커 번호 글자색 = 식사 (석식 있는 날만) */}
-            {totals.dinner > 0 && (
+            {mealTab === "all" && totals.dinner > 0 && (
               <>
                 <span className="lg"><b className="lg-num">1</b>중식</span>
                 <span className="lg"><b className="lg-num meal-mix">1</b>중식+석식</span>

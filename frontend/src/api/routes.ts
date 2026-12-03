@@ -14,8 +14,8 @@ export const refreshRoute = (date: string, managerId: number) =>
 export const getRouteLegs = (date: string, dwellMin?: number | null) =>     // [S3-P2d-5c] dwellMin = 정차 임의 설정(분)
   http<RouteLegsResp>(`/api/routes/${date}/legs${dwellMin ? `?dwell_min=${dwellMin}` : ""}`);
 
-export const previewRoute = (date: string, managerId: number) =>
-  post<RoutePreview>(`/api/routes/${date}/${managerId}/preview`, {});
+export const previewRoute = (date: string, managerId: number, meal?: "lunch" | "dinner") =>   // [D2-c4]
+  post<RoutePreview>(`/api/routes/${date}/${managerId}/preview${meal ? `?meal=${meal}` : ""}`, {});
 
 export const startPreviewAll = (date: string) =>
   post<PreviewAllStatus>(`/api/routes/${date}/preview-all`, {});

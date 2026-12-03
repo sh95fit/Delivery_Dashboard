@@ -185,6 +185,8 @@ export interface DeliveryResp {
 }
 
 export interface RouteSummary {
+  dinner_completed_path?: Array<{ lat: number; lng: number }>;   // [D2-c4] 전체 탭: 석식 실선·점선 (중식과 따로 그림)
+  dinner_remaining_path?: Array<{ lat: number; lng: number }>;
   manager_id: number;
   manager_name?: string | null;
   manager_color?: string | null;

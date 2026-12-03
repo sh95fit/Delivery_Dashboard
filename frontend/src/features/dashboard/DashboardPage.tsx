@@ -25,48 +25,95 @@ import { useAsync } from "@/hooks/useAsync";
 import { usePolling } from "@/hooks/usePolling";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { todayISO } from "@/lib/date";
-import { kstDateTime } from "@/lib/format";
+import { kstDateTime, num } from "@/lib/format";
 import { useCan } from "@/layouts/perm";
 
 const DWELL_KEY = "ll.dash.dwell";   // [S3-P2d-5c] 정차 시간 임의 설정(분), 빈 값 = 자동(중앙값)
 
 
-/* [S3-P2d-2b-2] 실제 경로(route_legs) → 지도 형식. 완료 구간 = 실선(completed_path), 미리보기 = 점선(remaining_path) */
-const toPts = (p?: LngLat[] | null) =>
-  (p ?? []).filter((x) => Array.isArray(x) && x.length >= 2).map(([lng, lat]) => ({ lat, lng }));
-
-function toRoutes(d: RouteLegsResp | null, stops: StopPoint[]): RouteSummary[] {
-  if (!d) return [];
-  const meta = new Map<number, { name?: string | null; color?: string | null }>();
-  for (const s of stops) {
-    if (s.manager_id != null && !meta.has(s.manager_id)) meta.set(s.manager_id, { name: s.manager_name, color: s.manager_color });
-  }
-  return d.managers.map((m) => {
-    const done: Array<{ lat: number; lng: number }> = [];
-    for (const l of m.legs) {
-      const pts = toPts(l.path);
-      done.push(...(done.length && pts.length ? pts.slice(1) : pts));   // 구간 끝 = 다음 구간 시작 → 겹치는 점 1개 제외
-    }
-    return {
-      manager_id: m.manager_id,
-      manager_name: meta.get(m.manager_id)?.name ?? null,
-      manager_color: meta.get(m.manager_id)?.color ?? null,
-      mode: m.remaining_stops > 0 ? (m.stops > 0 ? "live" : "preview") : "result",
-      completed_path: done,
-      remaining_path: toPts(m.preview?.path),
-      distance_m: m.distance_m,
-      duration_ms: m.duration_ms,
-      completed_stops: m.stops,
-      remaining_stops: m.remaining_stops,
-      toll_fare: 0,
-      fuel_price_naver: 0,          // 연비 없으면 NAVER 기본 연비 값 → 지도에서는 표시 안 함 (물류비 화면 참고 칸에서만)
-      origin_name: "출발지",
-      origin_latitude: d.origin.lat,
-      origin_longitude: d.origin.lng,
-      source: "cache",
-    } as RouteSummary;
-  });
-}
+/* [S3-P2d-2b-2] 실제 경로(route_legs) → 지도 형식. 완료 구간 = 실선(completed_path), 미리보기 = 점선(remaining_path)
+   [D2-c4] 식사 탭: 전체 = 중식·석식 선을 따로(석식은 출발지에서), 중식/석식 = 그 식사의 구간·남은 경로·관제만 */
+   type Meal = "all" | "lunch" | "dinner";
+   type LegsMgr = RouteLegsResp["managers"][number];
+   type MealBlock = { meal: string; remaining_stops: number; preview?: { path?: LngLat[] | null } | null; preview_stale?: boolean };
+   const MEAL_TABS: Array<[Meal, string]> = [["all", "전체"], ["lunch", "중식"], ["dinner", "석식"]];
+   const mealOfStop = (s: StopPoint) => (s.meal === "dinner" ? "dinner" : "lunch");
+   const legMeal = (l: unknown) => ((l as { meal?: string }).meal === "dinner" ? "dinner" : "lunch");
+   const numOf = (o: unknown, k: string) => Number((o as Record<string, unknown>)[k] ?? 0);
+   const lenOf = (o: unknown, k: string) => {
+     const v = (o as Record<string, unknown>)[k];
+     return Array.isArray(v) ? v.length : 0;
+   };
+   
+   const toPts = (p?: LngLat[] | null) =>
+     (p ?? []).filter((x) => Array.isArray(x) && x.length >= 2).map(([lng, lat]) => ({ lat, lng }));
+   
+   function joinLegs(legs: LegsMgr["legs"]) {
+     const out: Array<{ lat: number; lng: number }> = [];
+     for (const l of legs) {
+       const pts = toPts(l.path);
+       out.push(...(out.length && pts.length ? pts.slice(1) : pts));   // 구간 끝 = 다음 구간 시작 → 겹치는 점 1개 제외
+     }
+     return out;
+   }
+   
+   function blocksOf(m: LegsMgr): MealBlock[] {
+     const b = (m as unknown as { meals?: MealBlock[] }).meals;
+     return b?.length ? b : [{ meal: "lunch", remaining_stops: m.remaining_stops,
+       preview: m.preview as unknown as MealBlock["preview"], preview_stale: Boolean(m.preview_stale) }];
+   }
+   
+   /** 중식/석식 탭: 매니저별 그 식사 블록(남은 경로·관제)과 구간만 남김. 그 식사가 없는 매니저는 뺌. 전체 = 그대로 */
+   function pickMeal(d: RouteLegsResp | null, meal: Meal): RouteLegsResp | null {
+     if (!d || meal === "all") return d;
+     const managers = d.managers.flatMap((m) => {
+       const b = blocksOf(m).find((x) => x.meal === meal);
+       const legs = m.legs.filter((l) => legMeal(l) === meal);
+       if (!b && legs.length === 0) return [];
+       return [{
+         ...m, ...(b ?? { remaining_stops: 0, preview: null, preview_stale: false }), legs,
+         distance_m: legs.reduce((a, l) => a + numOf(l, "distance_m"), 0),
+         duration_ms: legs.reduce((a, l) => a + numOf(l, "duration_ms"), 0),
+         stops: legs.reduce((a, l) => a + lenOf(l, "stop_ids"), 0),
+         unreachable: legs.filter((l) => (l as unknown as { status?: string }).status === "unreachable").length,
+       } as unknown as LegsMgr];
+     });
+     return { ...d, managers };
+   }
+   
+   function toRoutes(raw: RouteLegsResp | null, stops: StopPoint[], meal: Meal): RouteSummary[] {
+     const d = pickMeal(raw, meal);
+     if (!d) return [];
+     const meta = new Map<number, { name?: string | null; color?: string | null }>();
+     for (const s of stops) {
+       if (s.manager_id != null && !meta.has(s.manager_id)) meta.set(s.manager_id, { name: s.manager_name, color: s.manager_color });
+     }
+     const split = meal === "all";
+     return d.managers.map((m) => {
+       const bl = split ? blocksOf(m) : [];
+       const pv = (x: string) => toPts(bl.find((b) => b.meal === x)?.preview?.path);
+       return {
+         manager_id: m.manager_id,
+         manager_name: meta.get(m.manager_id)?.name ?? null,
+         manager_color: meta.get(m.manager_id)?.color ?? null,
+         mode: m.remaining_stops > 0 ? (m.stops > 0 ? "live" : "preview") : "result",
+         completed_path: joinLegs(split ? m.legs.filter((l) => legMeal(l) === "lunch") : m.legs),
+         remaining_path: split ? pv("lunch") : toPts(m.preview?.path),
+         dinner_completed_path: split ? joinLegs(m.legs.filter((l) => legMeal(l) === "dinner")) : [],
+         dinner_remaining_path: split ? pv("dinner") : [],
+         distance_m: m.distance_m,
+         duration_ms: m.duration_ms,
+         completed_stops: m.stops,
+         remaining_stops: m.remaining_stops,
+         toll_fare: 0,
+         fuel_price_naver: 0,          // 연비 없으면 NAVER 기본 연비 값 → 지도에서는 표시 안 함 (물류비 화면 참고 칸에서만)
+         origin_name: "출발지",
+         origin_latitude: d.origin.lat,
+         origin_longitude: d.origin.lng,
+         source: "cache",
+       } as RouteSummary;
+     });
+   }   
 
 
 export default function DashboardPage() {
@@ -79,6 +126,7 @@ export default function DashboardPage() {
   const [routesError, setRoutesError] = useState("");
   const [lastAt, setLastAt] = useState<Date | null>(null);
   const [focusStop, setFocusStop] = useState<{ id: string; n: number } | null>(null);   // [S3-P2d-5] 관제 → 지도 마커
+  const [meal, setMeal] = useState<Meal>("all");   // [D2-c4] 전체 / 중식 / 석식 탭
   const canExclude = useCan("dashboard", "C");   // 관제 제외 추가 (서버: POST /control-excludes = C)
   const canRelease = useCan("dashboard", "D");   // 관제 제외 해제 (서버: DELETE /control-excludes = D)
   const [dwellOpt, setDwellOpt] = useState<number | null>(() => {
@@ -99,6 +147,12 @@ export default function DashboardPage() {
   const rows = delivery.data?.managers ?? [];
   const stops = delivery.data?.stops ?? [];
   const byLineup = delivery.data?.by_lineup ?? {};
+  // [D2-c4] 식사 탭: 지도·남은 경로·관제만 거름 (상단 카드·매니저 표·라인업 표는 전체 그대로)
+  const viewStops = useMemo(() => (meal === "all" ? stops : stops.filter((s) => mealOfStop(s) === meal)), [stops, meal]);
+  const mealCount = useMemo(() => {
+    const act = stops.filter((s) => !s.cancelled);
+    return { all: act.length, lunch: act.filter((s) => mealOfStop(s) === "lunch").length, dinner: act.filter((s) => mealOfStop(s) === "dinner").length };
+  }, [stops]);
   const lineupMeta = useMemo(() => {
     const d = delivery.data;
     if (d?.lineup_meta?.length) return d.lineup_meta;
@@ -131,6 +185,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     setSelectedManagerId(null);
+    setMeal("all");   // [D2-c4] 날짜 바꾸면 전체 탭
     setFocusStop(null);    
     loadRoutes().catch(() => {});
   }, [date]);
@@ -151,6 +206,11 @@ export default function DashboardPage() {
     if (!rows.some((m) => m.manager_id === selectedManagerId)) setSelectedManagerId(null);
   }, [rows, selectedManagerId]);
 
+  useEffect(() => {   // [D2-c4] 중식/석식 탭에 배송지가 없는 매니저는 선택 해제
+    if (meal === "all" || selectedManagerId == null || stops.length === 0) return;
+    if (!viewStops.some((s) => s.manager_id === selectedManagerId)) setSelectedManagerId(null);
+  }, [meal, viewStops, selectedManagerId, stops.length]);
+
   // 자동 갱신: 오늘·진행 중 날짜 + 사용자가 켠 경우에만
   usePolling(refreshAll, auto.sec * 1000, Boolean(live) && auto.on);
 
@@ -158,13 +218,14 @@ export default function DashboardPage() {
   const error = status.error || delivery.error || routesError;
 
   // [S3-P2d-2b-2] 남은 경로 미리보기 (버튼으로만 NAVER 호출, 저장·물류비 반영 안 함)
-  const routes = useMemo(() => toRoutes(routesData, stops), [routesData, stops]);
+  const viewData = useMemo(() => pickMeal(routesData, meal), [routesData, meal]);   // [D2-c4]
+  const routes = useMemo(() => toRoutes(routesData, stops, meal), [routesData, stops, meal]);
   // [S3-P2k] 지도 마커와 같은 계산 → 노선 상세·지연 목록의 '번호'
   const stopOrder = useMemo(
-    () => buildStopOrder(stops, phaseOf(st?.state), routesData?.origin ?? null),
-    [stops, st?.state, routesData?.origin],
+    () => buildStopOrder(viewStops, phaseOf(st?.state), routesData?.origin ?? null),
+    [viewStops, st?.state, routesData?.origin],
   );  
-  const pvRows = routesData?.managers.filter((m) => m.remaining_stops > 0) ?? [];
+  const pvRows = viewData?.managers.filter((m) => m.remaining_stops > 0) ?? [];
   const pvTarget = selectedManagerId == null ? pvRows : pvRows.filter((m) => m.manager_id === selectedManagerId);
   const pvStale = pvTarget.filter((m) => m.preview_stale).length;
 
@@ -175,7 +236,7 @@ export default function DashboardPage() {
     setPvMsg("");
     try {
       if (selectedManagerId != null) {
-        const r = await previewRoute(date, selectedManagerId);
+        const r = await previewRoute(date, selectedManagerId, meal === "all" ? undefined : meal);   // [D2-c4] 탭 식사로 계산
         setPvMsg(r.cached
           ? "바뀐 곳이 없어 이전 계산을 그대로 표시합니다"
           : `계산 완료 · 호출 ${r.calls}회${r.skipped ? ` · ${r.skipped}곳 연결 불가` : ""}`);
@@ -237,6 +298,18 @@ export default function DashboardPage() {
         </>
       )}
 
+      {/* [D2-c4] 전체 / 중식 / 석식 탭 (석식이 있는 날만) */}
+      {!error && mealCount.dinner > 0 && (
+        <div className="toolbar meal-tabs">
+          {MEAL_TABS.map(([k, label]) => (
+            <Button key={k} size="sm" variant={meal === k ? "primary" : "ghost"} onClick={() => setMeal(k)}>
+              {label} {num(mealCount[k])}
+            </Button>
+          ))}
+          <span className="muted small">지도·남은 경로·관제에 적용 · 중식·석식 노선은 각각 출발지에서 시작</span>
+        </div>
+      )}
+
       {!error && stops.length > 0 && routesData && pvTarget.length > 0 && (
         <div className="toolbar" style={{ marginTop: 12, flexWrap: "wrap", rowGap: 8 }}>
           <Button size="sm" variant="primary" disabled={pvBusy || !routesData.enabled} onClick={() => { runPreview().catch(() => {}); }}>
@@ -251,13 +324,14 @@ export default function DashboardPage() {
 
       {!error && stops.length > 0 && (
         <MapSection
-          stops={stops}
+          stops={viewStops}
+          mealTab={meal}
           routes={routes}
 
           state={st?.state}          
           selectedManagerId={selectedManagerId}
           onSelectManager={setSelectedManagerId}
-          autoFitKey={`${date}:${selectedManagerId ?? "all"}`}
+          autoFitKey={`${date}:${meal}:${selectedManagerId ?? "all"}`}
           loading={delivery.loading}
           routesLoading={routesLoading}
           focusStop={focusStop}
@@ -265,9 +339,9 @@ export default function DashboardPage() {
       )}
 
       <div id="dash-map-anchor" />
-      {!error && routesData && routesData.managers.length > 0 && (
+      {!error && viewData && viewData.managers.length > 0 && (
         <ControlTable
-          data={routesData}
+          data={viewData}
           names={mgrNames}
           selected={selectedManagerId}
           onSelect={setSelectedManagerId}
