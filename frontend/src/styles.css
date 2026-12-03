@@ -704,6 +704,7 @@ tr.wl-dirty td { background: #fffbeb; }
 .login-desc { margin: 0 0 24px; color: var(--muted); }
 .login-card .error-box { margin: 0 0 24px; text-align: center; word-break: keep-all; }
 .login-btn { display: inline-flex; justify-content: center; width: 100%; height: 42px; align-items: center; text-decoration: none; }
+
 /* [D1-e] 인센티브 숫자 칸 아래 설명 줄: 칸 폭을 넓히지 않고 줄바꿈 */
 .tbl td.num .inc-sub { white-space: normal; word-break: keep-all; max-width: 8em; margin-left: auto; line-height: 1.3; font-size: var(--fs-xs); }
 .inc-row { flex-wrap: wrap; }
@@ -715,3 +716,14 @@ tr.wl-dirty td { background: #fffbeb; }
 .mk-num.meal-mix { color: var(--dinner-mix); }
 .mk-num.meal-dn { color: var(--dinner); }
 .mk-num.meal-mix, .mk-num.meal-dn { text-shadow: -1px 0 #fff, 1px 0 #fff, 0 -1px #fff, 0 1px #fff; }   /* 어두운 매니저 색에서도 읽히게 */
+
+/* [D2-c] 노선 목록 석식 수 · 범례 글자색 견본 */
+.rl-count { white-space: nowrap; }
+.rl-dn { margin-left: 4px; font-size: var(--fs-xs); font-weight: 600; color: var(--dinner-mix); }
+.lg-num {
+  display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-right: 4px;
+  border-radius: 50%; background: var(--muted); color: #fff; font-size: 10px; font-weight: 800;
+}
+.lg-num.meal-mix { color: var(--dinner-mix); }
+.lg-num.meal-dn { color: var(--dinner); }
+.lg-num.meal-mix, .lg-num.meal-dn { text-shadow: -1px 0 #fff, 1px 0 #fff, 0 -1px #fff, 0 1px #fff; }

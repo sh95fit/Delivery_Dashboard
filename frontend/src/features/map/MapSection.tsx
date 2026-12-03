@@ -30,7 +30,7 @@ type Pt = { lat: number; lng: number };
 type StopGroup = { key: string; latitude: number; longitude: number; items: StopPoint[] };
 type Entry = { marker: any; group: StopGroup };
 type Row = {
-  id: number; name: string; color: string; stops: number; done: number; meals: number;
+  id: number; name: string; color: string; stops: number; done: number; meals: number; dinner: number;
   km: number; min: number; hasLine: boolean; hasOrder: boolean;
 };
 type SortKey = "name" | "todo" | "stops";
@@ -356,9 +356,10 @@ export default function MapSection({
       if (s.manager_id == null) continue;
       const it = m.get(s.manager_id) ?? {
         id: s.manager_id, name: s.manager_name ?? String(s.manager_id), color: safeColor(s.manager_color),
-        stops: 0, done: 0, meals: 0, km: 0, min: 0, hasLine: false, hasOrder: false,
+        stops: 0, done: 0, meals: 0, dinner: 0, km: 0, min: 0, hasLine: false, hasOrder: false,
       };
       if (!s.cancelled) it.stops += 1;     // [S3-P2f] 배송 취소는 완료/전체 수에서 뺌
+      if (!s.cancelled && isDinner(s)) it.dinner += 1;   // [D2-c] 석식 배송지 수
       it.meals += s.meals ?? 0;
       if (s.delivered_at) it.done += 1;
       if (stopNo(s, order) != null) it.hasOrder = true;       
@@ -390,6 +391,7 @@ export default function MapSection({
       stops: stops.filter((s) => !s.cancelled).length,
       done: stops.filter((s) => s.delivered_at).length,
       unassigned: stops.filter((s) => s.manager_id == null).length,
+      dinner: stops.filter((s) => !s.cancelled && isDinner(s)).length,
     }),
     [stops],
   );
@@ -718,7 +720,7 @@ export default function MapSection({
               >
                 <div className="rl-line">
                   <span className="rl-name">전체 노선 {num(rows.length)}개</span>
-                  <span className="rl-count">{phase === "preview" ? num(totals.stops) : `${num(totals.done)}/${num(totals.stops)}`}</span>
+                  <span className="rl-count">{phase === "preview" ? num(totals.stops) : `${num(totals.done)}/${num(totals.stops)}`}{totals.dinner > 0 && <span className="rl-dn">(석식 {num(totals.dinner)})</span>}</span>
                 </div>
               </button>
               {listRows.map((r) => {
@@ -735,7 +737,7 @@ export default function MapSection({
                     <div className="rl-line">
                       <span className="dot" style={{ background: r.color }} />
                       <span className="rl-name">{r.name}</span>
-                      <span className="rl-count">{phase === "preview" ? `${num(r.stops)}곳` : `${num(r.done)}/${num(r.stops)}`}</span>
+                      <span className="rl-count">{phase === "preview" ? `${num(r.stops)}곳` : `${num(r.done)}/${num(r.stops)}`}{r.dinner > 0 && <span className="rl-dn">(석식 {num(r.dinner)})</span>}</span>
                     </div>
                     {phase !== "preview" && <div className="rl-bar"><i style={{ width: `${pct}%` }} /></div>}
                     <div className="rl-meta">
@@ -781,6 +783,14 @@ export default function MapSection({
           </>
         ) : (
           <div className="map-legend">
+            {/* [D2-c] 마커 번호 글자색 = 식사 (석식 있는 날만) */}
+            {totals.dinner > 0 && (
+              <>
+                <span className="lg"><b className="lg-num">1</b>중식</span>
+                <span className="lg"><b className="lg-num meal-mix">1</b>중식+석식</span>
+                <span className="lg"><b className="lg-num meal-dn">1</b>석식</span>
+              </>
+            )}            
             {phase === "preview" ? (
               <span className="lg"><i className="lg-mk" />예상 배송지</span>
             ) : (
