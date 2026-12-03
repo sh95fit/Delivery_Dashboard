@@ -280,7 +280,7 @@ function popupEl(
       <button type="button" class="iw-close" aria-label="닫기">✕</button>
     </div>
     <div class="iw-sub"><span class="dot" style="background:${color}"></span>${esc(mgr)}</div>
-    <div class="iw-body">${items.map((x) => itemHtml(x.s, x.no, phase, multi, multiMgr)).join("")}</div>
+    <div class="iw-body">${items.map((x) => itemHtml(x.s, x.no, phase, multi, multiMgr, mealTag)).join("")}</div>
     ${focusId != null ? `<div class="iw-foot"><button type="button" class="btn btn-sm btn-primary iw-focus">이 노선만 보기</button></div>` : ""}
   `;
   el.querySelector(".iw-close")?.addEventListener("click", onClose);
