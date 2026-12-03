@@ -731,4 +731,20 @@ tr.wl-dirty td { background: #fffbeb; }
 .lg-num.meal-mix, .lg-num.meal-dn { text-shadow: 0 1px 2px rgba(0, 0, 0, .55); }
 
 /* [D2-c4] 대시보드 식사 탭 */
-.meal-tabs { margin-top: 12px; flex-wrap: wrap; row-gap: 8px; }
+.meal-tabs { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; }   /* [D2-c5] */
+.seg { display: inline-flex; gap: 2px; padding: 3px; background: #e5e7eb; border-radius: var(--r); }
+.seg-btn {
+  display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 16px;
+  border: 0; border-radius: 8px; background: none; color: var(--muted);
+  font: inherit; font-size: var(--fs); font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.seg-btn:hover:not(.on) { color: var(--text); background: rgba(255, 255, 255, .6); }
+.seg-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.seg-btn.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
+.seg-n {
+  min-width: 24px; padding: 1px 8px; border-radius: 999px; background: rgba(0, 0, 0, .07);
+  font-size: var(--fs-sm); text-align: center; font-variant-numeric: tabular-nums;
+}
+.seg-btn.on .seg-n { background: var(--brand); color: #fff; }
+.seg-btn.seg-lunch.on .seg-n { background: var(--lunch, #0369a1); }
+.seg-btn.seg-dinner.on .seg-n { background: var(--dinner, #1e1b4b); }
