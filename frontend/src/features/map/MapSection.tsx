@@ -18,6 +18,7 @@ const LIST_KEY = "ll.map.list";
 const OFFSET_PX = 3;        // [S3-P2d-2c] 경로선을 진행 방향 오른쪽으로 띄우는 폭(화면 px)
 const ARROW_GAP_PX = 90;    // 선택 노선 화살표 간격(화면 px)
 const MAX_ARROWS = 300;     // 선 하나당 화살표 최대 개수
+const DN_CASING = "#facc15";   // [D2-c7] 석식 경로 테두리 (마커 석식 번호색과 같은 노랑)
 
 declare global {
   interface Window {
@@ -586,13 +587,27 @@ export default function MapSection({
       const dim = sel != null && !focus;
       const opacity = focus ? 1 : dim ? 0.18 : 0.85;
       const color = dim ? DIM_LINE : colorById.get(r.manager_id) ?? safeColor(r.manager_color);
-      const segments: Array<[Array<Pt> | undefined, boolean]> = [[r.completed_path, false], [r.remaining_path, true],
-        [r.dinner_completed_path, false], [r.dinner_remaining_path, true]];   // [D2-c4] 중식·석식 선 따로
-      for (const [path, dashed] of segments) {
+      const dnTab = mealTab === "dinner";
+      const segments: Array<[Array<Pt> | undefined, boolean, boolean]> = [[r.completed_path, false, dnTab], [r.remaining_path, true, dnTab],
+        [r.dinner_completed_path, false, true], [r.dinner_remaining_path, true, true]];   // [D2-c4] 중식·석식 선 따로 · [D2-c7] 셋째 값 = 석식
+      for (const [path, dashed, dn] of segments) {
         const raw = (path ?? []).filter(okPt);
         if (raw.length < 2) continue;
         const mpp = metersPerPixel(zoom, raw[0].lat);
         const pts = offsetPath(raw, OFFSET_PX * mpp);
+        if (dn && !dim) {   // [D2-c7] 석식 = 노란 테두리 (매니저 색 선 아래에 굵은 선 한 겹, 점선은 옅은 띠)
+          linesRef.current.push(new naver.maps.Polyline({
+            map,
+            path: pts.map((p) => new naver.maps.LatLng(p.lat, p.lng)),
+            strokeColor: DN_CASING,
+            strokeOpacity: dashed ? 0.45 : focus ? 1 : 0.9,
+            strokeWeight: (focus ? 6 : 4) + 4,
+            strokeLineCap: "round",
+            strokeLineJoin: "round",
+            zIndex: (focus ? 50 : 20) - 1,
+            clickable: false,
+          }));
+        }
         const line = new naver.maps.Polyline({
           map,
           path: pts.map((p) => new naver.maps.LatLng(p.lat, p.lng)),
@@ -625,7 +640,7 @@ export default function MapSection({
         }
       }
     }
-  }, [ready, effectiveRoutes, selectedManagerId, colorById, zoom]);
+  }, [ready, effectiveRoutes, selectedManagerId, colorById, zoom, mealTab]);   // [D2-c7]
 
   // 5) 출발지
   useEffect(() => {
@@ -805,6 +820,7 @@ export default function MapSection({
               <>
                 <span className="lg"><i className="lg-mk" />완료</span>
                 <span className="lg"><i className="lg-mk st-miss" />미완료</span>
+                {totals.dinner > 0 && mealTab !== "lunch" && <span className="lg"><i className="lg-line-dn" />석식 경로</span>}{/* [D2-c7] */}
               </>
             )}
             <span className="muted small">{NO_RULE[phase]} · 같은 위치는 5-6 · 실선 완료 / 점선 미완료 경로</span>
