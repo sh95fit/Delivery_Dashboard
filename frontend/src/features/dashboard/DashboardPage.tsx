@@ -313,11 +313,13 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {!error && stops.length > 0 && routesData && pvTarget.length > 0 && (
+      {!error && stops.length > 0 && routesData && (   /* [D2-c8] 호출 수·설명은 항상, 버튼은 남은 경로 있을 때만 */
         <div className="toolbar" style={{ marginTop: 12, flexWrap: "wrap", rowGap: 8 }}>
-          <Button size="sm" variant="primary" disabled={pvBusy || !routesData.enabled} onClick={() => { runPreview().catch(() => {}); }}>
-            {pvBusy ? "계산 중…" : selectedManagerId == null ? "전체 노선 남은 경로 미리보기" : "이 노선 남은 경로 미리보기"}
-          </Button>
+          {pvTarget.length > 0 && (
+            <Button size="sm" variant="primary" disabled={pvBusy || !routesData.enabled} onClick={() => { runPreview().catch(() => {}); }}>
+              {pvBusy ? "계산 중…" : selectedManagerId == null ? "전체 노선 남은 경로 미리보기" : "이 노선 남은 경로 미리보기"}
+            </Button>
+          )}
           {pvStale > 0 && <Chip tone="warn">새 완료 반영 필요 {pvStale}개 노선</Chip>}
           <span className="muted small">
             {pvMsg || `실선 = 완료 순서대로 이은 실제 경로 · 점선 = 남은 경로 예상(물류비 미반영) · 오늘 호출 ${routesData.calls_today}/${routesData.daily_limit}`}
