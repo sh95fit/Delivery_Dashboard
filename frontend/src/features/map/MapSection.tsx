@@ -18,8 +18,8 @@ const LIST_KEY = "ll.map.list";
 const OFFSET_PX = 3;        // [S3-P2d-2c] 경로선을 진행 방향 오른쪽으로 띄우는 폭(화면 px)
 const ARROW_GAP_PX = 90;    // 선택 노선 화살표 간격(화면 px)
 const MAX_ARROWS = 300;     // 선 하나당 화살표 최대 개수
-const DN_GLOW_W = 8;      // [D2-c9] 석식 경로 번짐 폭(px) — 같은 매니저 색을 옅게 넓힘
-const DN_GLOW_OP = 0.3;   // [D2-c9] 번짐 진하기 (점선은 이 값의 60%)
+const DN_GLOW_W = 5;      // [D2-c9] 석식 경로 번짐 폭(px) — 같은 매니저 색을 옅게 넓힘
+const DN_GLOW_OP = 0.5;   // [D2-c9] 번짐 진하기 (점선은 이 값의 60%)
 
 declare global {
   interface Window {
