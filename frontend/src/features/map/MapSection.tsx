@@ -18,8 +18,8 @@ const LIST_KEY = "ll.map.list";
 const OFFSET_PX = 3;        // [S3-P2d-2c] 경로선을 진행 방향 오른쪽으로 띄우는 폭(화면 px)
 const ARROW_GAP_PX = 90;    // 선택 노선 화살표 간격(화면 px)
 const MAX_ARROWS = 300;     // 선 하나당 화살표 최대 개수
-const DN_CASING = "#111827";   // [D2-c8] 석식 경로 바깥 테두리 (짙은 색 — 지도 도로색·매니저 색과 겹치지 않음)
-const DN_GAP = "#ffffff";      // [D2-c8] 테두리와 노선 색 사이 흰 틈 (어두운 배경에서도 보임)
+const DN_GLOW_W = 8;      // [D2-c9] 석식 경로 번짐 폭(px) — 같은 매니저 색을 옅게 넓힘
+const DN_GLOW_OP = 0.3;   // [D2-c9] 번짐 진하기 (점선은 이 값의 60%)
 
 declare global {
   interface Window {
@@ -596,19 +596,12 @@ export default function MapSection({
         if (raw.length < 2) continue;
         const mpp = metersPerPixel(zoom, raw[0].lat);
         const pts = offsetPath(raw, OFFSET_PX * mpp);
-        if (dn && !dim) {   // [D2-c8] 석식 = 짙은 바깥 테두리 + 흰 틈 (두 겹, 매니저 색 선 아래), 점선은 옅게
-          const w = focus ? 6 : 4;
-          const layers: Array<[string, number, number, number]> = [
-            [DN_CASING, 6, dashed ? 0.45 : 0.95, 2],
-            [DN_GAP, 3, dashed ? 0.7 : 1, 1],
-          ];
-          for (const [c, add, op, z] of layers) {
-            linesRef.current.push(new naver.maps.Polyline({
-              map, path: pts.map((p) => new naver.maps.LatLng(p.lat, p.lng)),
-              strokeColor: c, strokeOpacity: op, strokeWeight: w + add,
-              strokeLineCap: "round", strokeLineJoin: "round", zIndex: (focus ? 50 : 20) - z, clickable: false,
-            }));
-          }
+        if (dn && !dim) {   // [D2-c9] 석식 = 같은 매니저 색의 옅은 번짐 한 겹 (테두리 없이 자연스럽게 강조)
+          linesRef.current.push(new naver.maps.Polyline({
+            map, path: pts.map((p) => new naver.maps.LatLng(p.lat, p.lng)),
+            strokeColor: color, strokeOpacity: dashed ? DN_GLOW_OP * 0.6 : DN_GLOW_OP, strokeWeight: (focus ? 6 : 4) + DN_GLOW_W,
+            strokeLineCap: "round", strokeLineJoin: "round", zIndex: (focus ? 50 : 20) - 1, clickable: false,
+          }));
         }
         const line = new naver.maps.Polyline({
           map,
