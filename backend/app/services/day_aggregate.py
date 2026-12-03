@@ -436,6 +436,7 @@ def assemble(target: date_type, mode: str, cutoff_at: datetime, cutoff_source: s
             "manager_color": info.get("manager_color"),
             "delivered_at": info.get("delivered_at"),
             "seq": _to_int(info.get("seq")),       
+            "meal": info.get("meal") or "lunch",   # [D2-a]
             "is_internal": bool(info.get("is_internal")),
             "cancelled": bool(info.get("cancelled")),            
             "accounts": len(s["accounts"]),
