@@ -154,6 +154,7 @@ export interface StopPoint {
   app_pending_qty: number;
   net_revenue: number;
   is_internal: boolean;
+  meal?: "lunch" | "dinner" | string;   // [D2-c] 배송 건 식사 (11/29 이전·혼합 배송 = lunch)
   cancelled?: boolean;     // [S3-P2f] 배송 취소
   cancel_loss?: number;  
   internal_meals: number;

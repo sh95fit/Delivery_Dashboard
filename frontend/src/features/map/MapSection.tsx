@@ -68,6 +68,7 @@ const esc = (v: unknown) =>
 const safeColor = (c?: string | null) => (c && /^#[0-9a-fA-F]{3,8}$/.test(c) ? c : FALLBACK_COLOR);
 const okPt = (p: any): p is Pt => Boolean(p) && Number.isFinite(p.lat) && Number.isFinite(p.lng);
 const isPreviewStop = (s: StopPoint) => String(s.delivery_id).startsWith("preview-");
+const isDinner = (s: StopPoint) => s.meal === "dinner";   // [D2-c]
 const hasLine = (r?: RouteSummary) =>
   Boolean(r) && ((r!.completed_path?.length ?? 0) >= 2 || (r!.remaining_path?.length ?? 0) >= 2);
 
@@ -191,8 +192,10 @@ function markerStyle(naver: any, g: StopGroup, order: Map<string, number>, sel: 
   const color = groupColor(g, sel);
   const st: MkState | null = dim ? null : markerState(vis, phase);
   const extra = !dim && nums.length <= 1 && vis.length > 1 ? vis.length - 1 : 0;
+  const dn = dim ? 0 : vis.filter(isDinner).length;   // [D2-c] 글자색만: 중식 흰색 / 섞임 옅은 남색 / 석식 짙은 남색
+  const mealCls = dn === 0 ? "" : dn === vis.length ? " meal-dn" : " meal-mix";
   const cls = ["mk", focus && "focus", dim && "dim"].filter(Boolean).join(" ");
-  const numCls = st ? `mk-num st-${st}` : "mk-num";
+  const numCls = (st ? `mk-num st-${st}` : "mk-num") + mealCls;
   const style = dim ? "" : `background:${color}`;
   const content =
     `<div class="${cls}"><span class="${numCls}" style="${style}">${dim ? "" : esc(noLabel(nums))}` +
@@ -209,7 +212,9 @@ function statusChip(s: StopPoint, phase: Phase) {
   return `<span class="chip chip-danger">미완료</span>`;
 }
 
-function itemHtml(s: StopPoint, no: number | undefined, phase: Phase, multi: boolean, multiMgr: boolean) {
+function itemHtml(s: StopPoint, no: number | undefined, phase: Phase, multi: boolean, multiMgr: boolean, mealTag: boolean) {
+  const mealChip = !mealTag ? "" : isDinner(s)   // [D2-c] 석식이 있는 곳: 점심 / 저녁 배지
+    ? `<span class="chip chip-dinner">저녁</span>` : `<span class="chip chip-lunch">점심</span>`;
   const meals =
     (s.dinner_meals ?? 0) > 0
       ? `${num(s.meals)}식 (중식 ${num(s.lunch_meals ?? 0)} · 석식 ${num(s.dinner_meals)})`
@@ -237,7 +242,7 @@ function itemHtml(s: StopPoint, no: number | undefined, phase: Phase, multi: boo
   return `<div class="iw-item">
     ${multi ? `<div class="iw-name">${badge}${esc(name)}</div>` : ""}
     ${s.detail_address?.trim() ? `<div class="iw-detail">${esc(s.detail_address)}</div>` : ""}
-    <div class="iw-chips">${statusChip(s, phase)}${s.is_internal ? `<span class="chip chip-internal">직원식</span>` : ""}</div>
+    <div class="iw-chips">${mealChip}${statusChip(s, phase)}${s.is_internal ? `<span class="chip chip-internal">직원식</span>` : ""}</div>
     <dl class="iw-grid">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
   </div>`;
 }
@@ -255,10 +260,14 @@ function popupEl(
     });
   const multi = items.length > 1;
   const multiMgr = new Set(items.map((x) => x.s.manager_id ?? null)).size > 1;
+  const mealTag = items.some((x) => isDinner(x.s));   // [D2-c]
+  const sameAddr = multi && items.every((x) => x.s.address_id != null && x.s.address_id === items[0].s.address_id);
   const first = items[0].s;
   const color = groupColor(g, sel);
   const label = noLabel(groupNos(g, order, null));
-  const title = multi ? `같은 건물·인근 ${items.length}곳` : first.address_name?.trim() || `주소ID ${first.address_id}`;
+  const title = multi && !sameAddr
+    ? `같은 건물·인근 ${items.length}곳`
+    : first.address_name?.trim() || `주소ID ${first.address_id}`;   // [D2-c] 같은 배송지 중식·석식 = 배송지 이름
   const mgr = multiMgr ? "매니저 여러 명" : first.manager_name ?? "미배정";
   const focusId = !multiMgr && typeof first.manager_id === "number" && first.manager_id !== sel ? first.manager_id : null;
 

@@ -707,3 +707,11 @@ tr.wl-dirty td { background: #fffbeb; }
 /* [D1-e] 인센티브 숫자 칸 아래 설명 줄: 칸 폭을 넓히지 않고 줄바꿈 */
 .tbl td.num .inc-sub { white-space: normal; word-break: keep-all; max-width: 8em; margin-left: auto; line-height: 1.3; font-size: var(--fs-xs); }
 .inc-row { flex-wrap: wrap; }
+
+/* [D2-c] 중식·석식 구분 — 마커는 글자색만 (바탕 = 매니저 색, 흰 테두리·미완료 링 그대로) */
+:root { --lunch: #0369a1; --lunch-soft: #f0f9ff; --lunch-line: #bae6fd; --dinner: #1e1b4b; --dinner-mix: #6366f1; }
+.chip-lunch { background: var(--lunch-soft); color: var(--lunch); border-color: var(--lunch-line); }
+.chip-dinner { background: var(--dinner); color: #fff; border-color: var(--dinner); }
+.mk-num.meal-mix { color: var(--dinner-mix); }
+.mk-num.meal-dn { color: var(--dinner); }
+.mk-num.meal-mix, .mk-num.meal-dn { text-shadow: -1px 0 #fff, 1px 0 #fff, 0 -1px #fff, 0 1px #fff; }   /* 어두운 매니저 색에서도 읽히게 */
