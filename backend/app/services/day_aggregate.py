@@ -27,20 +27,28 @@ from datetime import date as date_type, datetime, time, timedelta, timezone
 
 from sqlalchemy import bindparam, text
 
+from app.services import meal_rules
+
 KST = timezone(timedelta(hours=9))
 
-# 라인업 = (product_id, 구분, 표시명). 순서 = 화면 순서.
-# 새 라인업은 여기 한 줄만 추가하면 집계·매니저 표·라인업 표에 모두 반영된다 (day_cache VERSION도 올릴 것)
+# 라인업 = (화면 키 product_id, 구분, 표시명). 순서 = 화면 순서.
+# [D2-a] 상품 ID·식사 판정은 meal_rules.PRODUCTS 한 곳. 같은 상품의 새 ID(35·37·36)는
+#        LINEUP_KEY_OF로 기존 키(2·31·30)에 합쳐 한 줄로 보인다. (day_cache VERSION도 올릴 것)
 LINEUPS = (
     (4, "lunch", "가정식"),
     (23, "lunch", "프레시밀"),
     (29, "lunch", "라이트밀"),
+    (21, "lunch", "파일럿 가정식"),
     (2, "dinner", "가정식"),
     (31, "dinner", "프레시밀"),
     (30, "dinner", "라이트밀"),
 )
-LUNCH_PRODUCT_IDS = tuple(p for p, meal, _ in LINEUPS if meal == "lunch")
-DINNER_PRODUCT_IDS = tuple(p for p, meal, _ in LINEUPS if meal == "dinner")
+_CANON = {(meal_rules.PRODUCTS[p][0], meal): p for p, meal, _ in LINEUPS}
+LINEUP_KEY_OF = {pid: _CANON[(lu, meal)] for pid, (lu, meal, _) in meal_rules.PRODUCTS.items()
+                 if (lu, meal) in _CANON}      # 상품 ID → 화면 키 (35→2, 37→31, 36→30)
+QUERY_IDS = tuple(sorted(LINEUP_KEY_OF))        # 주문 조회 대상 (구·신 ID 모두)
+LUNCH_PRODUCT_IDS = meal_rules.ids(meal="lunch")
+DINNER_PRODUCT_IDS = meal_rules.DINNER_IDS
 LINEUP_IDS = tuple(p for p, _, _ in LINEUPS)
 LINEUP_ORDER = LINEUP_IDS
 LINEUP_META = [{"id": str(p), "meal": meal, "label": label} for p, meal, label in LINEUPS]
@@ -88,7 +96,21 @@ _SRC_FIELD = {
 # 순수 함수 (DB 없음 → CI 단위 테스트 대상)
 # =====================================================================
 def meal_of(product_id) -> str:
-    return "dinner" if int(product_id) in DINNER_PRODUCT_IDS else "lunch"
+    """[D2-a] 상품 식사 구분 (meal_rules.PRODUCTS). 목록에 없으면 중식."""
+    p = meal_rules.PRODUCTS.get(int(product_id))
+    return p[1] if p else "lunch"
+
+
+def route_meal(ln: dict, target: date_type, combined: set) -> str:
+    """[D2-a] 주문 행이 붙을 배송 건의 식사. 11/30 이전·중식 상품·혼합 배송 고객사 = 중식 배송 건."""
+    if target < meal_rules.MEAL_SPLIT_FROM or meal_of(ln["product_id"]) != "dinner":
+        return "lunch"
+    return "lunch" if ln.get("account_key") in combined else "dinner"
+
+
+def set_route_meal(lines: list[dict], target: date_type, combined: set) -> None:
+    for ln in lines:
+        ln["route_meal"] = route_meal(ln, target, combined)
 
 
 def ex_vat(amount) -> int:
@@ -185,6 +207,7 @@ def prepare_lines(raw_lines: list[dict]) -> list[dict]:
         out.append({
             "src": src,
             "address_id": int(aid) if aid is not None else None,
+            "delivery_id": r.get("delivery_id"),   # [D2-a]
             "account_key": r.get("account_key"),
             "product_id": int(r["product_id"]),
             "product_name": r.get("product_name"),
@@ -321,16 +344,21 @@ def assemble(target: date_type, mode: str, cutoff_at: datetime, cutoff_source: s
     warnings = dict(warnings or {})
 
     stops: dict = {}
-    addr_to_key: dict = {}
+    addr_to_key: dict = {}      # (주소, 식사)와 주소 → 배송지 키
+    dlv_to_key: dict = {}       # [D2-a] delivery.id → 배송지 키 (11/30부터 orders.delivery_id로 정확히 붙임)
+    use_dlv = mode == MODE_DELIVERY and target >= meal_rules.MEAL_SPLIT_FROM
     for info in stop_infos:
         key = info["key"]
         stops[key] = {"info": info, "b": _bucket(), "accounts": set(), "lineups": {}}
+        if use_dlv and info.get("delivery_id") is not None:
+            dlv_to_key[str(info["delivery_id"])] = key
         if info.get("address_id") is not None:
-            # 같은 주소에 delivery 행이 여러 개면 첫 행에만 주문을 붙인다 (이중 합산 방지)
+            # 같은 주소·같은 식사에 delivery 행이 여러 개면 첫 행에만 주문을 붙인다 (이중 합산 방지)
             aid = int(info["address_id"])
-            prev = addr_to_key.get(aid)
-            if prev is None or (stops[prev]["info"].get("cancelled") and not info.get("cancelled")):
-                addr_to_key[aid] = key      # [S3-P2f] 같은 주소에 취소·정상 행이 같이 있으면 정상 행에 붙임
+            for ak in ((aid, info.get("meal") or "lunch"), aid):
+                prev = addr_to_key.get(ak)
+                if prev is None or (stops[prev]["info"].get("cancelled") and not info.get("cancelled")):
+                    addr_to_key[ak] = key      # [S3-P2f] 같은 주소에 취소·정상 행이 같이 있으면 정상 행에 붙임
 
     total = _bucket()
     all_accounts: set = set()
@@ -339,7 +367,10 @@ def assemble(target: date_type, mode: str, cutoff_at: datetime, cutoff_source: s
     unplaced_qty = 0
 
     for ln in lines:
-        key = addr_to_key.get(ln["address_id"])
+        key = dlv_to_key.get(str(ln.get("delivery_id"))) if ln.get("delivery_id") is not None else None
+        if key is None and ln["address_id"] is not None:   # [D2-a] 주소로 붙일 때는 같은 식사 건 우선
+            aid = int(ln["address_id"])
+            key = addr_to_key.get((aid, ln.get("route_meal") or "lunch")) or addr_to_key.get(aid)
         if key is None:
             unplaced_lines += 1
             unplaced_qty += ln["qty"]
@@ -354,7 +385,7 @@ def assemble(target: date_type, mode: str, cutoff_at: datetime, cutoff_source: s
             s["accounts"].add(ln["account_key"])
             all_accounts.add(ln["account_key"])
 
-        pid = str(ln["product_id"])
+        pid = str(LINEUP_KEY_OF.get(ln["product_id"], ln["product_id"]))   # [D2-a] 35→2 등 같은 상품은 한 줄
         name = ln["product_name"] or pid
         net = ln["gross_ex"] - ln["refund_ex"]
 
@@ -414,7 +445,7 @@ def assemble(target: date_type, mode: str, cutoff_at: datetime, cutoff_source: s
         stop.update(_finish(s["b"]))
         stops_out.append(stop)
 
-    stops_out.sort(key=lambda x: (x["manager_id"] is None, x["manager_id"] or 0, str(x["delivery_id"])))
+    stops_out.sort(key=lambda x: (x["manager_id"] is None, x["manager_id"] or 0, x["meal"] != "lunch", str(x["delivery_id"])))
 
     # ---- 매니저 출력 (배송지 묶음을 그대로 합산) ----
     mgrs: dict = {}
@@ -428,6 +459,7 @@ def assemble(target: date_type, mode: str, cutoff_at: datetime, cutoff_source: s
         m["stops"] += 1
         m["internal_stops"] += 1 if st["is_internal"] else 0
         m["cancel_stops"] += 1 if st["cancelled"] else 0
+        m["dinner_stops"] = m.get("dinner_stops", 0) + (1 if st["meal"] == "dinner" else 0)   # [D2-a]
         _merge(m["b"], s["b"])
         m["accounts"] |= s["accounts"]
         _merge_lineups(m["lineups"], s["lineups"])
@@ -441,6 +473,8 @@ def assemble(target: date_type, mode: str, cutoff_at: datetime, cutoff_source: s
             "manager_color": m["color"],
             "stops": m["stops"],
             "internal_stops": m["internal_stops"],
+            "lunch_stops": m["stops"] - m.get("dinner_stops", 0),   # [D2-a]
+            "dinner_stops": m.get("dinner_stops", 0),
             "cancel_stops": m["cancel_stops"],            
             "accounts": len(m["accounts"]),
             "lineups": m["lineups"],
@@ -461,6 +495,8 @@ def assemble(target: date_type, mode: str, cutoff_at: datetime, cutoff_source: s
         "unassigned_stops": sum(1 for st in stops_out if st["manager_id"] is None),
         "no_coord_stops": no_coord,
         "internal_stops": sum(1 for st in stops_out if st["is_internal"]),
+        "lunch_stops": sum(1 for st in stops_out if st["meal"] != "dinner"),   # [D2-a]
+        "dinner_stops": sum(1 for st in stops_out if st["meal"] == "dinner"),
         "cancel_stops": sum(1 for st in stops_out if st["cancelled"]),        
     })
     warnings.update({
@@ -592,8 +628,9 @@ SQL_CUTOFF = "SELECT MAX(order_completed_at) FROM schedules WHERE delivery_on = 
 
 SQL_DELIVERY_STOPS = """
 SELECT d.id AS delivery_id, d.address_id, d.manager_id, d.delivered_at, d.ordering AS seq, d.status, a.account_id,
+       COALESCE(d.meal_type, 'lunch') AS meal_type,
        m.name AS manager_name, m.color AS manager_color,
-       a.name AS address_name, a.detail_address, a.latitude, a.longitude, a.delivery_hour
+       a.name AS address_name, a.detail_address, a.latitude, a.longitude, a.delivery_hour, a.dinner_delivery_hour
 FROM delivery d
 LEFT JOIN addresses a ON a.id = d.address_id
 LEFT JOIN manager m ON m.id = d.manager_id
@@ -603,14 +640,16 @@ ORDER BY d.id
 
 SQL_ADDRESS_STOPS = """
 SELECT a.id AS address_id, a.account_id, a.manager_id, m.name AS manager_name, m.color AS manager_color,
-       a.name AS address_name, a.detail_address, a.latitude, a.longitude, a.delivery_hour
+       a.dinner_manager_id, dm.name AS dinner_manager_name, dm.color AS dinner_manager_color,
+       a.name AS address_name, a.detail_address, a.latitude, a.longitude, a.delivery_hour, a.dinner_delivery_hour
 FROM addresses a
 LEFT JOIN manager m ON m.id = a.manager_id
+LEFT JOIN manager dm ON dm.id = a.dinner_manager_id
 WHERE a.id IN :ids
 """
 
 SQL_ORDER_LINES = """
-SELECT o.address_id, o.account_id, o.source, od.product_id, p.name AS product_name,
+SELECT o.address_id, o.account_id, o.source, o.delivery_id, od.product_id, p.name AS product_name,
        SUM(CASE WHEN od.is_refund = 0 THEN od.quantity     ELSE 0 END) AS qty,
        SUM(CASE WHEN od.is_refund = 0 THEN od.total_amount ELSE 0 END) AS gross,
        SUM(CASE WHEN od.is_refund = 1 THEN od.quantity     ELSE 0 END) AS refund_qty,
@@ -623,7 +662,7 @@ JOIN `order-details` od
 LEFT JOIN products p ON p.id = od.product_id
 WHERE o.delivery_date = :d
   AND o.deleted_at IS NULL
-GROUP BY o.address_id, o.account_id, o.source, od.product_id, p.name
+GROUP BY o.address_id, o.account_id, o.source, o.delivery_id, od.product_id, p.name
 """
 
 SQL_APP_PENDING = """
@@ -690,7 +729,7 @@ def summarize_cancelled(rows, live_address_ids: set) -> dict:
 def fetch_cancelled(conn, target: date_type) -> list[dict]:
     rows = conn.execute(
         text(SQL_CANCELLED).bindparams(bindparam("lineups", expanding=True)),
-        {"d": target, "lineups": list(LINEUP_IDS)},
+        {"d": target, "lineups": list(QUERY_IDS)},
     ).mappings().all()
     return [dict(r) for r in rows]
 
@@ -701,24 +740,28 @@ def resolve_cutoff(conn, target: date_type) -> tuple[datetime, str]:
 
 
 def delivery_row_to_info(r) -> dict:
-    """delivery 행 → 배송지 정보. delivery.id는 UUID 문자열이므로 형 변환하지 않는다."""
+    """delivery 행 → 배송지 정보. delivery.id는 UUID 문자열이므로 형 변환하지 않는다.
+    [D2-a] meal = delivery.meal_type (11/30 전은 전량 lunch). 석식 희망시간 = addresses.dinner_delivery_hour
+           (비면 None → 이전 순서·거리순으로 정렬, 중식 시간을 빌리지 않음)"""
+    meal = "dinner" if r.get("meal_type") == "dinner" else "lunch"
     return {
         "key": f"d{r['delivery_id']}",
         "delivery_id": str(r["delivery_id"]),
         "route_item_id": r["delivery_id"],
+        "meal": meal,
         "address_id": r["address_id"],
-        "account_id": r.get("account_id"),        
+        "account_id": r.get("account_id"),
         "address_name": r["address_name"],
         "detail_address": r["detail_address"],
         "latitude": r["latitude"],
         "longitude": r["longitude"],
-        "delivery_hour": r["delivery_hour"],
+        "delivery_hour": r.get("dinner_delivery_hour") if meal == "dinner" else r["delivery_hour"],
         "manager_id": r["manager_id"],
         "manager_name": r["manager_name"],
         "manager_color": manager_color(r["manager_id"], r["manager_color"]),
         "delivered_at": to_kst(r["delivered_at"]),
-        "seq": r.get("seq"),        
-        "cancelled": r.get("status") == "cancel",     # [S3-P2f] 운영 앱 배송 취소        
+        "seq": r.get("seq"),
+        "cancelled": r.get("status") == "cancel",     # [S3-P2f] 운영 앱 배송 취소
     }
 
 
@@ -727,35 +770,66 @@ def fetch_delivery_stops(conn, target: date_type) -> list[dict]:
     return [delivery_row_to_info(r) for r in rows]
 
 
-def fetch_address_stops(conn, address_ids: list[int]) -> list[dict]:
-    if not address_ids:
-        return []
-    rows = conn.execute(
-        text(SQL_ADDRESS_STOPS).bindparams(bindparam("ids", expanding=True)),
-        {"ids": list(address_ids)},
-    ).mappings().all()
-    return [{
-        "key": f"a{r['address_id']}",
-        "delivery_id": f"preview-{r['address_id']}",
-        "route_item_id": int(r["address_id"]),
-        "address_id": int(r["address_id"]),
-        "account_id": r["account_id"],        
+SQL_COMBINED = "SELECT id FROM accounts WHERE combined_meal_delivery = 1"
+
+
+def fetch_combined_accounts(conn) -> set:
+    """[D2-a] 혼합 배송 고객사 (지금 값 기준). 실패하면 빈 집합 → 석식 상품은 석식 배송 건으로 본다."""
+    try:
+        return {int(r[0]) for r in conn.execute(text(SQL_COMBINED)).fetchall()}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def _preview_info(r, meal: str) -> dict:
+    """[D2-a] 미리보기 배송 건. 석식 = dinner_manager_id (비어 있으면 중식 매니저), 같은 주소도 별도 건."""
+    dn = meal == "dinner"
+    use_dm = dn and r.get("dinner_manager_id") is not None
+    aid = int(r["address_id"])
+    mid = r["dinner_manager_id"] if use_dm else r["manager_id"]
+    return {
+        "key": f"a{aid}:dinner" if dn else f"a{aid}",
+        "delivery_id": f"preview-{aid}-dinner" if dn else f"preview-{aid}",
+        "route_item_id": aid,
+        "meal": meal,
+        "address_id": aid,
+        "account_id": r["account_id"],
         "address_name": r["address_name"],
         "detail_address": r["detail_address"],
         "latitude": r["latitude"],
         "longitude": r["longitude"],
-        "delivery_hour": r["delivery_hour"],
-        "manager_id": r["manager_id"],
-        "manager_name": r["manager_name"],
-        "manager_color": manager_color(r["manager_id"], r["manager_color"]),
+        "delivery_hour": r.get("dinner_delivery_hour") if dn else r["delivery_hour"],
+        "manager_id": mid,
+        "manager_name": r["dinner_manager_name"] if use_dm else r["manager_name"],
+        "manager_color": manager_color(mid, r["dinner_manager_color"] if use_dm else r["manager_color"]),
         "delivered_at": None,
         "seq": None,
-        "cancelled": False,        
-    } for r in sorted(rows, key=lambda x: x["address_id"])]
+        "cancelled": False,
+    }
+
+
+def fetch_address_stops(conn, address_ids, dinner_address_ids=()) -> list[dict]:
+    """미리보기 배송지. [D2-a] 중식 건 = address_ids, 석식 건 = dinner_address_ids (같은 주소면 2건)."""
+    lunch, dinner = set(address_ids), set(dinner_address_ids)
+    ids = sorted(lunch | dinner)
+    if not ids:
+        return []
+    rows = conn.execute(
+        text(SQL_ADDRESS_STOPS).bindparams(bindparam("ids", expanding=True)),
+        {"ids": ids},
+    ).mappings().all()
+    out = []
+    for r in sorted(rows, key=lambda x: x["address_id"]):
+        aid = int(r["address_id"])
+        if aid in lunch:
+            out.append(_preview_info(r, "lunch"))
+        if aid in dinner:
+            out.append(_preview_info(r, "dinner"))
+    return out
 
 
 SQL_LAST_SEQ = """
-SELECT d.manager_id, d.address_id, d.ordering AS seq
+SELECT d.manager_id, d.address_id, COALESCE(d.meal_type, 'lunch') AS meal_type, d.ordering AS seq
 FROM delivery d
 JOIN (
   SELECT manager_id, MAX(date) AS last_date FROM delivery
@@ -768,7 +842,8 @@ WHERE d.deleted_at IS NULL AND d.ordering IS NOT NULL
 
 
 def fill_preview_seq(conn, target: date_type, stop_infos: list[dict]) -> None:
-    """미리보기: 매니저별 최근 배송일(14일 이내)의 순서를 같은 배송지에 빌려 쓴다. 실패해도 집계는 계속."""
+    """미리보기: 매니저별 최근 배송일(14일 이내)의 순서를 같은 배송지·같은 식사에 빌려 쓴다. 실패해도 집계는 계속.
+    [D2-a] 석식은 석식 배송 순서만 빌림 (11/30 전 기록은 전부 중식)"""
     mids = sorted({s["manager_id"] for s in stop_infos if s.get("manager_id") is not None})
     if not mids:
         return
@@ -779,16 +854,17 @@ def fill_preview_seq(conn, target: date_type, stop_infos: list[dict]) -> None:
         ).mappings().all()
     except Exception:  # noqa: BLE001
         return
-    last = {(int(r["manager_id"]), int(r["address_id"])): r["seq"] for r in rows}
+    last = {(int(r["manager_id"]), int(r["address_id"]), r["meal_type"] or "lunch"): r["seq"]
+            for r in rows if r["address_id"] is not None}
     for s in stop_infos:
         if s.get("manager_id") is not None and s.get("address_id") is not None:
-            s["seq"] = last.get((int(s["manager_id"]), int(s["address_id"])))
+            s["seq"] = last.get((int(s["manager_id"]), int(s["address_id"]), s.get("meal") or "lunch"))
 
 
 def fetch_order_lines(conn, target: date_type) -> list[dict]:
     rows = conn.execute(
         text(SQL_ORDER_LINES).bindparams(bindparam("lineups", expanding=True)),
-        {"d": target, "lineups": list(LINEUP_IDS)},
+        {"d": target, "lineups": list(QUERY_IDS)},
     ).mappings().all()
     out = []
     for r in rows:
@@ -797,6 +873,7 @@ def fetch_order_lines(conn, target: date_type) -> list[dict]:
             "src": src,
             "address_id": r["address_id"],
             "account_key": int(r["account_id"]) if r["account_id"] is not None else None,
+            "delivery_id": r["delivery_id"],   # [D2-a]
             "product_id": r["product_id"],
             "product_name": r["product_name"],
             "qty": r["qty"], "gross": r["gross"],
@@ -819,7 +896,7 @@ def fetch_app_pending(conn, target: date_type) -> tuple[list[dict], dict]:
         qty = int(r["qty"] or 0)
         issues["app_pending_total_qty"] += qty
         pid = r["product_id"]
-        if pid is None or int(pid) not in LINEUP_IDS:
+        if pid is None or int(pid) not in LINEUP_KEY_OF:
             issues["app_unmapped_product_qty"] += qty
             continue
         if r["address_id"] is None:
@@ -876,12 +953,14 @@ def build_day(conn, target: date_type, now: datetime | None = None) -> dict:
         warnings["insufficient_records"] = fetch_insufficient_count(conn, target)
 
     lines = prepare_lines(raw)
+    set_route_meal(lines, target, fetch_combined_accounts(conn) if target >= meal_rules.MEAL_SPLIT_FROM else set())   # [D2-a]
 
     if mode == MODE_DELIVERY:
         stop_infos = delivery_infos
     else:
-        ids = sorted({ln["address_id"] for ln in lines if ln["address_id"] is not None})
-        stop_infos = fetch_address_stops(conn, ids)
+        ids = sorted({ln["address_id"] for ln in lines if ln["address_id"] is not None and ln["route_meal"] == "lunch"})
+        dinner_ids = sorted({ln["address_id"] for ln in lines if ln["address_id"] is not None and ln["route_meal"] == "dinner"})
+        stop_infos = fetch_address_stops(conn, ids, dinner_ids)   # [D2-a] 석식은 별도 건
         fill_preview_seq(conn, target, stop_infos)
 
     targets = internal_targets()

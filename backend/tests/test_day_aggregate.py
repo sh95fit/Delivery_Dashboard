@@ -299,7 +299,7 @@ def test_cutoff_still_utc():
 
 def test_lineups_include_dinner_fresh_light():
     assert da.meal_of(31) == "dinner" and da.meal_of(30) == "dinner"
-    assert [m["id"] for m in da.LINEUP_META] == ["4", "23", "29", "2", "31", "30"]
+    assert [m["id"] for m in da.LINEUP_META] == ["4", "23", "29", "21", "2", "31", "30"]
 
 
 def test_dinner_lineup_counts():
@@ -376,3 +376,64 @@ def test_same_address_cancel_and_live_row():
     c["cancelled"] = True
     agg = _agg([c, _dlv(2, 1, 2)], [_line("web", 1, 10, 4, 1, 8800)], mode=da.MODE_DELIVERY)
     assert agg["totals"]["net_revenue"] == 8000 and agg["totals"]["cancel_loss"] == 0
+
+
+# ---- [D2-a] 중식·석식 배송 건 분리 · 신 석식 ID · 파일럿 ----
+T2 = date(2026, 12, 1)
+
+
+def test_new_dinner_ids_merge_into_one_lineup():
+    assert da.meal_of(35) == "dinner" and da.meal_of(36) == "dinner" and da.meal_of(37) == "dinner"
+    assert da.meal_of(21) == "lunch"
+    assert da.LINEUP_KEY_OF[35] == 2 and da.LINEUP_KEY_OF[37] == 31 and da.LINEUP_KEY_OF[36] == 30
+    agg = _agg([_addr(1)], [_line("web", 1, 10, 2, 1, 8800), _line("web", 1, 10, 35, 2, 17600),
+                            _line("web", 1, 10, 21, 3, 26400)])
+    assert agg["by_lineup"]["2"]["qty"] == 3 and "35" not in agg["by_lineup"]
+    assert agg["by_lineup"]["21"]["qty"] == 3
+    assert agg["totals"]["dinner_meals"] == 3 and agg["totals"]["lunch_meals"] == 3
+
+
+def _dlv_meal(did, aid, mgr, meal):
+    d = _dlv(did, aid, mgr)
+    d["meal"] = meal
+    return d
+
+
+def test_same_address_lunch_dinner_by_delivery_id():
+    stops = [_dlv_meal("L", 1, 1, "lunch"), _dlv_meal("N", 1, 2, "dinner")]
+    lines = da.prepare_lines([
+        {**_line("web", 1, 10, 4, 5, 44000), "delivery_id": "L"},
+        {**_line("web", 1, 10, 35, 3, 26400), "delivery_id": "N"},
+    ])
+    agg = da.assemble(T2, da.MODE_DELIVERY, CUTOFF, "schedule", stops, lines)
+    s = {x["delivery_id"]: x for x in agg["stops"]}
+    assert s["L"]["meals"] == 5 and s["L"]["dinner_meals"] == 0 and s["L"]["meal"] == "lunch"
+    assert s["N"]["meals"] == 3 and s["N"]["dinner_meals"] == 3 and s["N"]["meal"] == "dinner"
+    assert agg["totals"]["lunch_stops"] == 1 and agg["totals"]["dinner_stops"] == 1
+
+
+def test_preview_dinner_split_and_combined_account():
+    lines = da.prepare_lines([_line("web", 1, 10, 4, 2, 17600), _line("web", 1, 10, 35, 1, 8800),
+                              _line("web", 2, 20, 35, 4, 35200)])
+    da.set_route_meal(lines, T2, combined={20})
+    assert [ln["route_meal"] for ln in lines] == ["lunch", "dinner", "lunch"]
+    n = _addr(1, mgr=2)
+    n.update({"key": "a1:dinner", "delivery_id": "preview-1-dinner", "meal": "dinner"})
+    agg = da.assemble(T2, da.MODE_PREVIEW_OPEN, CUTOFF, "schedule", [_addr(1), n, _addr(2)], lines)
+    s = {x["delivery_id"]: x for x in agg["stops"]}
+    assert s["preview-1"]["meals"] == 2 and s["preview-1-dinner"]["meals"] == 1
+    assert s["preview-2"]["meals"] == 4 and s["preview-2"]["meal"] == "lunch"   # 혼합 배송 = 중식 건
+    old = da.prepare_lines([_line("web", 1, 10, 2, 1, 8800)])
+    da.set_route_meal(old, date(2026, 11, 27), combined=set())
+    assert old[0]["route_meal"] == "lunch"
+
+
+def test_delivery_row_meal_and_dinner_hour():
+    r = {"delivery_id": UUID, "address_id": 1, "account_id": 10, "address_name": "A",
+         "detail_address": None, "latitude": 37.5, "longitude": 127.0, "delivery_hour": "11:30",
+         "dinner_delivery_hour": None, "meal_type": "dinner",
+         "manager_id": 1, "manager_name": "M1", "manager_color": "#111", "delivered_at": None}
+    info = da.delivery_row_to_info(r)
+    assert info["meal"] == "dinner" and info["delivery_hour"] is None
+    r["meal_type"] = None
+    assert da.delivery_row_to_info(r)["meal"] == "lunch"

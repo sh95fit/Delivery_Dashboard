@@ -14,6 +14,8 @@ class ManagerDelivery(BaseModel):
     manager_name: str | None
     color: str | None
     stops: int
+    lunch_stops: int = 0     # [D2-a] 중식 배송 건
+    dinner_stops: int = 0    # [D2-a] 석식 배송 건
     meals: int
     accounts: int
     net_revenue: int
@@ -38,6 +40,7 @@ class ManagerDelivery(BaseModel):
 
 class StopPoint(BaseModel):
     delivery_id: str
+    meal: str = "lunch"      # [D2-a] 배송 건 식사 (lunch/dinner)
     address_id: int | None
     address_name: str | None
     detail_address: str | None = None

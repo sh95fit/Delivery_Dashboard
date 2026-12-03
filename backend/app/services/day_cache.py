@@ -18,7 +18,7 @@ from app.services.day_aggregate import KST
 
 logger = logging.getLogger("day_cache")
 
-VERSION = "v5"          # v5: 배송 취소(cancelled·cancel_loss) / v4: 배송 순서(seq), 배송시간 파싱 보강
+VERSION = "v6"          # v6: [D2-a] 중식·석식 배송 건 분리·신 석식 ID·파일럿 /
 TTL_TODAY = 20
 TTL_RECENT = 600
 TTL_OLD = 21600
