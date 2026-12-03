@@ -3,7 +3,8 @@ from datetime import datetime, timedelta, timezone
 from datetime import date
 
 from app.services.route_leg_calc import (DEFAULT_DWELL_MS, alloc, chunks, control_summary, coord_key, d5_code, delay_min,
-                                         dwell_ms, pending_groups, preview_input, split_legs, stop_dwells, target_at,
+                                         dwell_ms, eta_plan, focus_meal, leg_meal, meal_map, meal_progress, meal_stops,
+                                         pending_groups, preview_input, split_legs, stop_dwells, target_at,
                                          trim_preview)
 
 KST = timezone(timedelta(hours=9))
@@ -160,3 +161,38 @@ def test_preview_input_cancelled():
     o = {"lat": 37.0, "lng": 127.0}
     stops = [P("c", 7, 37.3, None, 3), {**P("d", 7, 37.4, None, 4), "cancelled": True}]
     assert [p["id"] for p in preview_input(stops, 7, o)[1]] == ["c"]   # [S3-P2f] 배송 취소는 남은 경로에서 뺌
+
+
+def M(i, mid, lat, at, seq, meal):
+    return {**P(i, mid, lat, at, seq), "meal": meal}
+
+
+def test_meal_split_independent():     # [D2-b] 석식은 중식 완료와 무관하게 출발지에서
+    o = {"lat": 37.0, "lng": 127.0}
+    stops = [M("a", 7, 37.1, "2026-12-03T03:00:00", 1, "lunch"), M("b", 7, 37.2, None, 2, "lunch"),
+             M("x", 7, 37.5, None, 1, "dinner"), M("y", 7, 37.6, None, 2, "dinner")]
+    s_l, left_l, _ = preview_input(meal_stops(stops, "lunch"), 7, o)
+    s_d, left_d, _ = preview_input(meal_stops(stops, "dinner"), 7, o)
+    assert s_l["lat"] == 37.1 and [p["id"] for p in left_l] == ["b"]
+    assert s_d == o and [p["id"] for p in left_d] == ["x", "y"]
+    assert meal_stops([{"id": 1}], "lunch") == [{"id": 1}]          # meal 없음 = 중식 (11/29 이전)
+    mm = meal_map(stops)
+    assert leg_meal(["x"], mm) == "dinner" and leg_meal(["zz"], mm) == "lunch" and leg_meal(None, mm) == "lunch"
+
+
+def test_meal_progress_focus_eta():    # [D2-b]
+    stops = [M("a", 7, 37.1, "t", 1, "lunch"), M("b", 7, 37.2, None, 2, "lunch"), M("c", 7, 37.3, None, 3, "lunch"),
+             M("d", 7, 37.4, None, 4, "lunch"), M("e", 7, 37.45, None, 5, "lunch"),
+             M("x", 7, 37.5, None, 1, "dinner"), {**M("z", 7, 37.7, None, 2, "dinner"), "cancelled": True},
+             M("q", 8, 37.8, None, 1, "lunch")]
+    p = meal_progress(stops, 7)
+    assert p == {"lunch": {"done": 1, "left": 4}, "dinner": {"done": 0, "left": 1}}   # 취소·다른 매니저 제외
+    assert focus_meal(p) == "lunch" and eta_plan(p) == [("lunch", True)]            # 중식 4곳 남음 → 석식 미리 계산 안 함
+    p3 = {"lunch": {"done": 2, "left": 3}, "dinner": {"done": 0, "left": 1}}
+    assert eta_plan(p3) == [("lunch", True), ("dinner", False)]                      # 3곳 이하 → 석식 미리 1번
+    pf = {"lunch": {"done": 4, "left": 2}, "dinner": {"done": 1, "left": 3}}         # 중식 완료 누락 + 석식 출발
+    assert focus_meal(pf) == "dinner" and eta_plan(pf) == [("dinner", True)]
+    pd = {"lunch": {"done": 0, "left": 0}, "dinner": {"done": 0, "left": 2}}         # 석식만 있는 매니저
+    assert focus_meal(pd) == "dinner" and eta_plan(pd) == [("dinner", False)]
+    pn = {"lunch": {"done": 0, "left": 5}, "dinner": {"done": 0, "left": 0}}
+    assert eta_plan(pn) == [] and focus_meal(pn) == "lunch"                          # 출발 전 → 버튼으로만

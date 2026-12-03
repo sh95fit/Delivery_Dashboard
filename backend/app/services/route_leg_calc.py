@@ -241,3 +241,68 @@ def trim_preview(last: dict | None, rem: set) -> dict | None:
         pts = g.get("path") or []
         path.extend(pts[1:] if path and pts else pts)
     return {**last, "path": path, "groups": [{k: v for k, v in g.items() if k != "path"} for g in last["groups"]]}
+
+
+# ---------- [D2-b] 중식·석식 노선 독립 (순수 함수) ----------
+MEALS = ("lunch", "dinner")
+PRE_LEFT = 3      # 석식 출발 전: 중식 남은 곳이 3곳 이하이면 석식 남은 경로를 미리 1번 계산 (상태 같으면 다시 호출 안 함)
+
+
+def stop_meal(s: dict) -> str:
+    """배송지 식사 = 하루 집계 stops의 meal (11/29 이전·혼합 배송은 lunch). 없으면 lunch."""
+    return "dinner" if s.get("meal") == "dinner" else "lunch"
+
+
+def stop_id(s: dict) -> str:
+    return str(s.get("delivery_id") or s.get("address_id"))
+
+
+def meal_stops(stops: list[dict], meal: str) -> list[dict]:
+    return [s for s in stops if stop_meal(s) == meal]
+
+
+def meal_map(stops: list[dict]) -> dict[str, str]:
+    return {stop_id(s): stop_meal(s) for s in stops}
+
+
+def leg_meal(ids, meal_by_id: dict[str, str]) -> str:
+    """구간(route_legs.to_stop_ids)의 식사 = 첫 배송지의 식사. 모르면 lunch."""
+    for i in ids or []:
+        if str(i) in meal_by_id:
+            return meal_by_id[str(i)]
+    return "lunch"
+
+
+def meal_progress(stops: list[dict], mid: int) -> dict:
+    """매니저의 식사별 {done: 완료 수, left: 남은 수} (좌표 있음, 배송 취소 제외)."""
+    out = {m: {"done": 0, "left": 0} for m in MEALS}
+    for s in stops:
+        if not s.get("has_coord") or s.get("cancelled") or s.get("manager_id") is None or int(s["manager_id"]) != mid:
+            continue
+        out[stop_meal(s)]["done" if s.get("delivered_at") else "left"] += 1
+    return out
+
+
+def focus_meal(prog: dict) -> str:
+    """기존 화면 칸에 보일 식사: 석식이 출발했거나 중식이 다 끝났으면 석식, 아니면 중식."""
+    lu, dn = prog["lunch"], prog["dinner"]
+    if dn["done"] > 0 or (lu["left"] == 0 and dn["left"] > 0):
+        return "dinner"
+    return "lunch"
+
+
+def eta_plan(prog: dict, pre_left: int = PRE_LEFT) -> list[tuple[str, bool]]:
+    """자동 재계산 대상 [(식사, 주기 재계산 여부)].
+    - 출발한(완료 1곳 이상) 식사에 남은 곳 → 주기마다 (True)
+    - 석식이 출발하면 중식 주기 재계산은 멈춤 (남은 중식 = 완료 누락 가능성 → 관제 정체로 보임, NAVER 낭비 방지)
+    - 석식 출발 전: 중식 남은 곳이 pre_left 이하(0 포함)면 석식 미리 계산 (False = 상태 같으면 다시 호출 안 함)"""
+    lu, dn = prog["lunch"], prog["dinner"]
+    plan: list[tuple[str, bool]] = []
+    if lu["done"] > 0 and lu["left"] > 0 and dn["done"] == 0:
+        plan.append(("lunch", True))
+    if dn["left"] > 0:
+        if dn["done"] > 0:
+            plan.append(("dinner", True))
+        elif lu["left"] <= pre_left:
+            plan.append(("dinner", False))
+    return plan

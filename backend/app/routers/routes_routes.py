@@ -33,9 +33,10 @@ def post_preview_all(target_date: date_type, _: str = Depends(get_current_email)
 
 
 @router.post("/{target_date}/{manager_id}/preview")
-def post_route_preview(target_date: date_type, manager_id: int, _: str = Depends(get_current_email)):
+def post_route_preview(target_date: date_type, manager_id: int, meal: str | None = Query(default=None),
+                       _: str = Depends(get_current_email)):   # [D2-b] meal = lunch | dinner (없으면 지금 보는 식사)
     try:
-        return route_leg_service.preview(target_date, manager_id)
+        return route_leg_service.preview(target_date, manager_id, meal=meal)
     except route_leg_service.StopCalls as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
     except Exception as exc:

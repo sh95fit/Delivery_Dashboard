@@ -20,9 +20,10 @@ from sqlalchemy import text
 from app.database import get_dash_engine
 from app.services import control_exclude_service, dash_db, day_cache, routes_service
 from app.services.day_aggregate import KST, to_kst
-from app.services.route_leg_calc import (alloc, chunks, control_summary, coord_key, d5_code, delay_min, dwell_ms,
-                                         pending_groups, preview_input, split_legs, stop_dwells, target_at,
-                                         trim_preview)
+from app.services.route_leg_calc import (MEALS, alloc, chunks, control_summary, coord_key, d5_code, delay_min,
+                                         dwell_ms, eta_plan, focus_meal, leg_meal, meal_map, meal_progress,
+                                         meal_stops, pending_groups, preview_input, split_legs, stop_dwells,
+                                         stop_meal, target_at, trim_preview)
 
 logger = logging.getLogger("route_legs")
 
@@ -112,12 +113,16 @@ def _save(rows: list[dict]) -> None:
             c.execute(_INS, rows)
 
 
-def _manager_legs(d: date, mid: int, stops: list[dict], origin: dict, vparams: dict, purpose: str) -> dict:
+def _manager_legs(d: date, mid: int, stops: list[dict], origin: dict, vparams: dict, purpose: str,
+                  meal: str = "lunch", meal_by_id: dict | None = None) -> dict:
+    """[D2-b] stops = 한 식사의 완료 배송지. 같은 식사 구간끼리만 이어 붙임 (석식 첫 구간 = 출발지에서).
+    seq는 식사 구분 없이 매니저별로 이어짐 (route_legs 구조 변경 없음)."""
     out = {"calls": 0, "legs": 0, "unreachable": 0}
     done_rows = dash_db.rows("""SELECT seq, to_lat, to_lng, to_stop_ids, status FROM route_legs
         WHERE route_date = :d AND manager_id = :m ORDER BY seq""", {"d": d, "m": mid})
     done = {x for r in done_rows for x in (r["to_stop_ids"] or [])}
-    linked = [r for r in done_rows if r["status"] != "unreachable"]
+    mine = [r for r in done_rows if meal_by_id is None or leg_meal(r["to_stop_ids"], meal_by_id) == meal]
+    linked = [r for r in mine if r["status"] != "unreachable"]
     cur = {"lat": float(linked[-1]["to_lat"]), "lng": float(linked[-1]["to_lng"])} if linked else origin
     seq = done_rows[-1]["seq"] if done_rows else 0
     merge, groups = pending_groups(stops, done, coord_key(cur["lat"], cur["lng"]))
@@ -183,33 +188,44 @@ def _manager_legs(d: date, mid: int, stops: list[dict], origin: dict, vparams: d
 
 
 def collect(d: date, purpose: str = "legs") -> dict:
-    """그날 완료된 배송지 중 아직 구간에 없는 곳만 이어 붙임. 반환 = 요약."""
+    """그날 완료된 배송지 중 아직 구간에 없는 곳만 이어 붙임. 반환 = 요약.
+    [D2-b] 매니저별로 중식·석식을 따로 이어 붙임 (석식 첫 구간은 출발지에서 시작)."""
     out = {"date": d.isoformat(), "managers": 0, "calls": 0, "legs": 0, "unreachable": 0}
     if not enabled():
         out["stopped"] = "ROUTE_LEGS_MODE 꺼짐"
         return out
-    agg = day_cache.get_day(d)
+    all_stops = day_cache.get_day(d).get("stops") or []
+    meal_by_id = meal_map(all_stops)
     by: dict[int, list[dict]] = {}
-    for s in agg.get("stops") or []:
+    for s in all_stops:
         if not s.get("has_coord") or s.get("manager_id") is None:
             continue
         at = to_kst(s.get("delivered_at"))
         if at:
             by.setdefault(int(s["manager_id"]), []).append(
-                {"id": str(s["delivery_id"]), "lat": float(s["latitude"]), "lng": float(s["longitude"]), "at": at})
-    o, _ = routes_service._active_origin()
-    origin = {"lat": float(o["latitude"]), "lng": float(o["longitude"])}
+                {"id": str(s["delivery_id"]), "lat": float(s["latitude"]), "lng": float(s["longitude"]), "at": at,
+                 "meal": stop_meal(s)})
+    origin = _origin()
     for mid, stops in sorted(by.items()):
+        r = {"calls": 0, "legs": 0, "unreachable": 0}
         try:
-            r = _manager_legs(d, mid, stops, origin, routes_service._vehicle_params(d, mid), purpose)
+            vparams = routes_service._vehicle_params(d, mid)
+            for meal in MEALS:
+                ms = [x for x in stops if x["meal"] == meal]
+                if ms:
+                    one = _manager_legs(d, mid, ms, origin, vparams, purpose, meal, meal_by_id)
+                    for k in r:
+                        r[k] += one[k]
         except StopCalls as e:
             out["stopped"] = str(e)
+            for k in r:
+                out[k] += r[k]
             break
         except Exception:  # noqa: BLE001
             logger.exception("route legs %s 계정 %s 실패 — 다음 주기에 다시", d, mid)
             continue
         out["managers"] += 1
-        for k in ("calls", "legs", "unreachable"):
+        for k in r:
             out[k] += r[k]
     return out
 
@@ -235,21 +251,35 @@ def _jset(key: str, value, ttl: int = PREVIEW_TTL) -> None:
         logger.warning("redis set 실패 (미리보기)", exc_info=True)
 
 
-def _pkey(d: date, mid: int) -> str:
-    return f"route:preview:v1:{d.isoformat()}:{mid}"
+def _pkey(d: date, mid: int, meal: str = "lunch") -> str:
+    return f"route:preview:v2:{d.isoformat()}:{mid}:{meal}"   # [D2-b] 식사별 (v1은 6시간 뒤 자동 삭제)
 
 
 def _all_key(d: date) -> str:
     return f"route:preview_all:v1:{d.isoformat()}"
 
 
+def _meal_block(d: date, mid: int, meal: str, ms: list[dict], legs: list[dict], origin: dict, now: datetime,
+                skip: set, dwell_min: int | None) -> dict:
+    """[D2-b] 한 매니저·한 식사의 남은 경로·관제 (석식 = 출발지에서 시작, 정차 시간도 식사별). NAVER 호출 없음."""
+    _, left, sig = preview_input(ms, mid, origin, skip)
+    last = _jget(_pkey(d, mid, meal)) if left else None
+    rem_ids = [p["id"] for p in left]
+    ctl = _control(d, mid, legs, ms, last, rem_ids, now, skip, dwell_min)
+    return {"meal": meal, "remaining_stops": len(left), "preview_sig": sig if left else None,
+            "preview": trim_preview(last, set(rem_ids)), "control": ctl,
+            "preview_stale": bool(last) and ctl["uncalc_n"] > 0}
+
+
 def legs_view(d: date, dwell_min: int | None = None) -> dict:
     """지도용: 계정별 실제 경로 구간(실선) + 마지막 미리보기(점선, 있을 때만). NAVER 호출 없음.
-    [S3-P2d-5c] dwell_min = 화면에서 고른 곳당 정차(분). 없으면 노선별 중앙값."""
+    [S3-P2d-5c] dwell_min = 화면에서 고른 곳당 정차(분). 없으면 노선별 중앙값.
+    [D2-b] meals = 식사별 독립 블록, legs[].meal = 구간 식사. 기존 칸(preview·control 등) = focus_meal 기준 (화면 호환)."""
     rows = dash_db.rows("""SELECT manager_id, seq, status, distance_m, duration_ms, fuel_price_naver, to_stop_ids,
             delivered_at, path FROM route_legs WHERE route_date = :d ORDER BY manager_id, seq""", {"d": d})
     stops = day_cache.get_day(d).get("stops") or []
     origin = _origin()
+    meal_by_id = meal_map(stops)
     mids = {int(r["manager_id"]) for r in rows} | {int(s["manager_id"]) for s in stops if s.get("manager_id") is not None}
     out = {m: {"manager_id": m, "legs": [], "distance_m": 0, "duration_ms": 0, "fuel_price_naver": 0,
                "stops": 0, "unreachable": 0} for m in mids}
@@ -257,7 +287,8 @@ def legs_view(d: date, dwell_min: int | None = None) -> dict:
         m = out[int(r["manager_id"])]
         m["legs"].append({"seq": r["seq"], "status": r["status"], "distance_m": r["distance_m"],
                           "duration_ms": r["duration_ms"], "stop_ids": r["to_stop_ids"] or [],
-                          "delivered_at": r["delivered_at"], "path": r["path"] or []})
+                          "delivered_at": r["delivered_at"], "path": r["path"] or [],
+                          "meal": leg_meal(r["to_stop_ids"], meal_by_id)})
         m["distance_m"] += int(r["distance_m"] or 0)
         m["duration_ms"] += int(r["duration_ms"] or 0)
         m["fuel_price_naver"] += int(r["fuel_price_naver"] or 0)
@@ -265,15 +296,22 @@ def legs_view(d: date, dwell_min: int | None = None) -> dict:
         m["unreachable"] += 1 if r["status"] == "unreachable" else 0
     now = datetime.now(KST)
     skip = control_exclude_service.active_ids()     # [S3-P2d-5] 관제 제외 배송지
+    by_meal = {meal: meal_stops(stops, meal) for meal in MEALS}
     for mid, m in out.items():
-        _, left, sig = preview_input(stops, mid, origin, skip)
-        last = _jget(_pkey(d, mid)) if left else None
-        rem_ids = [p["id"] for p in left]
-        m["remaining_stops"] = len(left)
-        m["preview_sig"] = sig if left else None
-        m["preview"] = trim_preview(last, set(rem_ids))   # [S3-P2d-5] 완료된 곳까지의 점선은 바로 지움
-        m["control"] = _control(d, mid, m["legs"], stops, last, rem_ids, now, skip, dwell_min)
-        m["preview_stale"] = bool(last) and m["control"]["uncalc_n"] > 0   # 계산 뒤 새로 배정된 곳이 있을 때만 '반영 필요'
+        blocks = []
+        for meal in MEALS:
+            legs_m = [x for x in m["legs"] if x["meal"] == meal]
+            has = bool(legs_m) or any(s.get("manager_id") is not None and int(s["manager_id"]) == mid
+                                      for s in by_meal[meal])
+            if has:
+                blocks.append(_meal_block(d, mid, meal, by_meal[meal], legs_m, origin, now, skip, dwell_min))
+        if not blocks:
+            blocks.append(_meal_block(d, mid, "lunch", by_meal["lunch"], [], origin, now, skip, dwell_min))
+        fm = focus_meal(meal_progress(stops, mid))
+        top = next((b for b in blocks if b["meal"] == fm), blocks[0])
+        m["meals"] = blocks
+        m["focus_meal"] = top["meal"]
+        m.update({k: top[k] for k in ("remaining_stops", "preview_sig", "preview", "control", "preview_stale")})
     today = now.date()
     return {"date": d.isoformat(), "origin": origin, "enabled": enabled(), "calls_today": calls_used(today)[0],
             "daily_limit": DAILY_LIMIT, "stall_min": STALL_MIN, "eta_every_min": ETA_EVERY // 60,
@@ -289,19 +327,20 @@ def _age_sec(last: dict | None) -> float | None:
         return None
 
 
-def preview(d: date, mid: int, purpose: str = "preview", every: int | None = None) -> dict:
+def preview(d: date, mid: int, purpose: str = "preview", every: int | None = None, meal: str | None = None) -> dict:
     """남은 경로: 마지막 완료 지점 → 남은 배송지(배송 순서). 저장하지 않음(물류비 미반영).
     - 버튼(every 없음): 같은 상태(sig)면 다시 호출하지 않음
     - [S3-P2d-4] 자동(every=초): 마지막 계산 후 every초 안이면 상태가 바뀌어도 다시 호출하지 않음
       (그 사이 완료된 곳은 관제 화면에서 빼고 계산)
     - groups = 배송지 묶음별 주행 거리·시간 → 예상 도착·지연 판단에 사용"""
-    start, left, sig = preview_input(day_cache.get_day(d).get("stops") or [], mid, _origin(),
-                                     control_exclude_service.active_ids())
-    base = {"manager_id": mid, "sig": sig, "stops": len(left)}
+    stops = day_cache.get_day(d).get("stops") or []
+    meal = meal if meal in MEALS else focus_meal(meal_progress(stops, mid))   # [D2-b] 식사별 (없으면 지금 보는 식사)
+    start, left, sig = preview_input(meal_stops(stops, meal), mid, _origin(), control_exclude_service.active_ids())
+    base = {"manager_id": mid, "meal": meal, "sig": sig, "stops": len(left)}
     if not left:
         return {**base, "path": [], "groups": [], "distance_m": 0, "duration_ms": 0, "skipped": 0, "calls": 0,
                 "cached": False}
-    last = _jget(_pkey(d, mid))
+    last = _jget(_pkey(d, mid, meal))
     if last:
         age = _age_sec(last)
         fresh = ("groups" in last and age is not None and age < every) if every else last.get("sig") == sig
@@ -356,34 +395,35 @@ def preview(d: date, mid: int, purpose: str = "preview", every: int | None = Non
                 tot["skipped"] += len(g["ids"])
     out = {**base, **tot, "path": path, "groups": plan, "cached": False, "purpose": purpose,
            "calc_at": datetime.now(KST).isoformat()}
-    _jset(_pkey(d, mid), out)
+    _jset(_pkey(d, mid, meal), out)
     return out
 
 
 def auto_eta(d: date) -> dict:
-    """[S3-P2d-4] 작업자가 배송 시간대에 호출: 출발한(완료 1곳 이상) 노선 중 남은 곳이 있는 노선만
-    ETA_EVERY초마다 남은 경로를 다시 계산. 출발 전 노선은 버튼으로만."""
+    """[S3-P2d-4] 작업자가 배송 시간대에 호출. [D2-b] 식사별 독립 (eta_plan):
+    - 출발한 식사에 남은 곳 → ETA_EVERY초마다 다시 계산
+    - 석식이 출발하면 그 매니저의 중식 주기 재계산은 멈춤 (남은 중식 = 완료 누락 가능성)
+    - 석식 출발 전: 중식 남은 곳 3곳 이하이면 석식 남은 경로 미리 1번 (상태 같으면 다시 호출 안 함)
+    - 그 밖의 출발 전 노선은 버튼으로만"""
     out = {"date": d.isoformat(), "managers": 0, "calls": 0, "fresh": 0}
     if not enabled():
         out["stopped"] = "ROUTE_LEGS_MODE 꺼짐"
         return out
-    started, left = set(), set()
-    for s in day_cache.get_day(d).get("stops") or []:
-        if s.get("manager_id") is None or not s.get("has_coord") or s.get("cancelled"):
-            continue
-        (started if s.get("delivered_at") else left).add(int(s["manager_id"]))
-    for mid in sorted(started & left):
-        try:
-            r = preview(d, mid, purpose="eta", every=ETA_EVERY)
-        except StopCalls as e:
-            out["stopped"] = str(e)
-            break
-        except Exception:  # noqa: BLE001
-            logger.exception("route eta %s 계정 %s 실패 — 다음 주기에 다시", d, mid)
-            continue
-        out["managers"] += 1
-        out["calls"] += int(r.get("calls") or 0)
-        out["fresh"] += 1 if r.get("cached") else 0
+    stops = day_cache.get_day(d).get("stops") or []
+    mids = sorted({int(s["manager_id"]) for s in stops if s.get("manager_id") is not None})
+    for mid in mids:
+        for meal, repeat in eta_plan(meal_progress(stops, mid)):
+            try:
+                r = preview(d, mid, purpose="eta", every=ETA_EVERY if repeat else None, meal=meal)
+            except StopCalls as e:
+                out["stopped"] = str(e)
+                return out
+            except Exception:  # noqa: BLE001
+                logger.exception("route eta %s 계정 %s %s 실패 — 다음 주기에 다시", d, mid, meal)
+                continue
+            out["managers"] += 1
+            out["calls"] += int(r.get("calls") or 0)
+            out["fresh"] += 1 if r.get("cached") else 0
     return out
 
 
@@ -449,41 +489,43 @@ def preview_all_status(d: date) -> dict:
 
 
 def start_preview_all(d: date) -> dict:
-    """전체 노선 미리보기: 뒤에서 계산(화면은 진행률 조회). 이미 도는 중이면 그 상태를 돌려줌 (10분 넘으면 새로 시작)."""
+    """전체 노선 미리보기: 뒤에서 계산(화면은 진행률 조회). 이미 도는 중이면 그 상태를 돌려줌 (10분 넘으면 새로 시작).
+    [D2-b] 매니저×식사별로 남은 곳이 있는 노선 모두 (total·done = 노선 수)."""
     st = _jget(_all_key(d))
     now_ts = datetime.now(KST).timestamp()
     if st and st.get("status") == "running" and float(st.get("started_ts") or 0) > now_ts - 600:
         return st
     stops = day_cache.get_day(d).get("stops") or []
-    mids = sorted({int(s["manager_id"]) for s in stops
+    jobs = sorted({(int(s["manager_id"]), stop_meal(s)) for s in stops
                    if s.get("manager_id") is not None and s.get("has_coord") and not s.get("delivered_at")
-                   and not s.get("cancelled")})
-    st = {"status": "running", "total": len(mids), "done": 0, "calls": 0, "failed": [], "started_ts": now_ts}
+                   and not s.get("cancelled")}, key=lambda x: (x[0], MEALS.index(x[1])))
+    st = {"status": "running", "total": len(jobs), "done": 0, "calls": 0, "failed": [], "started_ts": now_ts}
     _jset(_all_key(d), st)
-    threading.Thread(target=_run_all, args=(d, mids, st), daemon=True).start()
+    threading.Thread(target=_run_all, args=(d, jobs, st), daemon=True).start()
     return st
 
 
-def _run_all(d: date, mids: list[int], st: dict) -> None:
+def _run_all(d: date, jobs: list[tuple[int, str]], st: dict) -> None:
     lock = threading.Lock()
 
-    def one(mid: int) -> None:
+    def one(job: tuple[int, str]) -> None:
+        mid, meal = job
         try:
-            r, err = preview(d, mid), None
+            r, err = preview(d, mid, meal=meal), None
         except Exception as e:  # noqa: BLE001
             r, err = None, str(e)
             if not isinstance(e, StopCalls):
-                logger.exception("전체 미리보기 %s 계정 %s 실패", d, mid)
+                logger.exception("전체 미리보기 %s 계정 %s %s 실패", d, mid, meal)
         with lock:
             st["done"] += 1
             if r:
                 st["calls"] += int(r.get("calls") or 0)
             else:
-                st["failed"].append({"manager_id": mid, "error": err})
+                st["failed"].append({"manager_id": mid, "meal": meal, "error": err})
             _jset(_all_key(d), st)
 
     with ThreadPoolExecutor(max_workers=PREVIEW_WORKERS) as ex:
-        list(ex.map(one, mids))
+        list(ex.map(one, jobs))
     st["status"] = "done"
     _jset(_all_key(d), st)
 
