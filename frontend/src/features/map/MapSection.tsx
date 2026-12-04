@@ -18,9 +18,7 @@ const LIST_KEY = "ll.map.list";
 const OFFSET_PX = 3;        // [S3-P2d-2c] 경로선을 진행 방향 오른쪽으로 띄우는 폭(화면 px)
 const ARROW_GAP_PX = 90;    // 선택 노선 화살표 간격(화면 px)
 const MAX_ARROWS = 300;     // 선 하나당 화살표 최대 개수
-const DN_GLOW_W = 5;      // [D2-c9] 석식 경로 번짐 폭(px) — 같은 매니저 색을 옅게 넓힘
-const DN_GLOW_OP = 0.5;   // [D2-c9] 번짐 진하기 (점선은 이 값의 60%)
-
+const DN_STRIPE = "#ffffff";   // [D2-c10] 석식 경로 = 같은 굵기 선 + 가운데 가는 흰 줄 (점심보다 두드러지지 않게 구분만)
 declare global {
   interface Window {
     naver?: any;
@@ -596,11 +594,11 @@ export default function MapSection({
         if (raw.length < 2) continue;
         const mpp = metersPerPixel(zoom, raw[0].lat);
         const pts = offsetPath(raw, OFFSET_PX * mpp);
-        if (dn && !dim) {   // [D2-c9] 석식 = 같은 매니저 색의 옅은 번짐 한 겹 (테두리 없이 자연스럽게 강조)
+        if (dn && !dim && !dashed) {   // [D2-c10] 석식 실선 위 가운데 흰 줄 (굵기는 점심과 같음, 점선은 그대로)
           linesRef.current.push(new naver.maps.Polyline({
             map, path: pts.map((p) => new naver.maps.LatLng(p.lat, p.lng)),
-            strokeColor: color, strokeOpacity: dashed ? DN_GLOW_OP * 0.6 : DN_GLOW_OP, strokeWeight: (focus ? 6 : 4) + DN_GLOW_W,
-            strokeLineCap: "round", strokeLineJoin: "round", zIndex: (focus ? 50 : 20) - 1, clickable: false,
+            strokeColor: DN_STRIPE, strokeOpacity: 0.85, strokeWeight: focus ? 2 : 1.5,
+            strokeLineCap: "round", strokeLineJoin: "round", zIndex: (focus ? 50 : 20) + 1, clickable: false,
           }));
         }
         const line = new naver.maps.Polyline({

@@ -749,5 +749,5 @@ tr.wl-dirty td { background: #fffbeb; }
 .seg-btn.seg-lunch.on .seg-n { background: var(--lunch, #0369a1); }
 .seg-btn.seg-dinner.on .seg-n { background: var(--dinner, #1e1b4b); }
 
-/* [D2-c9] 범례: 석식 경로 (같은 색 옅은 번짐) */
-.lg-line-dn { display: inline-block; width: 22px; height: 4px; margin: 0 8px 0 4px; vertical-align: middle; border-radius: 2px; background: var(--muted); box-shadow: 0 0 0 4px rgba(107, 114, 128, .3); }
+/* [D2-c10] 범례: 석식 경로 (가운데 흰 줄) */
+.lg-line-dn { display: inline-block; width: 22px; height: 5px; margin: 0 6px 0 2px; vertical-align: middle; border-radius: 3px; background: linear-gradient(to bottom, var(--muted) 0 35%, #fff 35% 65%, var(--muted) 65%); }
