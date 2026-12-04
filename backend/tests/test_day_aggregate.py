@@ -437,3 +437,43 @@ def test_delivery_row_meal_and_dinner_hour():
     assert info["meal"] == "dinner" and info["delivery_hour"] is None
     r["meal_type"] = None
     assert da.delivery_row_to_info(r)["meal"] == "lunch"
+
+
+# ---- [D2-c11·12] 매니저별 식사 탭 = 배송 건 기준 · 라인업 묶음 ----
+def test_managers_by_meal_follow_delivery_meal():
+    # 12/04 사례: 혼합 배송 고객사의 중식 상품(23)이 석식 배송 건에 묶임 → 매니저 석식 탭에 포함
+    stops = [_dlv_meal("L", 1, 1, "lunch"), _dlv_meal("N", 2, 2, "dinner")]
+    lines = da.prepare_lines([
+        {**_line("web", 1, 10, 4, 5, 44000), "delivery_id": "L"},
+        {**_line("web", 2, 20, 35, 3, 26400), "delivery_id": "N"},
+        {**_line("web", 2, 20, 23, 4, 35200), "delivery_id": "N"},
+    ])
+    agg = da.assemble(T2, da.MODE_DELIVERY, CUTOFF, "schedule", stops, lines)
+    mbm = agg["managers_by_meal"]
+    assert [m["manager_id"] for m in mbm["lunch"]] == [1]
+    assert [m["manager_id"] for m in mbm["dinner"]] == [2]
+    assert mbm["lunch"][0]["meals"] == 5 and mbm["lunch"][0]["stops"] == 1
+    d = mbm["dinner"][0]
+    assert d["meals"] == 7 and d["stops"] == 1 and d["dinner_stops"] == 1
+    assert d["lunch_meals"] == 4 and d["dinner_meals"] == 3
+    total = sum(m["meals"] for k in ("lunch", "dinner") for m in mbm[k])
+    assert total == agg["totals"]["meals"] == 12
+    # 라인업(상품 기준)은 배송 건과 무관: 23은 중식, 2(35 합산)는 석식
+    assert agg["by_lineup"]["23"]["meal"] == "lunch" and agg["by_lineup"]["2"]["meal"] == "dinner"
+
+
+def test_lineup_meta_groups():
+    g = {m["id"]: (m["group"], m["group_label"]) for m in da.LINEUP_META}
+    assert g["4"][0] == g["2"][0] == "gajung" and g["4"][1] == "가정식 도시락"
+    assert g["23"][0] == g["31"][0] == "fresh" and g["29"][0] == g["30"][0] == "light"
+    assert g["21"] == ("pilot", "파일럿 가정식")
+    assert {v[0] for v in g.values()} == {"gajung", "fresh", "light", "pilot"}
+
+
+def test_delivery_response_keeps_managers_by_meal():
+    from app.schemas.delivery import DeliveryDayResponse
+    resp = DeliveryDayResponse(**da.delivery_view(_mixed()))
+    dump = resp.model_dump() if hasattr(resp, "model_dump") else resp.dict()
+    assert set(dump["managers_by_meal"]) == {"lunch", "dinner"}
+    assert "by_lineup_by_meal" not in dump
+    assert dump["lineup_meta"][0]["group"] == "gajung"

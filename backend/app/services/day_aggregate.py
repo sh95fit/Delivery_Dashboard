@@ -4,7 +4,9 @@
 모두 build_day() 결과 하나만 사용한다. 운영 DB에는 SELECT만 실행한다.
 
 [확정 규칙 - 2026-09-30 검증]
-- 라인업: 중식 4(가정식)·23(프레시밀)·29(라이트밀), 석식 2(가정식)·31(프레시밀)·30(라이트밀) → LINEUPS
+- 라인업: 상품 ID·식사 판정은 meal_rules.PRODUCTS 한 곳 (products.meal_type 사용 금지 — 구 석식 2·30·31이 'lunch')
+  · 중식 4·23·29·21(파일럿) / 석식 2≡35·31≡37·30≡36 (11/30부터 신 ID) → LINEUPS
+  · [D2-c11·12] 매니저별 = 배송 건 식사(delivery.meal_type) 기준, 라인업별 = 상품 식사 기준
 - 주문(웹·어드민·앱전환): orders.deleted_at IS NULL + order-details.deleted_at IS NULL
   · is_refund=0 = 판매, is_refund=1 = 환불(금액 양수 기록 → 차감)
   · 매출은 VAT 제외(÷1.1). 순매출 = 총매출 - 환불
@@ -366,7 +368,6 @@ def assemble(target: date_type, mode: str, cutoff_at: datetime, cutoff_source: s
     total = _bucket()
     all_accounts: set = set()
     by_lineup: dict = {}
-    by_meal_lineup: dict = {"lunch": {}, "dinner": {}}   # [D2-c11] 배송 건 식사별 라인업    
     unplaced_lines = 0
     unplaced_qty = 0
 
@@ -400,25 +401,23 @@ def assemble(target: date_type, mode: str, cutoff_at: datetime, cutoff_source: s
         elif not is_cx:
             lu["amount"] += net
 
-        rm = "dinner" if s["info"].get("meal") == "dinner" else "lunch"   # [D2-c11] 이 주문이 붙은 배송 건의 식사
-        for dst in (by_lineup, by_meal_lineup[rm]):
-            bl = dst.setdefault(pid, {
-                "name": name, "meal": meal_of(ln["product_id"]), "qty": 0, "refund_qty": 0,
-                "gross_revenue": 0, "refund_amount": 0, "net_revenue": 0,
-                "internal_qty": 0, "internal_net": 0, "cancel_qty": 0, "cancel_net": 0,
-            })
-            bl["qty"] += ln["qty"]
-            bl["refund_qty"] += ln["refund_qty"]
-            if is_int:
-                bl["internal_qty"] += ln["qty"]
-                bl["internal_net"] += net
-            elif is_cx:
-                bl["cancel_qty"] += ln["qty"]
-                bl["cancel_net"] += net
-            else:
-                bl["gross_revenue"] += ln["gross_ex"]
-                bl["refund_amount"] += ln["refund_ex"]
-                bl["net_revenue"] += net
+        bl = by_lineup.setdefault(pid, {
+            "name": name, "meal": meal_of(ln["product_id"]), "qty": 0, "refund_qty": 0,
+            "gross_revenue": 0, "refund_amount": 0, "net_revenue": 0,
+            "internal_qty": 0, "internal_net": 0, "cancel_qty": 0, "cancel_net": 0,
+        })
+        bl["qty"] += ln["qty"]
+        bl["refund_qty"] += ln["refund_qty"]
+        if is_int:
+            bl["internal_qty"] += ln["qty"]
+            bl["internal_net"] += net
+        elif is_cx:
+            bl["cancel_qty"] += ln["qty"]
+            bl["cancel_net"] += net
+        else:
+            bl["gross_revenue"] += ln["gross_ex"]
+            bl["refund_amount"] += ln["refund_ex"]
+            bl["net_revenue"] += net
 
     # ---- 배송지 출력 ----
     stops_out = []
@@ -533,8 +532,6 @@ def assemble(target: date_type, mode: str, cutoff_at: datetime, cutoff_source: s
         "by_lineup": ordered_lineup,
         "managers": managers,
         "managers_by_meal": managers_by_meal,   # [D2-c11] 배송 건 식사별 (lunch/dinner)
-        "by_lineup_by_meal": {k: {p: v[p] for p in [str(x) for x in LINEUP_ORDER] if p in v}
-                              for k, v in by_meal_lineup.items()},        
         "stops": stops_out,
         "warnings": warnings,
     }
@@ -632,8 +629,7 @@ def delivery_view(agg: dict) -> dict:
         "stops": agg["stops"],
         "by_lineup": agg["by_lineup"],
         "lineup_meta": LINEUP_META,  
-        "managers_by_meal": agg.get("managers_by_meal") or {},   # [D2-c11]
-        "by_lineup_by_meal": agg.get("by_lineup_by_meal") or {},              
+        "managers_by_meal": agg.get("managers_by_meal") or {},   # [D2-c11]        
         "warnings": w,
         "internal": agg.get("internal") or {},
     }
