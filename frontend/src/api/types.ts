@@ -180,6 +180,8 @@ export interface DeliveryResp {
   stops: StopPoint[];
   by_lineup?: Record<string, LineupSummary>;
   lineup_meta?: LineupMeta[]  
+  managers_by_meal?: Partial<Record<"lunch" | "dinner", ManagerRow[]>>;   // [D2-c11] 배송 건 식사별
+  by_lineup_by_meal?: Partial<Record<"lunch" | "dinner", Record<string, LineupSummary>>>;  
   warnings?: DayWarnings;
   internal?: InternalView;
 }

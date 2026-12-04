@@ -87,5 +87,7 @@ class DeliveryDayResponse(BaseModel):
     stops: list[StopPoint]
     by_lineup: dict = {}
     lineup_meta: list[LineupMetaOut] = []    
+    managers_by_meal: dict = {}     # [D2-c11] {"lunch": [...], "dinner": [...]} 배송 건 식사 기준
+    by_lineup_by_meal: dict = {}    
     warnings: dict = {}
     internal: dict = {}

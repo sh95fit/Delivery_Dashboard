@@ -363,6 +363,7 @@ def assemble(target: date_type, mode: str, cutoff_at: datetime, cutoff_source: s
     total = _bucket()
     all_accounts: set = set()
     by_lineup: dict = {}
+    by_meal_lineup: dict = {"lunch": {}, "dinner": {}}   # [D2-c11] 배송 건 식사별 라인업    
     unplaced_lines = 0
     unplaced_qty = 0
 
@@ -396,23 +397,25 @@ def assemble(target: date_type, mode: str, cutoff_at: datetime, cutoff_source: s
         elif not is_cx:
             lu["amount"] += net
 
-        bl = by_lineup.setdefault(pid, {
-            "name": name, "meal": meal_of(ln["product_id"]), "qty": 0, "refund_qty": 0,
-            "gross_revenue": 0, "refund_amount": 0, "net_revenue": 0,
-            "internal_qty": 0, "internal_net": 0, "cancel_qty": 0, "cancel_net": 0,
-        })
-        bl["qty"] += ln["qty"]
-        bl["refund_qty"] += ln["refund_qty"]
-        if is_int:
-            bl["internal_qty"] += ln["qty"]
-            bl["internal_net"] += net
-        elif is_cx:
-            bl["cancel_qty"] += ln["qty"]
-            bl["cancel_net"] += net
-        else:
-            bl["gross_revenue"] += ln["gross_ex"]
-            bl["refund_amount"] += ln["refund_ex"]
-            bl["net_revenue"] += net
+        rm = "dinner" if s["info"].get("meal") == "dinner" else "lunch"   # [D2-c11] 이 주문이 붙은 배송 건의 식사
+        for dst in (by_lineup, by_meal_lineup[rm]):
+            bl = dst.setdefault(pid, {
+                "name": name, "meal": meal_of(ln["product_id"]), "qty": 0, "refund_qty": 0,
+                "gross_revenue": 0, "refund_amount": 0, "net_revenue": 0,
+                "internal_qty": 0, "internal_net": 0, "cancel_qty": 0, "cancel_net": 0,
+            })
+            bl["qty"] += ln["qty"]
+            bl["refund_qty"] += ln["refund_qty"]
+            if is_int:
+                bl["internal_qty"] += ln["qty"]
+                bl["internal_net"] += net
+            elif is_cx:
+                bl["cancel_qty"] += ln["qty"]
+                bl["cancel_net"] += net
+            else:
+                bl["gross_revenue"] += ln["gross_ex"]
+                bl["refund_amount"] += ln["refund_ex"]
+                bl["net_revenue"] += net
 
     # ---- 배송지 출력 ----
     stops_out = []
@@ -448,41 +451,47 @@ def assemble(target: date_type, mode: str, cutoff_at: datetime, cutoff_source: s
 
     stops_out.sort(key=lambda x: (x["manager_id"] is None, x["manager_id"] or 0, x["meal"] != "lunch", str(x["delivery_id"])))
 
-    # ---- 매니저 출력 (배송지 묶음을 그대로 합산) ----
-    mgrs: dict = {}
-    for st in stops_out:
-        s = stops[st["_key"]]
-        mk = st["manager_id"]
-        m = mgrs.setdefault(mk, {
-            "manager_id": mk, "manager_name": st["manager_name"], "color": st["manager_color"],
-            "b": _bucket(), "accounts": set(), "stops": 0, "internal_stops": 0, "cancel_stops": 0, "lineups": {},
-        })
-        m["stops"] += 1
-        m["internal_stops"] += 1 if st["is_internal"] else 0
-        m["cancel_stops"] += 1 if st["cancelled"] else 0
-        m["dinner_stops"] = m.get("dinner_stops", 0) + (1 if st["meal"] == "dinner" else 0)   # [D2-a]
-        _merge(m["b"], s["b"])
-        m["accounts"] |= s["accounts"]
-        _merge_lineups(m["lineups"], s["lineups"])
+    # ---- 매니저 출력 (배송지 묶음을 그대로 합산) · [D2-c11] 식사별(meal)도 같은 방식으로 ----
+    def _managers(meal: str | None) -> list[dict]:
+        mgrs: dict = {}
+        for st in stops_out:
+            if meal is not None and (st["meal"] == "dinner") != (meal == "dinner"):
+                continue
+            s = stops[st["_key"]]
+            mk = st["manager_id"]
+            m = mgrs.setdefault(mk, {
+                "manager_id": mk, "manager_name": st["manager_name"], "color": st["manager_color"],
+                "b": _bucket(), "accounts": set(), "stops": 0, "internal_stops": 0, "cancel_stops": 0, "lineups": {},
+            })
+            m["stops"] += 1
+            m["internal_stops"] += 1 if st["is_internal"] else 0
+            m["cancel_stops"] += 1 if st["cancelled"] else 0
+            m["dinner_stops"] = m.get("dinner_stops", 0) + (1 if st["meal"] == "dinner" else 0)   # [D2-a]
+            _merge(m["b"], s["b"])
+            m["accounts"] |= s["accounts"]
+            _merge_lineups(m["lineups"], s["lineups"])
+        out = []
+        for m in mgrs.values():
+            row = {
+                "manager_id": m["manager_id"],
+                "manager_name": m["manager_name"],
+                "color": m["color"],
+                "manager_color": m["color"],
+                "stops": m["stops"],
+                "internal_stops": m["internal_stops"],
+                "lunch_stops": m["stops"] - m.get("dinner_stops", 0),   # [D2-a]
+                "dinner_stops": m.get("dinner_stops", 0),
+                "cancel_stops": m["cancel_stops"],
+                "accounts": len(m["accounts"]),
+                "lineups": m["lineups"],
+            }
+            row.update(_finish(m["b"]))
+            out.append(row)
+        out.sort(key=lambda x: (-x["stops"], x["manager_id"] is None, x["manager_id"] or 0))
+        return out
 
-    managers = []
-    for m in mgrs.values():
-        row = {
-            "manager_id": m["manager_id"],
-            "manager_name": m["manager_name"],
-            "color": m["color"],
-            "manager_color": m["color"],
-            "stops": m["stops"],
-            "internal_stops": m["internal_stops"],
-            "lunch_stops": m["stops"] - m.get("dinner_stops", 0),   # [D2-a]
-            "dinner_stops": m.get("dinner_stops", 0),
-            "cancel_stops": m["cancel_stops"],            
-            "accounts": len(m["accounts"]),
-            "lineups": m["lineups"],
-        }
-        row.update(_finish(m["b"]))
-        managers.append(row)
-    managers.sort(key=lambda x: (-x["stops"], x["manager_id"] is None, x["manager_id"] or 0))
+    managers = _managers(None)
+    managers_by_meal = {"lunch": _managers("lunch"), "dinner": _managers("dinner")}   # [D2-c11]
 
     for st in stops_out:
         st.pop("_key", None)
@@ -520,6 +529,9 @@ def assemble(target: date_type, mode: str, cutoff_at: datetime, cutoff_source: s
         "totals": totals,
         "by_lineup": ordered_lineup,
         "managers": managers,
+        "managers_by_meal": managers_by_meal,   # [D2-c11] 배송 건 식사별 (lunch/dinner)
+        "by_lineup_by_meal": {k: {p: v[p] for p in [str(x) for x in LINEUP_ORDER] if p in v}
+                              for k, v in by_meal_lineup.items()},        
         "stops": stops_out,
         "warnings": warnings,
     }
@@ -616,7 +628,9 @@ def delivery_view(agg: dict) -> dict:
         "unassigned": {"stops": t["unassigned_stops"]},
         "stops": agg["stops"],
         "by_lineup": agg["by_lineup"],
-        "lineup_meta": LINEUP_META,        
+        "lineup_meta": LINEUP_META,  
+        "managers_by_meal": agg.get("managers_by_meal") or {},   # [D2-c11]
+        "by_lineup_by_meal": agg.get("by_lineup_by_meal") or {},              
         "warnings": w,
         "internal": agg.get("internal") or {},
     }

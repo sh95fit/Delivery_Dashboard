@@ -751,3 +751,8 @@ tr.wl-dirty td { background: #fffbeb; }
 
 /* [D2-c10] 범례: 석식 경로 (가운데 흰 줄) */
 .lg-line-dn { display: inline-block; width: 22px; height: 5px; margin: 0 6px 0 2px; vertical-align: middle; border-radius: 3px; background: linear-gradient(to bottom, var(--muted) 0 35%, #fff 35% 65%, var(--muted) 65%); }
+
+/* [D2-c11] 섹션 제목 오른쪽 식사 탭 (작은 세그먼트) */
+.sec-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.seg.seg-sm .seg-btn { padding: 3px 10px; font-size: 12px; }
+.seg.seg-sm .seg-n { font-size: 11px; }

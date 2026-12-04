@@ -116,6 +116,21 @@ const DWELL_KEY = "ll.dash.dwell";   // [S3-P2d-5c] 정차 시간 임의 설정(
    }   
 
 
+/** [D2-c11] 섹션용 작은 식사 탭 (매니저별·라인업별) */
+function MealSeg({ value, onChange, counts, label }: { value: Meal; onChange: (m: Meal) => void; counts?: Record<Meal, number>; label: string }) {
+  return (
+    <div className="seg seg-sm" role="tablist" aria-label={label}>
+      {MEAL_TABS.map(([k, t]) => (
+        <button key={k} type="button" role="tab" aria-selected={value === k}
+          className={`seg-btn seg-${k}${value === k ? " on" : ""}`} onClick={() => onChange(k)}>
+          {t}{counts && <span className="seg-n">{num(counts[k])}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+   
+
 export default function DashboardPage() {
   const [date, setDate] = useState(todayISO());
   const [selectedManagerId, setSelectedManagerId] = useState<number | null>(null);
@@ -127,6 +142,8 @@ export default function DashboardPage() {
   const [lastAt, setLastAt] = useState<Date | null>(null);
   const [focusStop, setFocusStop] = useState<{ id: string; n: number } | null>(null);   // [S3-P2d-5] 관제 → 지도 마커
   const [meal, setMeal] = useState<Meal>("all");   // [D2-c4] 전체 / 중식 / 석식 탭
+  const [mgrMeal, setMgrMeal] = useState<Meal>("all");   // [D2-c11] 매니저별 현황 탭
+  const [luMeal, setLuMeal] = useState<Meal>("all");     // [D2-c11] 라인업별 탭  
   const canExclude = useCan("dashboard", "C");   // 관제 제외 추가 (서버: POST /control-excludes = C)
   const canRelease = useCan("dashboard", "D");   // 관제 제외 해제 (서버: DELETE /control-excludes = D)
   const [dwellOpt, setDwellOpt] = useState<number | null>(() => {
@@ -153,6 +170,10 @@ export default function DashboardPage() {
     const act = stops.filter((s) => !s.cancelled);
     return { all: act.length, lunch: act.filter((s) => mealOfStop(s) === "lunch").length, dinner: act.filter((s) => mealOfStop(s) === "dinner").length };
   }, [stops]);
+  // [D2-c11] 매니저별·라인업별 탭: 배송 건 식사 기준 (혼합 배송 고객사의 석식 상품은 중식 배송 건에 포함)
+  const mgrRows = mgrMeal === "all" ? rows : (delivery.data?.managers_by_meal?.[mgrMeal] ?? []);
+  const mgrStops = useMemo(() => (mgrMeal === "all" ? stops : stops.filter((s) => mealOfStop(s) === mgrMeal)), [stops, mgrMeal]);
+  const luData = luMeal === "all" ? byLineup : (delivery.data?.by_lineup_by_meal?.[luMeal] ?? {});  
   const lineupMeta = useMemo(() => {
     const d = delivery.data;
     if (d?.lineup_meta?.length) return d.lineup_meta;
@@ -186,6 +207,7 @@ export default function DashboardPage() {
   useEffect(() => {
     setSelectedManagerId(null);
     setMeal("all");   // [D2-c4] 날짜 바꾸면 전체 탭
+    setMgrMeal("all"); setLuMeal("all");   // [D2-c11]    
     setFocusStop(null);    
     loadRoutes().catch(() => {});
   }, [date]);
@@ -371,18 +393,31 @@ export default function DashboardPage() {
         />
       )}
 
-      {!error && rows.length > 0 && (
+{!error && rows.length > 0 && (
         <Panel
           title={`매니저별 현황${est ? " (예상)" : ""}`}
-          right={<span className="muted small">금액 VAT 제외{internalOn ? " · 직원식 금액 제외" : ""}</span>}
+          right={
+            <div className="sec-tools">{/* [D2-c11] */}
+              {mealCount.dinner > 0 && <MealSeg value={mgrMeal} onChange={setMgrMeal} counts={mealCount} label="매니저별 식사 구분" />}
+              <span className="muted small">금액 VAT 제외{internalOn ? " · 직원식 금액 제외" : ""}</span>
+            </div>
+          }
         >
-          <ManagerTable rows={rows} stops={stops} showProgress={showProgress} meta={lineupMeta} />
+          <ManagerTable rows={mgrRows} stops={mgrStops} showProgress={showProgress} meta={lineupMeta} />
         </Panel>
       )}
 
       {!error && Object.keys(byLineup).length > 0 && (
-        <Panel title={`라인업별${est ? " (예상)" : ""}`} right={<span className="muted small">VAT 제외</span>}>
-          <LineupTable byLineup={byLineup} internalOn={internalOn} order={lineupMeta.map((m) => m.id)} />
+        <Panel
+          title={`라인업별${est ? " (예상)" : ""}`}
+          right={
+            <div className="sec-tools">{/* [D2-c11] */}
+              {mealCount.dinner > 0 && <MealSeg value={luMeal} onChange={setLuMeal} label="라인업별 식사 구분" />}
+              <span className="muted small">VAT 제외{luMeal !== "all" ? " · 배송 건 기준(혼합 배송은 중식)" : ""}</span>
+            </div>
+          }
+        >
+          <LineupTable byLineup={luData} internalOn={internalOn} order={lineupMeta.map((m) => m.id)} />
         </Panel>
       )}
 
