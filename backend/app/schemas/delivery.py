@@ -73,6 +73,8 @@ class LineupMetaOut(BaseModel):
     id: str
     meal: str
     label: str
+    group: str = ""          # [D2-c12]
+    group_label: str = ""    
 
 
 class DeliveryDayResponse(BaseModel):

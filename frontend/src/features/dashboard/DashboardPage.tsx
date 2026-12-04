@@ -20,7 +20,7 @@ import { buildStopOrder, phaseOf } from "@/features/map/stopOrder";
 import { getStatus } from "@/api/status";
 import { getDeliveries } from "@/api/deliveries";
 import { getPreviewAll, getRouteLegs, previewRoute, startPreviewAll } from "@/api/routes";
-import type { LngLat, PreviewAllStatus, RouteLegsResp, RouteSummary, StopPoint } from "@/api/types";
+import type { LineupMeta, LineupSummary, LngLat, PreviewAllStatus, RouteLegsResp, RouteSummary, StopPoint } from "@/api/types";
 import { useAsync } from "@/hooks/useAsync";
 import { usePolling } from "@/hooks/usePolling";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
@@ -170,15 +170,53 @@ export default function DashboardPage() {
     const act = stops.filter((s) => !s.cancelled);
     return { all: act.length, lunch: act.filter((s) => mealOfStop(s) === "lunch").length, dinner: act.filter((s) => mealOfStop(s) === "dinner").length };
   }, [stops]);
-  // [D2-c11] 매니저별·라인업별 탭: 배송 건 식사 기준 (혼합 배송 고객사의 석식 상품은 중식 배송 건에 포함)
+  // [D2-c11] 매니저별 탭: 배송 건 식사 기준 (혼합 배송은 운영이 정한 배송 건 식사를 따름)
   const mgrRows = mgrMeal === "all" ? rows : (delivery.data?.managers_by_meal?.[mgrMeal] ?? []);
   const mgrStops = useMemo(() => (mgrMeal === "all" ? stops : stops.filter((s) => mealOfStop(s) === mgrMeal)), [stops, mgrMeal]);
-  const luData = luMeal === "all" ? byLineup : (delivery.data?.by_lineup_by_meal?.[luMeal] ?? {});  
-  const lineupMeta = useMemo(() => {
+  const lineupMeta = useMemo<LineupMeta[]>(() => {   // [D2-c12] 타입 고정 (group 읽기)
     const d = delivery.data;
     if (d?.lineup_meta?.length) return d.lineup_meta;
     return Object.entries(d?.by_lineup ?? {}).map(([id, v]) => ({ id, meal: v.meal, label: v.name }));
   }, [delivery.data]);
+  // [D2-c12] 라인업별 = 상품 기준(배송 건 무관). 중식/석식 = 상품 식사(meal_rules ID), 전체 = 같은 라인업(4·2·35 등) 합산
+  const luTabs = useMemo(() => {
+    const ent = Object.entries(byLineup);
+    const metaOf = new Map(lineupMeta.map((m) => [m.id, m]));
+    const groupOf = (k: string) => metaOf.get(k)?.group || k;
+    const mealsOf = new Map<string, Set<string>>();
+    for (const m of lineupMeta) {
+      const g = m.group || m.id;
+      if (!mealsOf.has(g)) mealsOf.set(g, new Set());
+      mealsOf.get(g)!.add(m.meal);
+    }
+    const all: Record<string, LineupSummary> = {};
+    for (const [k, v] of ent) {
+      const g = groupOf(k);
+      const a = all[g] || (all[g] = {
+        name: metaOf.get(k)?.group_label || v.name,
+        meal: (mealsOf.get(g)?.size ?? 0) > 1 ? "mix" : v.meal,
+        qty: 0, refund_qty: 0, gross_revenue: 0, refund_amount: 0, net_revenue: 0, internal_qty: 0, internal_net: 0,
+      });
+      a.qty += v.qty || 0;
+      a.refund_qty += v.refund_qty || 0;
+      a.gross_revenue += v.gross_revenue || 0;
+      a.refund_amount += v.refund_amount || 0;
+      a.net_revenue += v.net_revenue || 0;
+      a.internal_qty += v.internal_qty || 0;
+      a.internal_net += v.internal_net || 0;
+    }
+    const pick = (m: "lunch" | "dinner") =>
+      Object.fromEntries(ent.filter(([, v]) => (v.meal === "dinner" ? "dinner" : "lunch") === m)) as Record<string, LineupSummary>;
+    const lunch = pick("lunch");
+    const dinner = pick("dinner");
+    const tq = (o: Record<string, LineupSummary>) => Object.values(o).reduce((s, v) => s + (v.qty || 0), 0);
+    const tabs: Record<Meal, Record<string, LineupSummary>> = { all, lunch, dinner };
+    return {
+      ...tabs,
+      counts: { all: tq(all), lunch: tq(lunch), dinner: tq(dinner) } as Record<Meal, number>,
+      allOrder: [...new Set(lineupMeta.map((m) => m.group || m.id))],
+    };
+  }, [byLineup, lineupMeta]);
   const noData = !status.loading && !delivery.loading && !status.error && !delivery.error && rows.length === 0;
   const mgrNames = useMemo(
     () => new Map(rows.filter((r) => r.manager_id != null).map((r) => [r.manager_id as number, r.manager_name ?? `계정 ${r.manager_id}`])),
@@ -411,13 +449,13 @@ export default function DashboardPage() {
         <Panel
           title={`라인업별${est ? " (예상)" : ""}`}
           right={
-            <div className="sec-tools">{/* [D2-c11] */}
-              {mealCount.dinner > 0 && <MealSeg value={luMeal} onChange={setLuMeal} label="라인업별 식사 구분" />}
-              <span className="muted small">VAT 제외{luMeal !== "all" ? " · 배송 건 기준(혼합 배송은 중식)" : ""}</span>
+            <div className="sec-tools">{/* [D2-c12] 상품 기준 탭 · 탭 숫자 = 판매 수량 */}
+              {luTabs.counts.dinner > 0 && <MealSeg value={luMeal} onChange={setLuMeal} counts={luTabs.counts} label="라인업별 식사 구분" />}
+              <span className="muted small">VAT 제외 · {luMeal === "all" ? "같은 라인업 중식·석식 합산" : "상품 식사 기준"}</span>
             </div>
           }
         >
-          <LineupTable byLineup={luData} internalOn={internalOn} order={lineupMeta.map((m) => m.id)} />
+          <LineupTable byLineup={luTabs[luMeal]} internalOn={internalOn} order={luMeal === "all" ? luTabs.allOrder : lineupMeta.map((m) => m.id)} />
         </Panel>
       )}
 

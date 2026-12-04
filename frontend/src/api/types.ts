@@ -166,6 +166,8 @@ export interface LineupMeta {
   id: string;
   meal: "lunch" | "dinner" | string;
   label: string;
+  group?: string;          // [D2-c12] 라인업 묶음 (gajung/fresh/light/pilot)
+  group_label?: string;  
 }
 
 export interface DeliveryResp {

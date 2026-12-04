@@ -51,7 +51,10 @@ LUNCH_PRODUCT_IDS = meal_rules.ids(meal="lunch")
 DINNER_PRODUCT_IDS = meal_rules.DINNER_IDS
 LINEUP_IDS = tuple(p for p, _, _ in LINEUPS)
 LINEUP_ORDER = LINEUP_IDS
-LINEUP_META = [{"id": str(p), "meal": meal, "label": label} for p, meal, label in LINEUPS]
+LINEUP_META = [{"id": str(p), "meal": meal, "label": label,
+                "group": meal_rules.PRODUCTS[p][0],                                   # [D2-c12] 라인업 묶음 (4·2→gajung)
+                "group_label": meal_rules.LINEUP_LABELS[meal_rules.PRODUCTS[p][0]]}
+               for p, meal, label in LINEUPS]
 
 
 DEFAULT_CUTOFF_TIME = time(14, 30)

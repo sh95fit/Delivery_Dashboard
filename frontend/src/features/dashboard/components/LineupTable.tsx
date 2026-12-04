@@ -20,7 +20,7 @@ export default function LineupTable({ byLineup, internalOn, order }: Props) {
       {rows.map(([k, v]) => (
         <tr key={k}>
           <td>{v.name}</td>
-          <td>{v.meal === "dinner" ? "석식" : "중식"}</td>
+          <td>{/* [D2-c12] */}{v.meal === "mix" ? "중식·석식" : v.meal === "dinner" ? "석식" : "중식"}</td>
           <td className="num">{num(v.qty)}</td>
           <td className="num">{num(v.refund_qty)}</td>
           <td className="num">{won(v.gross_revenue)}</td>

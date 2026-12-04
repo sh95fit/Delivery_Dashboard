@@ -38,3 +38,6 @@ def dinner_ids(lineup: str) -> tuple[int, ...]:
 
 
 DINNER_IDS = ids(meal="dinner")
+
+# [D2-c12] 라인업별 '전체' 보기 이름 (같은 라인업의 중식·석식·구 ID 합산)
+LINEUP_LABELS = {"gajung": "가정식 도시락", "fresh": "프레시밀", "light": "라이트밀", "pilot": "파일럿 가정식"}
