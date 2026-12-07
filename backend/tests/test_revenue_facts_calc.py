@@ -1,6 +1,7 @@
 """P7-0 매출 분석 스냅샷 순수 함수 · [P7-0b] 환불 사유 카테고리-키워드."""
 from datetime import date, datetime, timedelta
 from pathlib import Path
+import re
 
 from app.services import revenue_facts_calc as calc
 from app.services.day_aggregate import KST
@@ -49,7 +50,7 @@ def test_real_memos_no_unclassified_no_multi():
         counts[r["name"]] = counts.get(r["name"], 0) + n
     assert counts == {
         "배송지연": 26, "배송 누락": 3, "파손·쏟아짐": 5, "수거 문제": 1,
-        "이물": 35, "변질": 26, "조리·식감": 2, "구성 누락": 42,
+        "이물질": 35, "변질": 26, "조리·식감": 2, "구성 누락": 42,
         "주문 오류": 4, "혜택·차감": 1, "취소": 4,
     }
     assert sum(counts.values()) == 149
@@ -70,7 +71,7 @@ def test_exact_keyword():
 
 def test_multi_and_unclassified():
     r = calc.auto_classify("배송지연, 이물질", TAX)
-    assert r["kind"] == "multi" and r["name"] == "복수사유" and r["candidates"] == ["배송지연", "이물"]
+    assert r["kind"] == "multi" and r["name"] == "복수사유" and r["candidates"] == ["배송지연", "이물질"]
     assert calc.auto_classify("기타 문의", TAX)["kind"] == "none"
     assert calc.auto_classify("", TAX)["name"] == "미분류"
 
@@ -106,7 +107,7 @@ def test_summarize_and_memo_groups():
         rows.append({"detail_id": did, "memo": memo, "qty": qty, "amount_vat": amt, "amount_ex": amt * 10 // 11,
                      "category": res["name"], "major": res["major"], "kind": res["kind"], "candidates": res["candidates"]})
     s = calc.summarize(rows)
-    assert s["이물"]["n"] == 2 and s["이물"]["qty"] == 3 and s["이물"]["amount_vat"] == 26400
+    assert s["이물질"]["n"] == 2 and s["이물질"]["qty"] == 3 and s["이물질"]["amount_vat"] == 26400
     assert s["미분류"]["n"] == 1 and s["복수사유"]["n"] == 1
     groups = calc.memo_groups(rows)
     assert [g["kind"] for g in groups] == ["none", "multi", "auto"]
@@ -121,6 +122,10 @@ def test_migration_seed_matches_default():
             for w in words:
                 assert f"('{name}', '{w}', '{kind}')" in sql, (name, w, kind)
 
+    # [P7-0b] 반대 방향: SQL에만 있는 키워드도 잡는다 (키워드 줄 수 = 코드 키워드 수)
+    n_code = sum(len(c) + len(e) + len(x) for *_, c, e, x in calc.DEFAULT_TAXONOMY)
+    n_sql = len(re.findall(r"^\('[^']+', '[^']+', '(?:contains|exact|exclude)'\)", sql, re.M))
+    assert n_sql == n_code, (n_sql, n_code)
 
 def test_comp_tags_and_incident():
     assert calc.comp_tags("16일변질의심(할인적용)") == ["할인"]
