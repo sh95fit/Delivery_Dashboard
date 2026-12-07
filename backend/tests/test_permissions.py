@@ -124,3 +124,17 @@ def test_incentive_writes_are_update():
     assert resolve("/api/incentive/owners/2026-12-01", "PUT") == ("incentive", "U")
     assert resolve("/incentive/people", "GET") == ("incentive", "R")
     assert resolve("/incentive/rates", "GET") == ("incentive", "R")
+
+
+def test_refund_reasons_use_sales():
+    """[P7-1a] 환불 사유 관리 = 매출 관리 권한. 조회·미리보기 R, 편집 U. /revenue는 기존대로 대시보드 R."""
+    assert resolve("/refund-reasons/taxonomy", "GET") == ("sales", "R")
+    assert resolve("/api/refund-reasons/groups", "GET") == ("sales", "R")
+    assert resolve("/refund-reasons/preview", "POST") == ("sales", "R")
+    assert resolve("/refund-reasons/categories", "POST") == ("sales", "U")
+    assert resolve("/refund-reasons/categories/3", "PUT") == ("sales", "U")
+    assert resolve("/refund-reasons/keywords/3", "DELETE") == ("sales", "U")
+    assert resolve("/refund-reasons/memo-overrides", "PUT") == ("sales", "U")
+    assert resolve("/refund-reasons/row-overrides/9", "DELETE") == ("sales", "U")
+    assert resolve("/refund-reasons/keywords/3", "PATCH") == (None, None)
+    assert resolve("/revenue/summary", "GET") == ("dashboard", "R")

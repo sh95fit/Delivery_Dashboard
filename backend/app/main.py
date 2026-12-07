@@ -8,7 +8,7 @@ from app.permissions import PermissionMiddleware
 from app.routers import (
     auth_routes, control_exclude_routes, delivery_routes, health_routes,
     fuel_routes, incentive_routes, internal_target_routes, logistics_routes, manager_routes, me_routes, revenue_routes,
-    routes_routes, status_routes, vehicle_routes, worker_routes, worklog_routes, permission_admin_routes, user_routes,
+    routes_routes, status_routes, vehicle_routes, worker_routes, worklog_routes, permission_admin_routes, user_routes, refund_reason_routes,
 )
 
 app = FastAPI(title="Delivery Dashboard API", version="0.4.0")
@@ -26,6 +26,7 @@ app.include_router(auth_routes.router)
 app.include_router(me_routes.router)
 app.include_router(delivery_routes.router)
 app.include_router(revenue_routes.router)
+app.include_router(refund_reason_routes.router)
 app.include_router(status_routes.router)
 app.include_router(incentive_routes.router)
 app.include_router(routes_routes.router)

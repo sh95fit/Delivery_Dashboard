@@ -48,6 +48,10 @@ RULES: list[tuple[str, re.Pattern, str | None, str | None]] = [
     # 물류비 (엑셀 내보내기는 관리자 계열 — C)
     ("GET",  re.compile(r"^/logistics/export"), "logistics", "C"),
     ("ANY",  re.compile(r"^/logistics"), "logistics", None),
+    # [P7-1a] 환불 사유 관리 — 매출 관리 권한(sales)으로 통합. 조회·미리보기 = R, 편집 = U
+    ("POST", re.compile(r"^/refund-reasons/preview$"), "sales", "R"),
+    ("GET",  re.compile(r"^/refund-reasons"), "sales", "R"),
+    ("POST|PUT|DELETE", re.compile(r"^/refund-reasons"), "sales", "U"),
     # 차량·유류비 — 유류비는 차량 권한으로 통합 (내보내기 = R)
     ("GET",  re.compile(r"^/fuel/export"), "vehicles", "R"),
     ("ANY",  re.compile(r"^/vehicles"), "vehicles", None),

@@ -175,14 +175,23 @@ def load_overrides() -> tuple[dict[str, int], dict[int, int]]:
     return memo, row
 
 
+SQL_FACT_REFUNDS = """
+SELECT work_date, detail_id, order_id, account_id, address_id, product_id, qty, amount_vat, amount_ex, memo
+FROM fact_refund WHERE work_date BETWEEN :a AND :b AND NOT is_internal
+ORDER BY work_date, detail_id
+"""
+
+
+def refund_fact_rows(frm: date, to: date) -> list[dict]:
+    """[P7-1a] 저장된 환불 행 (직원식 제외, 분류 전) — 분류·미리보기 공용."""
+    return dash_db.rows(SQL_FACT_REFUNDS, {"a": frm, "b": to})
+
+
 def classified_refunds(frm: date, to: date) -> list[dict]:
     """기간 환불 행 + 분류 결과 (직원식 제외). 분류는 저장하지 않고 매번 계산 → 키워드 수정이 지난 데이터에도 반영."""
     tax = load_taxonomy()
     memo_over, row_over = load_overrides()
-    rows = dash_db.rows("""SELECT work_date, detail_id, order_id, account_id, address_id, product_id,
-            qty, amount_vat, amount_ex, memo
-        FROM fact_refund WHERE work_date BETWEEN :a AND :b AND NOT is_internal
-        ORDER BY work_date, detail_id""", {"a": frm, "b": to})
+    rows = refund_fact_rows(frm, to)
     out = []
     for r in rows:
         res = calc.resolve(r["detail_id"], r["memo"], tax, memo_over, row_over)

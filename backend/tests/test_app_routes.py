@@ -23,3 +23,12 @@ def test_manager_pay_vehicle_routes_removed():
     assert {"/managers", "/managers/{mid}/profile"} <= paths
     assert not {"/managers/{mid}", "/managers/{mid}/rates", "/managers/rates/{rid}",
                 "/managers/{mid}/vehicle", "/managers/assignments/{aid}"} & paths
+
+
+def test_app_starts_with_refund_reason_routes():
+    from app.main import app
+    paths = set(app.openapi()["paths"])
+    assert {"/refund-reasons/taxonomy", "/refund-reasons/categories", "/refund-reasons/categories/{cid}",
+            "/refund-reasons/keywords", "/refund-reasons/keywords/{kid}", "/refund-reasons/groups",
+            "/refund-reasons/rows", "/refund-reasons/preview", "/refund-reasons/overrides",
+            "/refund-reasons/memo-overrides", "/refund-reasons/row-overrides/{detail_id}"} <= paths

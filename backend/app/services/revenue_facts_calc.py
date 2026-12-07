@@ -288,3 +288,34 @@ def needs_save(d: date, row: dict | None, today: date, version: str, refresh_day
         return True
     saved_day = (saved.astimezone(KST) if saved.tzinfo else saved).date()
     return d >= today - timedelta(days=refresh_days) and saved_day < today
+
+
+# ---------------------------------------------------------------- [P7-1a] 변경 미리보기
+def apply_keyword_change(categories, keywords, add: dict | None = None, remove_id: int | None = None):
+    """키워드 1개 추가/삭제를 반영한 사본 (DB·원본 목록은 그대로). 미리보기 전용."""
+    kws = [k for k in keywords if remove_id is None or int(k.get("id") or 0) != int(remove_id)]
+    if add:
+        kws = kws + [{"category_id": int(add["category_id"]), "keyword": add["keyword"],
+                      "kind": add.get("kind") or "contains"}]
+    return list(categories), kws
+
+
+def change_impact(rows, tax_before, tax_after, memo_over, row_over, limit: int = 50) -> dict:
+    """규칙 변경 전후 분류가 달라지는 환불 행 → (메모, 전, 후) 묶음. 직접 지정된 행은 바뀌지 않음."""
+    g: dict[tuple, dict] = {}
+    for r in rows:
+        a = resolve(r["detail_id"], r.get("memo"), tax_before, memo_over, row_over)
+        b = resolve(r["detail_id"], r.get("memo"), tax_after, memo_over, row_over)
+        if a["name"] == b["name"]:
+            continue
+        key = (norm(r.get("memo")), a["name"], b["name"])
+        x = g.get(key)
+        if x is None:
+            x = g[key] = {"memo_norm": key[0], "example": (r.get("memo") or "").strip(),
+                          "before": a["name"], "after": b["name"], "n": 0, "qty": 0, "amount_vat": 0}
+        x["n"] += 1
+        x["qty"] += int(r.get("qty") or 0)
+        x["amount_vat"] += int(r.get("amount_vat") or 0)
+    items = sorted(g.values(), key=lambda x: (-x["n"], -x["amount_vat"]))
+    return {"changed": sum(x["n"] for x in items), "amount_vat": sum(x["amount_vat"] for x in items),
+            "groups": items[:limit], "more": max(len(items) - limit, 0)}
