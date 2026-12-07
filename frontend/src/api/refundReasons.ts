@@ -24,6 +24,7 @@ export interface GroupsResp {
 export interface RefundRow {
   work_date: string; detail_id: number; order_id: number; product_id: number; qty: number; amount_vat: number;
   memo: string; category: string; kind: ClassKind; category_id: number | null; candidates: string[]; comp: string[];
+  account_id: number | null; address_id: number | null; account_name: string | null; address_name: string | null;
 }
 export interface ImpactGroup { memo_norm: string; example: string; before: string; after: string; n: number; qty: number; amount_vat: number }
 export interface Impact { changed: number; amount_vat: number; groups: ImpactGroup[]; more: number }
@@ -60,3 +61,12 @@ export const clearMemoOverride = (memoNorm: string) =>
 export const setRowOverride = (detailId: number, categoryId: number) =>
   put<{ ok: boolean }>(`${B}/row-overrides/${detailId}`, { category_id: categoryId });
 export const clearRowOverride = (detailId: number) => del<{ ok: boolean }>(`${B}/row-overrides/${detailId}`);
+
+/** [P7-1b-2] 지정 변경 기록 · 되돌리기 */
+export interface HistoryRow {
+  id: number; target: "memo" | "row"; target_key: string; sample_memo: string | null;
+  before_category_id: number | null; after_category_id: number | null;
+  before_name: string | null; after_name: string | null; changed_by: string | null; changed_at: string | null;
+}
+export const getHistory = (limit = 200) => http<{ items: HistoryRow[] }>(`${B}/history?limit=${limit}`);
+export const undoHistory = (id: number) => post<{ ok: boolean }>(`${B}/history/${id}/undo`, {});

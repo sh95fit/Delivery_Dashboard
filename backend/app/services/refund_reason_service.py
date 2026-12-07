@@ -9,10 +9,10 @@ from __future__ import annotations
 import logging
 from datetime import date
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.exc import IntegrityError
 
-from app.database import get_dash_engine
+from app.database import get_dash_engine, get_engine
 from app.services import dash_db
 from app.services import revenue_facts_calc as calc
 from app.services import revenue_facts_service as rfs
@@ -152,11 +152,42 @@ def groups(frm: date, to: date) -> dict:
     }
 
 
+SQL_ADDR_NAMES = "SELECT id, name, account_id FROM addresses WHERE id IN :ids"
+SQL_ACC_NAMES = "SELECT id, name FROM accounts WHERE id IN :ids"
+
+
+def _names(addr_ids: set, acc_ids: set) -> dict:
+    """[P7-1b-2] 운영 DB 고객사·배송지 이름 (표시용 — 실패해도 목록은 보여줌)."""
+    out: dict = {"addr": {}, "acc": {}}
+    try:
+        with get_engine().connect() as conn:
+            if addr_ids:
+                for r in conn.execute(text(SQL_ADDR_NAMES).bindparams(bindparam("ids", expanding=True)),
+                                      {"ids": sorted(int(x) for x in addr_ids)}).mappings():
+                    out["addr"][int(r["id"])] = dict(r)
+            acc = {int(x) for x in acc_ids} | {int(a["account_id"]) for a in out["addr"].values() if a.get("account_id")}
+            if acc:
+                for r in conn.execute(text(SQL_ACC_NAMES).bindparams(bindparam("ids", expanding=True)),
+                                      {"ids": sorted(acc)}).mappings():
+                    out["acc"][int(r["id"])] = r["name"]
+    except Exception:  # noqa: BLE001
+        logger.exception("고객사·배송지 이름 조회 실패")
+    return out
+
+
 def rows_of(frm: date, to: date, memo_norm: str) -> list[dict]:
-    """한 메모 묶음의 환불 건 (건별 지정용)."""
+    """한 메모 묶음의 환불 건 (건별 지정용) + 고객사·배송지 이름."""
     check_range(frm, to)
     key = calc.norm(memo_norm)
-    return [r for r in rfs.classified_refunds(frm, to) if calc.norm(r["memo"]) == key]
+    rows = [r for r in rfs.classified_refunds(frm, to) if calc.norm(r["memo"]) == key]
+    nm = _names({r["address_id"] for r in rows if r.get("address_id")},
+                {r["account_id"] for r in rows if r.get("account_id")})
+    for r in rows:
+        a = nm["addr"].get(int(r["address_id"])) if r.get("address_id") else None
+        acc_id = r.get("account_id") or (a or {}).get("account_id")
+        r["address_name"] = (a or {}).get("name")
+        r["account_name"] = nm["acc"].get(int(acc_id)) if acc_id else None
+    return rows
 
 
 def preview(frm: date, to: date, add: dict | None, remove_id: int | None) -> dict:
@@ -180,7 +211,64 @@ def preview(frm: date, to: date, add: dict | None, remove_id: int | None) -> dic
                               calc.build_taxonomy(cats2, kws2), memo_over, row_over)
 
 
-# ---------------------------------------------------------------- 지정 (건별 > 메모 묶음 > 자동)
+# ---------------------------------------------------------------- 지정 (건별 > 메모 묶음 > 자동) + [P7-1b-2] 변경 기록·되돌리기
+# 지정은 분류 규칙일 뿐 원본(order-details)은 바꾸지 않는다. 지정·해제는 모두 refund_override_log에 전/후로 남는다.
+SQL_LOG = """
+INSERT INTO refund_override_log (target, target_key, sample_memo, before_category_id, after_category_id,
+    before_name, after_name, changed_by)
+VALUES (:t, :k, :s, CAST(:b AS INTEGER), CAST(:a AS INTEGER),
+    (SELECT name FROM refund_categories WHERE id = CAST(:b AS INTEGER)),
+    (SELECT name FROM refund_categories WHERE id = CAST(:a AS INTEGER)), :e)
+"""
+
+
+def _current(conn, target: str, key: str) -> int | None:
+    if target == "memo":
+        r = conn.execute(text("SELECT category_id FROM refund_memo_overrides WHERE memo_norm = :k FOR UPDATE"),
+                         {"k": key}).first()
+    else:
+        r = conn.execute(text("SELECT category_id FROM refund_row_overrides WHERE detail_id = :k FOR UPDATE"),
+                         {"k": int(key)}).first()
+    return None if r is None else int(r[0])
+
+
+def _check_active(conn, cid: int) -> None:
+    r = conn.execute(text("SELECT name, active FROM refund_categories WHERE id = :i"), {"i": int(cid)}).first()
+    if r is None:
+        raise ValueError("카테고리를 찾을 수 없습니다")
+    if not r[1]:
+        raise ValueError(f"'{r[0]}'은(는) 꺼진 카테고리입니다 — 먼저 켜세요")
+
+
+def _apply(conn, target: str, key: str, cid: int | None, sample: str | None, email: str) -> None:
+    """지정(cid) 또는 해제(None) + 기록 1줄. 같은 상태로의 변경은 거부."""
+    before = _current(conn, target, key)
+    if before == cid:
+        raise ValueError("지정 내역이 없습니다" if cid is None else "이미 같은 카테고리로 지정되어 있습니다")
+    if cid is not None:
+        _check_active(conn, cid)
+    if target == "memo":
+        if cid is None:
+            conn.execute(text("DELETE FROM refund_memo_overrides WHERE memo_norm = :k"), {"k": key})
+        else:
+            conn.execute(text("""INSERT INTO refund_memo_overrides (memo_norm, category_id, sample_memo, updated_by)
+                VALUES (:k, :c, :s, :e)
+                ON CONFLICT (memo_norm) DO UPDATE SET category_id = EXCLUDED.category_id,
+                    sample_memo = COALESCE(EXCLUDED.sample_memo, refund_memo_overrides.sample_memo),
+                    updated_by = EXCLUDED.updated_by, updated_at = NOW()"""),
+                         {"k": key, "c": int(cid), "s": sample, "e": email})
+    elif cid is None:
+        conn.execute(text("DELETE FROM refund_row_overrides WHERE detail_id = :k"), {"k": int(key)})
+    else:
+        conn.execute(text("""INSERT INTO refund_row_overrides (detail_id, category_id, memo_at_set, updated_by)
+            VALUES (:k, :c, :s, :e)
+            ON CONFLICT (detail_id) DO UPDATE SET category_id = EXCLUDED.category_id,
+                memo_at_set = COALESCE(EXCLUDED.memo_at_set, refund_row_overrides.memo_at_set),
+                updated_by = EXCLUDED.updated_by, updated_at = NOW()"""),
+                     {"k": int(key), "c": int(cid), "s": sample, "e": email})
+    conn.execute(text(SQL_LOG), {"t": target, "k": str(key), "s": sample, "b": before, "a": cid, "e": email})
+
+
 def overrides() -> dict:
     memo = dash_db.rows("""SELECT o.memo_norm, o.sample_memo, o.category_id, c.name AS category, c.active,
             o.updated_by, o.updated_at
@@ -198,34 +286,47 @@ def set_memo_override(memo, category_id: int, email: str) -> str:
     key = calc.norm(memo)
     if not key:
         raise ValueError("빈 메모는 묶음 지정을 할 수 없습니다 — 건별로 지정하세요")
-    _category(category_id, active_only=True)
-    _exec("""INSERT INTO refund_memo_overrides (memo_norm, category_id, sample_memo, updated_by)
-        VALUES (:m, :c, :s, :e)
-        ON CONFLICT (memo_norm) DO UPDATE SET category_id = EXCLUDED.category_id,
-            sample_memo = EXCLUDED.sample_memo, updated_by = EXCLUDED.updated_by, updated_at = NOW()""",
-          {"m": key, "c": int(category_id), "s": (memo or "").strip()[:200], "e": email})
+    with get_dash_engine().begin() as conn:
+        _apply(conn, "memo", key, int(category_id), (memo or "").strip()[:200], email)
     return key
 
 
 def clear_memo_override(memo_norm: str, email: str) -> None:
-    if _exec("DELETE FROM refund_memo_overrides WHERE memo_norm = :m", {"m": calc.norm(memo_norm)}) == 0:
-        raise ValueError("지정 내역이 없습니다")
-    logger.info("메모 묶음 지정 해제 %s by %s", memo_norm, email)
+    key = calc.norm(memo_norm)
+    with get_dash_engine().begin() as conn:
+        r = conn.execute(text("SELECT sample_memo FROM refund_memo_overrides WHERE memo_norm = :k"), {"k": key}).first()
+        _apply(conn, "memo", key, None, r[0] if r else None, email)
 
 
 def set_row_override(detail_id: int, category_id: int, email: str) -> None:
-    _category(category_id, active_only=True)
     hit = dash_db.rows("SELECT memo FROM fact_refund WHERE detail_id = :i LIMIT 1", {"i": int(detail_id)})
     if not hit:
         raise ValueError("환불 건을 찾을 수 없습니다 (아직 저장되지 않은 날짜일 수 있습니다)")
-    _exec("""INSERT INTO refund_row_overrides (detail_id, category_id, memo_at_set, updated_by)
-        VALUES (:i, :c, :m, :e)
-        ON CONFLICT (detail_id) DO UPDATE SET category_id = EXCLUDED.category_id,
-            memo_at_set = EXCLUDED.memo_at_set, updated_by = EXCLUDED.updated_by, updated_at = NOW()""",
-          {"i": int(detail_id), "c": int(category_id), "m": hit[0]["memo"], "e": email})
+    with get_dash_engine().begin() as conn:
+        _apply(conn, "row", str(int(detail_id)), int(category_id), hit[0]["memo"], email)
 
 
 def clear_row_override(detail_id: int, email: str) -> None:
-    if _exec("DELETE FROM refund_row_overrides WHERE detail_id = :i", {"i": int(detail_id)}) == 0:
-        raise ValueError("지정 내역이 없습니다")
-    logger.info("건별 지정 해제 %s by %s", detail_id, email)
+    with get_dash_engine().begin() as conn:
+        r = conn.execute(text("SELECT memo_at_set FROM refund_row_overrides WHERE detail_id = :i"),
+                         {"i": int(detail_id)}).first()
+        _apply(conn, "row", str(int(detail_id)), None, r[0] if r else None, email)
+
+
+def history(limit: int = 200) -> list[dict]:
+    return dash_db.rows("""SELECT id, target, target_key, sample_memo, before_category_id, after_category_id,
+            before_name, after_name, changed_by, changed_at
+        FROM refund_override_log ORDER BY changed_at DESC, id DESC LIMIT :n""",
+                        {"n": max(1, min(int(limit), 1000))})
+
+
+def undo(log_id: int, email: str) -> None:
+    """기록 1줄을 되돌림(변경 전 상태로 다시 적용, 이것도 기록됨). 그 뒤에 또 바뀐 대상은 거부."""
+    with get_dash_engine().begin() as conn:
+        lg = conn.execute(text("""SELECT target, target_key, sample_memo, before_category_id, after_category_id
+            FROM refund_override_log WHERE id = :i"""), {"i": int(log_id)}).mappings().first()
+        if lg is None:
+            raise ValueError("변경 기록을 찾을 수 없습니다")
+        if _current(conn, lg["target"], lg["target_key"]) != lg["after_category_id"]:
+            raise ValueError("이 기록 이후에 다시 변경되었습니다 — 위쪽(최근) 기록부터 되돌리세요")
+        _apply(conn, lg["target"], lg["target_key"], lg["before_category_id"], lg["sample_memo"], email)

@@ -84,3 +84,15 @@ def set_row_override(detail_id: int, body: RowOverrideIn, email: str = Depends(r
 def clear_row_override(detail_id: int, email: str = Depends(require_admin)):
     guard(svc.clear_row_override, detail_id, email, fail="건별 지정 해제 실패")
     return {"ok": True}
+
+
+# [P7-1b-2] 지정 변경 기록 · 되돌리기
+@router.get("/history")
+def get_history(limit: int = Query(200, ge=1, le=1000), _: str = Depends(require_admin)):
+    return {"items": guard(svc.history, limit, fail="변경 기록 조회 실패")}
+
+
+@router.post("/history/{log_id}/undo")
+def undo_history(log_id: int, email: str = Depends(require_admin)):
+    guard(svc.undo, log_id, email, fail="되돌리기 실패")
+    return {"ok": True}

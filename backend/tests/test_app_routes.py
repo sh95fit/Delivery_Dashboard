@@ -32,3 +32,9 @@ def test_app_starts_with_refund_reason_routes():
             "/refund-reasons/keywords", "/refund-reasons/keywords/{kid}", "/refund-reasons/groups",
             "/refund-reasons/rows", "/refund-reasons/preview", "/refund-reasons/overrides",
             "/refund-reasons/memo-overrides", "/refund-reasons/row-overrides/{detail_id}"} <= paths
+
+
+def test_app_starts_with_refund_history_routes():
+    from app.main import app
+    paths = set(app.openapi()["paths"])
+    assert {"/refund-reasons/history", "/refund-reasons/history/{log_id}/undo"} <= paths

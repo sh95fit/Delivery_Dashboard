@@ -756,3 +756,12 @@ tr.wl-dirty td { background: #fffbeb; }
 .sec-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
 .seg.seg-sm .seg-btn { padding: 3px 10px; font-size: 12px; }
 .seg.seg-sm .seg-n { font-size: 11px; }
+/* [P7-1b-2] 환불 사유 — 메모 칸 너비 확보, 관리 버튼은 오른쪽 한 칸에 한 줄로 */
+.rr-memo { min-width: 260px; }
+.tbl td.rr-act { width: 1%; white-space: nowrap; }
+.rr-act .row-actions { align-items: center; flex-wrap: nowrap; }
+.rr-cur { display: flex; align-items: center; gap: 8px; }
+.rr-kws { display: flex; flex-wrap: wrap; gap: 6px; }
+.rr-kw { display: inline-flex; align-items: center; gap: 2px; }
+.rr-x { border: 0; background: none; padding: 0 4px; font-size: var(--fs-xs); color: var(--faint); cursor: pointer; border-radius: var(--r-sm); }
+.rr-x:hover { color: var(--danger); background: var(--danger-soft); }

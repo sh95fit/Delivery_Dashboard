@@ -138,3 +138,9 @@ def test_refund_reasons_use_sales():
     assert resolve("/refund-reasons/row-overrides/9", "DELETE") == ("sales", "U")
     assert resolve("/refund-reasons/keywords/3", "PATCH") == (None, None)
     assert resolve("/revenue/summary", "GET") == ("dashboard", "R")
+
+
+def test_refund_history_perm():
+    """[P7-1b-2] 기록 조회 = R, 되돌리기 = U."""
+    assert resolve("/refund-reasons/history", "GET") == ("sales", "R")
+    assert resolve("/refund-reasons/history/3/undo", "POST") == ("sales", "U")

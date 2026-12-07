@@ -1,5 +1,6 @@
-/** [P7-1b] 설정 → 환불 사유 — 메모 정리(미분류·복수사유) · 카테고리·키워드 · 지정 내역.
- *  권한: 매출 관리(sales) R = 보기·미리보기, U = 편집. 분류는 저장하지 않고 조회 때 계산(지난 기간에도 즉시 반영) */
+/** [P7-1b] 설정 → 환불 사유 — 메모 정리 · 카테고리·키워드 · 지정·변경 기록.
+ *  권한: 매출 관리(sales) R = 보기·미리보기, U = 편집. 분류는 저장하지 않고 조회 때 계산(지난 기간에도 즉시 반영)
+ *  [P7-1b-2] 지정은 확인 창에서만, 모든 지정·해제는 기록되고 되돌릴 수 있음. 건별 보기에 고객사·배송지 */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import PageLayout from "@/layouts/PageLayout";
 import Panel from "@/components/ui/Panel";
@@ -14,14 +15,14 @@ import { useCan } from "@/layouts/perm";
 import * as api from "@/api/refundReasons";
 import { KIND_LABEL } from "@/api/refundReasons";
 import type {
-  ClassKind, GroupsResp, Impact, KwKind, MemoGroup, MemoOverride, RefundRow, RowOverride, RrCategory, RrKeyword,
+  ClassKind, GroupsResp, HistoryRow, Impact, KwKind, MemoGroup, MemoOverride, RefundRow, RowOverride, RrCategory, RrKeyword,
 } from "@/api/refundReasons";
 import { errText } from "@/lib/form";
 import { kstDateTime, num, todayKst, won } from "@/lib/format";
 
 type Range = { from: string; to: string };
 type Tab = "groups" | "tax" | "over";
-const TABS: Array<[Tab, string]> = [["groups", "메모 정리"], ["tax", "카테고리·키워드"], ["over", "지정 내역"]];
+const TABS: Array<[Tab, string]> = [["groups", "메모 정리"], ["tax", "카테고리·키워드"], ["over", "지정·변경 기록"]];
 const TAB_KEY = "ll.refund.tab";
 
 function addDays(d: string, n: number): string {
@@ -29,6 +30,10 @@ function addDays(d: string, n: number): string {
   t.setUTCDate(t.getUTCDate() + n);
   return t.toISOString().slice(0, 10);
 }
+
+const isLeft = (k: ClassKind | null) => k === "none" || k === "multi";
+const className = (kind: ClassKind | null, category: string | null) =>
+  kind === "none" ? "미분류" : kind === "multi" ? "복수사유" : category ?? "-";
 
 export default function RefundReasonsPage() {
   const canEdit = useCan("sales", "U");
@@ -72,7 +77,8 @@ export default function RefundReasonsPage() {
         환불 메모를 <b>카테고리 키워드로 자동 분류</b>합니다. 판정 순서: <b>건별 지정 &gt; 메모 묶음 지정 &gt; 키워드 자동</b>
         (맞는 카테고리 0개 = 미분류, 2개 이상 = 복수사유).
         <br />
-        분류는 저장하지 않고 조회할 때 계산하므로 <b>키워드·지정을 바꾸면 지난 기간 통계도 즉시 바뀝니다</b>. 금액은 부가세 포함, 직원식 제외.
+        지정은 <b>분류 규칙만 저장</b>하며 원본 환불 데이터는 바뀌지 않습니다. 모든 지정·해제는 '지정·변경 기록'에 남고 되돌릴 수 있습니다.
+        금액은 부가세 포함, 직원식 제외.
       </div>
       {error && <div className="mt"><ErrorBox message={error} /></div>}
       {tab !== "over" && <RangeBar range={range} onApply={setRange} />}
@@ -104,15 +110,15 @@ function RangeBar({ range, onApply }: { range: Range; onApply: (r: Range) => voi
 function ClassChip({ kind, category, candidates }: { kind: ClassKind | null; category: string | null; candidates: string[] }) {
   if (kind === "none") return <Chip tone="warn">미분류</Chip>;
   if (kind === "multi") return <Chip tone="caution" title={candidates.join(", ")}>복수사유 · {candidates.join("/")}</Chip>;
-  if (kind === "memo") return <Chip tone="ok">{category} · 묶음 지정</Chip>;
-  if (kind === "row") return <Chip tone="ok">{category} · 건별 지정</Chip>;
+  if (kind === "memo") return <Chip tone="ok" title="메모 묶음 지정">{category} · 묶음</Chip>;
+  if (kind === "row") return <Chip tone="ok" title="건별 지정">{category} · 건별</Chip>;
   if (kind === "auto") return <Chip>{category}</Chip>;
   return <span className="muted">-</span>;
 }
 
-function CatSelect({ cats, value, onChange }: { cats: RrCategory[]; value: string; onChange: (v: string) => void }) {
+function CatSelect({ cats, value, onChange, small }: { cats: RrCategory[]; value: string; onChange: (v: string) => void; small?: boolean }) {
   return (
-    <select className="input" value={value} onChange={(e) => onChange(e.target.value)}>
+    <select className={small ? "input input-sm" : "input"} value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">카테고리 선택</option>
       {cats.map((c) => <option key={c.id} value={c.id}>{c.major} · {c.name}</option>)}
     </select>
@@ -125,8 +131,7 @@ function GroupsTab({ range, cats, canEdit }: { range: Range; cats: RrCategory[];
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [onlyLeft, setOnlyLeft] = useState(true);
-  const [pick, setPick] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
+  const [assign, setAssign] = useState<MemoGroup | null>(null);
   const [detail, setDetail] = useState<MemoGroup | null>(null);
 
   const load = useCallback(async () => {
@@ -142,36 +147,14 @@ function GroupsTab({ range, cats, canEdit }: { range: Range; cats: RrCategory[];
   }, [range.from, range.to]);
   useEffect(() => { load().catch(() => {}); }, [load]);
 
-  async function run(fn: () => Promise<unknown>) {
-    setBusy(true);
-    setError("");
-    try { await fn(); await load(); } catch (e) { setError(errText(e)); } finally { setBusy(false); }
-  }
-
-  function assign(g: MemoGroup) {
-    const cat = cats.find((c) => String(c.id) === pick[g.memo_norm]);
-    if (!cat) return;
-    const ex = g.examples[0] ?? g.memo_norm;
-    if (!window.confirm(`'${ex}' 메모 ${g.n}건을 '${cat.name}'(으)로 지정할까요?\n앞으로 같은 메모(띄어쓰기·기호 무시)도 이 카테고리로 분류됩니다.`)) return;
-    run(async () => {
-      await api.setMemoOverride(ex, cat.id);
-      setPick((p) => ({ ...p, [g.memo_norm]: "" }));
-    });
-  }
-
-  function unassign(g: MemoGroup) {
-    if (!window.confirm(`'${g.examples[0] ?? g.memo_norm}' 묶음 지정을 해제할까요? 키워드 자동 분류로 돌아갑니다.`)) return;
-    run(() => api.clearMemoOverride(g.memo_norm));
-  }
-
-  const items = (data?.items ?? []).filter((g) => !onlyLeft || g.kind === "none" || g.kind === "multi");
+  const items = (data?.items ?? []).filter((g) => !onlyLeft || isLeft(g.kind));
   return (
     <>
       {error && <div className="mt"><ErrorBox message={error} /></div>}
       <Panel
         title={data ? `환불 ${num(data.total.n)}건 · ${won(data.total.amount_vat)} · 정리 필요 ${num(data.left)}건` : "환불 메모"}
         right={
-          <label className="small">
+          <label className="check">
             <input type="checkbox" checked={onlyLeft} onChange={(e) => setOnlyLeft(e.target.checked)} /> 미분류·복수사유만
           </label>
         }
@@ -182,13 +165,12 @@ function GroupsTab({ range, cats, canEdit }: { range: Range; cats: RrCategory[];
         {loading ? (
           <Spinner />
         ) : items.length === 0 ? (
-          <div className="muted small">{onlyLeft ? "정리할 메모가 없습니다. 모든 환불이 분류되었습니다." : "기간 내 환불이 없습니다."}</div>
+          <div className="muted small">{onlyLeft ? "정리할 메모가 없습니다. 모든 환불이 분류되었습니다. (체크를 끄면 전체 메모)" : "기간 내 환불이 없습니다."}</div>
         ) : (
-          <DataTable columns={["메모", "분류", { label: "건수", num: true }, { label: "수량", num: true }, { label: "금액", num: true },
-            ...(canEdit ? ["묶음 지정"] : []), "상세"]}>
+          <DataTable columns={["메모", "분류", { label: "건수", num: true }, { label: "수량", num: true }, { label: "금액", num: true }, "관리"]}>
             {items.map((g) => (
               <tr key={g.memo_norm || "(empty)"}>
-                <td>
+                <td className="rr-memo">
                   {g.examples.length ? g.examples.join(" / ") : <span className="muted">(빈 메모)</span>}
                   {g.row_override > 0 && <div className="muted small">건별 지정 {g.row_override}건 포함</div>}
                 </td>
@@ -196,30 +178,76 @@ function GroupsTab({ range, cats, canEdit }: { range: Range; cats: RrCategory[];
                 <td className="num">{num(g.n)}</td>
                 <td className="num">{num(g.qty)}</td>
                 <td className="num">{won(g.amount_vat)}</td>
-                {canEdit && (
-                  <td>
-                    {g.memo_norm ? (
-                      <div className="row-actions">
-                        <CatSelect cats={cats} value={pick[g.memo_norm] ?? ""} onChange={(v) => setPick((p) => ({ ...p, [g.memo_norm]: v }))} />
-                        <Button size="sm" variant="primary" disabled={busy || !pick[g.memo_norm]} onClick={() => assign(g)}>지정</Button>
-                        {g.kind === "memo" && <Button size="sm" disabled={busy} onClick={() => unassign(g)}>해제</Button>}
-                      </div>
-                    ) : (
-                      <span className="muted small">빈 메모는 건별 지정만</span>
+                <td className="rr-act">
+                  <div className="row-actions">
+                    <Button size="sm" onClick={() => setDetail(g)}>건별 보기</Button>
+                    {canEdit && g.memo_norm && (
+                      <Button size="sm" variant={isLeft(g.kind) ? "primary" : "default"} onClick={() => setAssign(g)}>
+                        {isLeft(g.kind) ? "분류 지정" : "분류 변경"}
+                      </Button>
                     )}
-                  </td>
-                )}
-                <td><Button size="sm" onClick={() => setDetail(g)}>건별 보기</Button></td>
+                  </div>
+                </td>
               </tr>
             ))}
           </DataTable>
         )}
       </Panel>
+      {assign && <AssignModal group={assign} cats={cats} onClose={() => setAssign(null)} onDone={load} />}
       {detail && (
         <RowsModal group={detail} range={range} cats={cats} canEdit={canEdit}
           onClose={() => setDetail(null)} onChanged={load} />
       )}
     </>
+  );
+}
+
+function AssignModal({ group, cats, onClose, onDone }: {
+  group: MemoGroup; cats: RrCategory[]; onClose: () => void; onDone: () => Promise<void>;
+}) {
+  const [cid, setCid] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const ex = group.examples[0] ?? group.memo_norm;
+  const cur = className(group.kind, group.category);
+  const target = cats.find((c) => String(c.id) === cid);
+  const same = target != null && group.kind === "memo" && target.name === group.category;
+
+  async function run(fn: () => Promise<unknown>) {
+    setBusy(true);
+    setError("");
+    try { await fn(); await onDone(); onClose(); } catch (e) { setError(errText(e)); } finally { setBusy(false); }
+  }
+
+  return (
+    <Modal open title={isLeft(group.kind) ? "분류 지정" : "분류 변경"} onClose={onClose}
+      footer={
+        <>
+          {group.kind === "memo" && (
+            <Button className="grow" disabled={busy} onClick={() => run(() => api.clearMemoOverride(group.memo_norm))}>지정 해제 (자동 분류로)</Button>
+          )}
+          <Button onClick={onClose}>취소</Button>
+          <Button variant="primary" disabled={busy || !target || same} onClick={() => target && run(() => api.setMemoOverride(ex, target.id))}>적용</Button>
+        </>
+      }>
+      {error && <div className="stack"><ErrorBox message={error} /></div>}
+      <div className="stack small">
+        <div>메모 <b>{group.examples.join(" / ") || "(빈 메모)"}</b> · {num(group.n)}건 · {won(group.amount_vat)}</div>
+        <div className="rr-cur">현재 분류 <ClassChip kind={group.kind} category={group.category} candidates={group.candidates} /></div>
+      </div>
+      <label className="field">바꿀 카테고리<CatSelect cats={cats} value={cid} onChange={setCid} /></label>
+      {same && <div className="form-error mt">이미 같은 카테고리로 지정되어 있습니다.</div>}
+      {target && !same && (
+        <div className="notice mt">
+          <b>{cur} → {target.name}</b>
+          <br />
+          같은 메모(띄어쓰기·기호 무시) <b>{num(group.n)}건</b>과 앞으로 들어올 같은 메모에 적용됩니다.
+          {group.row_override > 0 && <> 건별 지정 {group.row_override}건은 그대로 유지됩니다.</>}
+          <br />
+          원본 환불 데이터는 바뀌지 않으며, '지정·변경 기록' 탭에서 언제든 되돌릴 수 있습니다.
+        </div>
+      )}
+    </Modal>
   );
 }
 
@@ -242,6 +270,13 @@ function RowsModal({ group, range, cats, canEdit, onClose, onChanged }: {
     try { await fn(); await load(); await onChanged(); } catch (e) { setError(errText(e)); } finally { setBusy(false); }
   }
 
+  function assign(r: RefundRow) {
+    const cat = cats.find((c) => String(c.id) === pick[r.detail_id]);
+    if (!cat) return;
+    if (!window.confirm(`이 환불 1건을 '${className(r.kind, r.category)}' → '${cat.name}'(으)로 지정할까요?\n지정·변경 기록에서 되돌릴 수 있습니다.`)) return;
+    run(() => api.setRowOverride(r.detail_id, cat.id));
+  }
+
   return (
     <Modal open size="xl" title={`건별 보기 · ${group.examples[0] ?? "(빈 메모)"} (${group.n}건)`} onClose={onClose}
       footer={<Button onClick={onClose}>닫기</Button>}>
@@ -249,22 +284,24 @@ function RowsModal({ group, range, cats, canEdit, onClose, onChanged }: {
       {!rows ? (
         <Spinner />
       ) : (
-        <DataTable columns={["배송일", "주문", "상품", { label: "수량", num: true }, { label: "금액", num: true }, "메모", "분류", ...(canEdit ? ["건별 지정"] : [])]}>
+        <DataTable columns={["배송일", "고객사 · 배송지", "상품", { label: "수량", num: true }, { label: "금액", num: true }, "메모", "분류", ...(canEdit ? ["건별 지정"] : [])]}>
           {rows.map((r) => (
             <tr key={r.detail_id}>
-              <td>{r.work_date}</td>
-              <td>{r.order_id}</td>
+              <td>{r.work_date}<div className="muted small">주문 {r.order_id}</div></td>
+              <td>
+                {r.account_name ?? (r.account_id ? `고객사 #${r.account_id}` : "-")}
+                <div className="muted small">{r.address_name ?? (r.address_id ? `배송지 #${r.address_id}` : "배송지 미연결")}</div>
+              </td>
               <td>{r.product_id}</td>
               <td className="num">{num(r.qty)}</td>
               <td className="num">{won(r.amount_vat)}</td>
               <td>{r.memo || <span className="muted">(빈 메모)</span>}{r.comp.length > 0 && <div className="muted small">{r.comp.join(" · ")}</div>}</td>
               <td><ClassChip kind={r.kind} category={r.category} candidates={r.candidates} /></td>
               {canEdit && (
-                <td>
+                <td className="rr-act">
                   <div className="row-actions">
-                    <CatSelect cats={cats} value={pick[r.detail_id] ?? ""} onChange={(v) => setPick((p) => ({ ...p, [r.detail_id]: v }))} />
-                    <Button size="sm" variant="primary" disabled={busy || !pick[r.detail_id]}
-                      onClick={() => run(() => api.setRowOverride(r.detail_id, Number(pick[r.detail_id])))}>지정</Button>
+                    <CatSelect small cats={cats} value={pick[r.detail_id] ?? ""} onChange={(v) => setPick((p) => ({ ...p, [r.detail_id]: v }))} />
+                    <Button size="sm" variant="primary" disabled={busy || !pick[r.detail_id]} onClick={() => assign(r)}>지정</Button>
                     {r.kind === "row" && (
                       <Button size="sm" disabled={busy} onClick={() => run(() => api.clearRowOverride(r.detail_id))}>해제</Button>
                     )}
@@ -304,14 +341,14 @@ function TaxonomyTab({ range, cats, canEdit, onChanged }: {
               <td>{c.major}</td>
               <td>{c.name}</td>
               <td>
-                <div className="row-actions">
+                <div className="rr-kws">
                   {c.keywords.map((k) => (
-                    <span key={k.id}>
+                    <span key={k.id} className="rr-kw">
                       <Chip tone={tone(k.kind)} title={`${KIND_LABEL[k.kind]} · ${k.updated_by ?? "기본값"}`}>
                         {k.kind !== "contains" && `${KIND_LABEL[k.kind]}: `}{k.keyword}
                       </Chip>
                       {canEdit && (
-                        <Button size="sm" variant="ghost" aria-label={`${k.keyword} 삭제`} onClick={() => setKw({ mode: "del", cat: c, kw: k })}>✕</Button>
+                        <button type="button" className="rr-x" aria-label={`${k.keyword} 삭제`} onClick={() => setKw({ mode: "del", cat: c, kw: k })}>✕</button>
                       )}
                     </span>
                   ))}
@@ -320,7 +357,7 @@ function TaxonomyTab({ range, cats, canEdit, onChanged }: {
               </td>
               <td>{c.active ? <Chip tone="ok">사용</Chip> : <Chip>꺼짐</Chip>}</td>
               {canEdit && (
-                <td>
+                <td className="rr-act">
                   <div className="row-actions">
                     <Button size="sm" onClick={() => setKw({ mode: "add", cat: c })}>키워드 추가</Button>
                     <Button size="sm" onClick={() => setCatEdit(c)}>편집</Button>
@@ -481,14 +518,21 @@ function KeywordModal({ target, range, onClose, onDone }: {
   );
 }
 
-// ---------------------------------------------------------------- 지정 내역
+// ---------------------------------------------------------------- 지정·변경 기록
 function OverridesTab({ canEdit }: { canEdit: boolean }) {
   const [data, setData] = useState<{ memo: MemoOverride[]; row: RowOverride[] } | null>(null);
+  const [hist, setHist] = useState<HistoryRow[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
-    try { setData(await api.getOverrides()); } catch (e) { setError(errText(e)); }
+    try {
+      const [o, h] = await Promise.all([api.getOverrides(), api.getHistory()]);
+      setData(o);
+      setHist(h.items);
+    } catch (e) {
+      setError(errText(e));
+    }
   }, []);
   useEffect(() => { load().catch(() => {}); }, [load]);
 
@@ -501,21 +545,41 @@ function OverridesTab({ canEdit }: { canEdit: boolean }) {
 
   const catCell = (name: string, active: boolean) =>
     active ? name : <>{name} <Chip title="꺼진 카테고리 지정은 무시되고 자동 분류됩니다">꺼짐</Chip></>;
+  const st = (name: string | null, id: number | null) => (id == null ? "자동 분류" : name ?? `#${id}`);
 
   if (!data) return error ? <ErrorBox message={error} /> : <Spinner />;
   return (
     <>
       {error && <div className="mt"><ErrorBox message={error} /></div>}
+      <Panel title={`변경 기록 ${hist.length}건`} desc="최근 200건. '되돌리기'는 그 변경 직전 상태로 복원하며, 되돌린 것도 기록됩니다. 이후에 다시 바뀐 대상은 최근 기록부터 되돌리세요.">
+        {hist.length === 0 ? <div className="muted small">없음</div> : (
+          <DataTable columns={["일시", "대상", "메모", "변경", "변경자", ...(canEdit ? ["관리"] : [])]}>
+            {hist.map((h) => (
+              <tr key={h.id}>
+                <td>{kstDateTime(h.changed_at)}</td>
+                <td>{h.target === "memo" ? <Chip>묶음</Chip> : <Chip>건별 #{h.target_key}</Chip>}</td>
+                <td className="rr-memo">{h.sample_memo || <span className="muted">{h.target === "memo" ? h.target_key : "(빈 메모)"}</span>}</td>
+                <td>{st(h.before_name, h.before_category_id)} → <b>{st(h.after_name, h.after_category_id)}</b></td>
+                <td>{h.changed_by ?? "-"}</td>
+                {canEdit && (
+                  <td className="rr-act"><Button size="sm" disabled={busy}
+                    onClick={() => run(`'${st(h.after_name, h.after_category_id)}' → '${st(h.before_name, h.before_category_id)}'(으)로 되돌릴까요?`, () => api.undoHistory(h.id))}>되돌리기</Button></td>
+                )}
+              </tr>
+            ))}
+          </DataTable>
+        )}
+      </Panel>
       <Panel title={`메모 묶음 지정 ${data.memo.length}건`} desc="같은 메모(띄어쓰기·기호 무시)는 기간과 관계없이 이 카테고리로 분류됩니다.">
         {data.memo.length === 0 ? <div className="muted small">없음</div> : (
           <DataTable columns={["메모", "카테고리", "지정", ...(canEdit ? ["관리"] : [])]}>
             {data.memo.map((o) => (
               <tr key={o.memo_norm}>
-                <td>{o.sample_memo || o.memo_norm}</td>
+                <td className="rr-memo">{o.sample_memo || o.memo_norm}</td>
                 <td>{catCell(o.category, o.active)}</td>
                 <td>{o.updated_by ?? "-"}<div className="muted small">{kstDateTime(o.updated_at)}</div></td>
-                {canEdit && <td><Button size="sm" disabled={busy}
-                  onClick={() => run(`'${o.sample_memo || o.memo_norm}' 묶음 지정을 해제할까요?`, () => api.clearMemoOverride(o.memo_norm))}>해제</Button></td>}
+                {canEdit && <td className="rr-act"><Button size="sm" disabled={busy}
+                  onClick={() => run(`'${o.sample_memo || o.memo_norm}' 묶음 지정을 해제할까요? (기록에서 되돌릴 수 있음)`, () => api.clearMemoOverride(o.memo_norm))}>해제</Button></td>}
               </tr>
             ))}
           </DataTable>
@@ -528,12 +592,12 @@ function OverridesTab({ canEdit }: { canEdit: boolean }) {
               <tr key={o.detail_id}>
                 <td>{o.work_date ?? "-"}</td>
                 <td>{o.detail_id}</td>
-                <td>{o.memo_at_set || <span className="muted">(빈 메모)</span>}</td>
+                <td className="rr-memo">{o.memo_at_set || <span className="muted">(빈 메모)</span>}</td>
                 <td className="num">{o.amount_vat != null ? won(o.amount_vat) : "-"}</td>
                 <td>{catCell(o.category, o.active)}</td>
                 <td>{o.updated_by ?? "-"}<div className="muted small">{kstDateTime(o.updated_at)}</div></td>
-                {canEdit && <td><Button size="sm" disabled={busy}
-                  onClick={() => run(`환불 행 ${o.detail_id} 건별 지정을 해제할까요?`, () => api.clearRowOverride(o.detail_id))}>해제</Button></td>}
+                {canEdit && <td className="rr-act"><Button size="sm" disabled={busy}
+                  onClick={() => run(`환불 행 ${o.detail_id} 건별 지정을 해제할까요? (기록에서 되돌릴 수 있음)`, () => api.clearRowOverride(o.detail_id))}>해제</Button></td>}
               </tr>
             ))}
           </DataTable>
