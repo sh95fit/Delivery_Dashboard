@@ -3,6 +3,8 @@
 숫자는 새로 계산하지 않는다. build_day() 결과(agg)와 환불 원본 행을 표 행으로 펼치기만 한다.
 - 금액 = order-details.total_amount, 부가세 제외는 day_aggregate.ex_vat (build_day와 같은 함수)
 - 환불 사유 = 환불 행(is_refund=1) memo만. 판매 행 memo는 다른 용도
+- [P7-0b] 사유 분류 = 카테고리 - 키워드(포함/일치/제외). 건별 지정 > 메모 묶음 지정 > 자동
+  자동: 맞는 카테고리 0개 = 미분류, 2개 이상 = 복수사유. 긴 키워드가 겹친 짧은 키워드를 덮음
 - 권역 = addresses.street_address 앞 두 단어 (시도 + 구/시/군)
 """
 from __future__ import annotations
@@ -36,45 +38,156 @@ def region_of(street: str | None) -> tuple[str | None, str | None]:
     return sido, (toks[1] if toks[1].endswith(_GU_END) else None)
 
 
-# ---------------------------------------------------------------- 환불 사유
+# ---------------------------------------------------------------- 환불 사유 (카테고리 - 키워드)
 UNCLASSIFIED = ("미분류", "미분류")
+MULTI = ("복수", "복수사유")
 
-# 기본 규칙 (2026-08~12 환불 memo 49종 149건 기준). 운영 중 수정은 refund_reason_rules 테이블에서
-DEFAULT_RULES: tuple[dict, ...] = (
-    {"priority": 10,  "pattern": r"지연",                                         "major": "배송", "minor": "배송지연"},
-    {"priority": 20,  "pattern": r"배송\s*누락|전구성\s*누락",                     "major": "배송", "minor": "배송 누락"},
-    {"priority": 30,  "pattern": r"파손|터짐|쏟아",                                "major": "배송", "minor": "파손·쏟아짐"},
-    {"priority": 40,  "pattern": r"수거",                                         "major": "배송", "minor": "수거 문제"},
-    {"priority": 50,  "pattern": r"이물",                                         "major": "품질", "minor": "이물"},
-    {"priority": 60,  "pattern": r"변질",                                         "major": "품질", "minor": "변질"},
-    {"priority": 70,  "pattern": r"식감|덜\s*익",                                  "major": "품질", "minor": "조리·식감"},
-    {"priority": 80,  "pattern": r"누락|^소스$",                                   "major": "구성", "minor": "구성 누락"},
-    {"priority": 90,  "pattern": r"오주문|주문\s*실수|오수정|타회사|소통\s*미스",     "major": "운영", "minor": "주문 오류"},
-    {"priority": 100, "pattern": r"차감|혜택",                                     "major": "운영", "minor": "혜택·차감"},
-    {"priority": 110, "pattern": r"취소",                                         "major": "운영", "minor": "취소"},
+# (대분류, 카테고리, 순서, 포함, 일치, 제외) — migrations/048 기본값과 같아야 함 (테스트로 확인)
+DEFAULT_TAXONOMY: tuple[tuple, ...] = (
+    ("배송", "배송지연", 10, ("지연", "늦게도착"), (), ()),
+    ("배송", "배송 누락", 20, ("배송누락", "전구성누락", "미배송"), (), ()),
+    ("배송", "파손·쏟아짐", 30, ("파손", "터짐", "쏟아", "깨짐"), (), ()),
+    ("배송", "수거 문제", 40, ("수거",), (), ()),
+    ("품질", "이물", 50, ("이물", "머리카락"), (), ()),
+    ("품질", "변질", 60, ("변질", "상함", "곰팡"), (), ()),
+    ("품질", "조리·식감", 70, ("식감", "덜익", "설익"), (), ()),
+    ("구성", "구성 누락", 80, ("누락", "빠짐", "미포함"), ("소스",), ()),
+    ("운영", "주문 오류", 90, ("오주문", "주문실수", "오수정", "타회사", "소통미스", "중복주문"), (), ()),
+    ("운영", "혜택·차감", 100, ("차감", "혜택"), (), ()),
+    ("운영", "취소", 110, ("취소",), (), ("지연",)),
 )
 
+_NORM = re.compile(r"[^0-9a-z가-힣]")
 
-def compile_rules(rows) -> list[tuple[re.Pattern, str, str]]:
-    out = []
-    for r in sorted(rows, key=lambda x: int(x["priority"])):
-        if not r.get("active", True):
+
+def norm(s: str | None) -> str:
+    """비교용 메모: 소문자 + 한글·영문·숫자만 ('배송 지연(취소)' → '배송지연취소')."""
+    return _NORM.sub("", (s or "").lower())
+
+
+def default_taxonomy_rows() -> tuple[list[dict], list[dict]]:
+    """DEFAULT_TAXONOMY → (categories, keywords) 행 (테스트·참고용, id = 1부터)."""
+    cats, kws = [], []
+    for i, (major, name, sort, contains, exact, exclude) in enumerate(DEFAULT_TAXONOMY, start=1):
+        cats.append({"id": i, "major": major, "name": name, "sort": sort, "active": True})
+        for kind, words in (("contains", contains), ("exact", exact), ("exclude", exclude)):
+            kws += [{"category_id": i, "keyword": w, "kind": kind} for w in words]
+    return cats, kws
+
+
+def build_taxonomy(categories, keywords) -> list[dict]:
+    """DB 행 → 분류기 입력. 비활성 카테고리·빈 키워드는 뺀다. 순서 = sort, id."""
+    by: dict[int, dict] = {}
+    for c in sorted(categories, key=lambda c: (int(c.get("sort") or 0), int(c["id"]))):
+        if not c.get("active", True):
             continue
-        try:
-            out.append((re.compile(r["pattern"]), r["major"], r["minor"]))
-        except re.error:
-            continue          # 잘못된 규칙은 건너뜀 (집계를 막지 않음)
+        by[int(c["id"])] = {"id": int(c["id"]), "major": c["major"], "name": c["name"],
+                            "contains": [], "exact": set(), "exclude": []}
+    for k in keywords:
+        c = by.get(int(k["category_id"]))
+        kw = norm(k.get("keyword"))
+        if c is None or not kw:
+            continue
+        kind = k.get("kind") or "contains"
+        if kind == "exact":
+            c["exact"].add(kw)
+        elif kind == "exclude":
+            c["exclude"].append(kw)
+        else:
+            c["contains"].append(kw)
+    return list(by.values())
+
+
+def _hit(c: dict, kind: str, keywords) -> dict:
+    return {"kind": kind, "category_id": c["id"], "major": c["major"], "name": c["name"],
+            "candidates": [c["name"]], "keywords": list(keywords)}
+
+
+def _special(label: tuple[str, str], candidates=(), keywords=()) -> dict:
+    return {"kind": "multi" if label == MULTI else "none", "category_id": None,
+            "major": label[0], "name": label[1], "candidates": list(candidates), "keywords": list(keywords)}
+
+
+def auto_classify(memo: str | None, tax: list[dict]) -> dict:
+    """키워드 자동 분류. kind = auto(1개) | multi(복수사유) | none(미분류)."""
+    m = norm(memo)
+    if not m:
+        return _special(UNCLASSIFIED)
+    exact = [c for c in tax if m in c["exact"]]
+    if len(exact) == 1:
+        return _hit(exact[0], "auto", [m])
+    if len(exact) > 1:
+        return _special(MULTI, [c["name"] for c in exact], [m])
+
+    hits = []                                   # (category_id, 시작, 끝, 키워드)
+    for c in tax:
+        for kw in c["contains"]:
+            i = m.find(kw)
+            while i >= 0:
+                hits.append((c["id"], i, i + len(kw), kw))
+                i = m.find(kw, i + 1)
+    # 다른 카테고리의 더 긴 키워드 안에 들어간 짧은 키워드는 버림 ('전구성누락' ⊃ '누락')
+    keep = [h for h in hits if not any(
+        o[0] != h[0] and o[1] <= h[1] and h[2] <= o[2] and o[2] - o[1] > h[2] - h[1] for o in hits)]
+    found: dict[int, list[str]] = {}
+    for cid, _s, _e, kw in keep:
+        lst = found.setdefault(cid, [])
+        if kw not in lst:
+            lst.append(kw)
+    cats = [c for c in tax if c["id"] in found and not any(x in m for x in c["exclude"])]
+    if not cats:
+        return _special(UNCLASSIFIED)
+    if len(cats) == 1:
+        return _hit(cats[0], "auto", found[cats[0]["id"]])
+    return _special(MULTI, [c["name"] for c in cats], [kw for c in cats for kw in found[c["id"]]])
+
+
+def resolve(detail_id: int, memo: str | None, tax: list[dict],
+            memo_over: dict[str, int], row_over: dict[int, int]) -> dict:
+    """건별 지정 > 메모 묶음 지정 > 자동. 지정 카테고리가 비활성이면 자동으로."""
+    cats = {c["id"]: c for c in tax}
+    for kind, cid in (("row", row_over.get(int(detail_id))), ("memo", memo_over.get(norm(memo)))):
+        if cid in cats:
+            return _hit(cats[cid], kind, [])
+    return auto_classify(memo, tax)
+
+
+def summarize(rows) -> dict[str, dict]:
+    """분류된 환불 행 → 카테고리별 합계 {name: {major, n, qty, amount_vat, amount_ex, manual}}."""
+    out: dict[str, dict] = {}
+    for r in rows:
+        b = out.setdefault(r["category"], {"major": r["major"], "n": 0, "qty": 0,
+                                           "amount_vat": 0, "amount_ex": 0, "manual": 0})
+        b["n"] += 1
+        b["qty"] += int(r.get("qty") or 0)
+        b["amount_vat"] += int(r.get("amount_vat") or 0)
+        b["amount_ex"] += int(r.get("amount_ex") or 0)
+        if r["kind"] in ("row", "memo"):
+            b["manual"] += 1
     return out
 
 
-def classify(memo: str | None, compiled) -> tuple[str, str]:
-    m = (memo or "").strip()
-    if not m:
-        return UNCLASSIFIED
-    for pat, major, minor in compiled:
-        if pat.search(m):
-            return major, minor
-    return UNCLASSIFIED
+def memo_groups(rows) -> list[dict]:
+    """같은 메모(norm) 묶음 — 관리 화면용. 미분류 → 복수사유 → 나머지, 건수 많은 순."""
+    g: dict[str, dict] = {}
+    for r in rows:
+        key = norm(r.get("memo"))
+        b = g.get(key)
+        if b is None:
+            b = g[key] = {"memo_norm": key, "examples": [], "n": 0, "qty": 0, "amount_vat": 0,
+                          "row_override": 0, "category": None, "major": None, "kind": None, "candidates": []}
+        raw = (r.get("memo") or "").strip()
+        if raw and raw not in b["examples"] and len(b["examples"]) < 3:
+            b["examples"].append(raw)
+        b["n"] += 1
+        b["qty"] += int(r.get("qty") or 0)
+        b["amount_vat"] += int(r.get("amount_vat") or 0)
+        if r["kind"] == "row":
+            b["row_override"] += 1
+        elif b["kind"] is None:
+            b.update(category=r["category"], major=r["major"], kind=r["kind"], candidates=r["candidates"])
+    order = {"none": 0, "multi": 1}
+    return sorted(g.values(), key=lambda b: (order.get(b["kind"], 2), -b["n"]))
 
 
 _COMP = (("할인", "할인"), ("보상", "식사보상"), ("전액환불", "전액환불"), ("반품", "반품"), ("차감", "차감"))
@@ -91,19 +204,6 @@ def incident_key(memo: str | None) -> str | None:
     """'16일변질의심…' → '16일', '10/30 변질건…' → '10/30' (같은 사고 묶음). 없으면 None."""
     hit = _INCIDENT.match(memo or "")
     return hit.group(1) if hit else None
-
-
-def summarize_refunds(rows, compiled) -> dict[str, dict]:
-    """분류별 합계 {minor: {major, n, qty, amount_vat, amount_ex}}."""
-    out: dict[str, dict] = {}
-    for r in rows:
-        major, minor = classify(r.get("memo"), compiled)
-        b = out.setdefault(minor, {"major": major, "n": 0, "qty": 0, "amount_vat": 0, "amount_ex": 0})
-        b["n"] += 1
-        b["qty"] += int(r.get("qty") or 0)
-        b["amount_vat"] += int(r.get("amount_vat") or 0)
-        b["amount_ex"] += int(r.get("amount_ex") or 0)
-    return out
 
 
 # ---------------------------------------------------------------- 행 펼치기

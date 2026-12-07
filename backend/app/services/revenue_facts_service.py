@@ -160,22 +160,45 @@ def ensure_range(frm: date, to: date, now: datetime | None = None, force: bool =
     return {"saved": saved, "failed": failed, "live": live}
 
 
-def load_rules() -> list:
-    """환불 분류 규칙. 테이블이 비어 있으면 기본 규칙으로 채운다."""
-    rows = dash_db.rows("SELECT priority, pattern, major, minor, active FROM refund_reason_rules ORDER BY priority")
-    if not rows:
-        with get_dash_engine().begin() as conn:
-            conn.execute(text("""INSERT INTO refund_reason_rules (priority, pattern, major, minor)
-                VALUES (:priority, :pattern, :major, :minor) ON CONFLICT (priority) DO NOTHING"""),
-                [dict(r) for r in calc.DEFAULT_RULES])
-        rows = [dict(r, active=True) for r in calc.DEFAULT_RULES]
-    return calc.compile_rules(rows)
+# ---------------------------------------------------------------- [P7-0b] 환불 사유
+def load_taxonomy() -> list[dict]:
+    cats = dash_db.rows("SELECT id, major, name, sort, active FROM refund_categories")
+    kws = dash_db.rows("SELECT category_id, keyword, kind FROM refund_keywords")
+    return calc.build_taxonomy(cats, kws)
+
+
+def load_overrides() -> tuple[dict[str, int], dict[int, int]]:
+    memo = {r["memo_norm"]: int(r["category_id"])
+            for r in dash_db.rows("SELECT memo_norm, category_id FROM refund_memo_overrides")}
+    row = {int(r["detail_id"]): int(r["category_id"])
+           for r in dash_db.rows("SELECT detail_id, category_id FROM refund_row_overrides")}
+    return memo, row
+
+
+def classified_refunds(frm: date, to: date) -> list[dict]:
+    """기간 환불 행 + 분류 결과 (직원식 제외). 분류는 저장하지 않고 매번 계산 → 키워드 수정이 지난 데이터에도 반영."""
+    tax = load_taxonomy()
+    memo_over, row_over = load_overrides()
+    rows = dash_db.rows("""SELECT work_date, detail_id, order_id, account_id, address_id, product_id,
+            qty, amount_vat, amount_ex, memo
+        FROM fact_refund WHERE work_date BETWEEN :a AND :b AND NOT is_internal
+        ORDER BY work_date, detail_id""", {"a": frm, "b": to})
+    out = []
+    for r in rows:
+        res = calc.resolve(r["detail_id"], r["memo"], tax, memo_over, row_over)
+        out.append({**r, "category": res["name"], "major": res["major"], "kind": res["kind"],
+                    "category_id": res["category_id"], "candidates": res["candidates"],
+                    "keywords": res["keywords"], "comp": calc.comp_tags(r["memo"]),
+                    "incident": calc.incident_key(r["memo"])})
+    return out
 
 
 def refund_summary(frm: date, to: date) -> dict:
-    rows = dash_db.rows("""SELECT memo, qty, amount_vat, amount_ex FROM fact_refund
-        WHERE work_date BETWEEN :a AND :b AND NOT is_internal""", {"a": frm, "b": to})
-    return calc.summarize_refunds(rows, load_rules())
+    return calc.summarize(classified_refunds(frm, to))
+
+
+def refund_memo_groups(frm: date, to: date) -> list[dict]:
+    return calc.memo_groups(classified_refunds(frm, to))
 
 
 if __name__ == "__main__":
@@ -188,6 +211,10 @@ if __name__ == "__main__":
     print(f"저장 {len(res['saved'])}일 / 실패 {len(res['failed'])}일 / 실시간(저장 안 함) {len(res['live'])}일")
     print("실패:", res["failed"])
     print("환불 합계 차이가 큰 날:", [(s["date"], s["refund_diff"], s["refunds"]) for s in bad])
-    print("환불 분류:")
-    for minor, v in sorted(refund_summary(a, b).items(), key=lambda kv: -kv[1]["amount_vat"]):
-        print(f"  {v['major']} / {minor}: {v['n']}건 {v['qty']}개 {v['amount_vat']:,}원(부가세 포함)")
+    print("환불 분류 (카테고리별):")
+    for name, v in sorted(refund_summary(a, b).items(), key=lambda kv: -kv[1]["amount_vat"]):
+        print(f"  {v['major']} / {name}: {v['n']}건 {v['qty']}개 {v['amount_vat']:,}원(부가세 포함) · 직접 지정 {v['manual']}건")
+    left = [g for g in refund_memo_groups(a, b) if g["kind"] in ("none", "multi")]
+    print(f"미분류·복수사유 메모 묶음 {len(left)}개:")
+    for g in left[:30]:
+        print(f"  [{g['category']}] {g['examples']} {g['n']}건 후보={g['candidates']}")
