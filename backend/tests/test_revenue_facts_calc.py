@@ -173,3 +173,12 @@ def test_needs_save():
     assert not calc.needs_save(date(2026, 12, 1), {"cache_version": "v8", "saved_at": now_save}, today, "v8", 35)
     far = today - timedelta(days=60)
     assert not calc.needs_save(far, {"cache_version": "v8", "saved_at": old_save}, today, "v8", 35)
+
+
+def test_memo_groups_keep_keywords():
+    """[P7-1b-3] 분류 완료 메모에 '자동 · 키워드' 근거를 보여주기 위해 묶음에 키워드를 싣는다."""
+    res = calc.resolve(1, "밥 이물질", TAX, {}, {})
+    rows = [{"detail_id": 1, "memo": "밥 이물질", "qty": 1, "amount_vat": 4400, "category": res["name"],
+             "major": res["major"], "kind": res["kind"], "candidates": res["candidates"], "keywords": res["keywords"]}]
+    g = calc.memo_groups(rows)[0]
+    assert g["kind"] == "auto" and g["category"] == "이물질" and g["keywords"] == ["이물"]

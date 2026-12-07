@@ -16,6 +16,7 @@ export interface RrCategory {
 export interface MemoGroup {
   memo_norm: string; examples: string[]; n: number; qty: number; amount_vat: number; row_override: number;
   category: string | null; major: string | null; kind: ClassKind | null; candidates: string[];
+  keywords?: string[]; // [P7-1b-3] 자동 분류에 쓰인 키워드 (분류 근거 표시)
 }
 export interface GroupsResp {
   items: MemoGroup[]; total: { n: number; amount_vat: number }; left: number;

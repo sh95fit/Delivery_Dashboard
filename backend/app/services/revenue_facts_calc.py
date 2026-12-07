@@ -175,7 +175,7 @@ def memo_groups(rows) -> list[dict]:
         b = g.get(key)
         if b is None:
             b = g[key] = {"memo_norm": key, "examples": [], "n": 0, "qty": 0, "amount_vat": 0,
-                          "row_override": 0, "category": None, "major": None, "kind": None, "candidates": []}
+                          "row_override": 0, "category": None, "major": None, "kind": None, "candidates": [], "keywords": []}
         raw = (r.get("memo") or "").strip()
         if raw and raw not in b["examples"] and len(b["examples"]) < 3:
             b["examples"].append(raw)
@@ -185,7 +185,8 @@ def memo_groups(rows) -> list[dict]:
         if r["kind"] == "row":
             b["row_override"] += 1
         elif b["kind"] is None:
-            b.update(category=r["category"], major=r["major"], kind=r["kind"], candidates=r["candidates"])
+            b.update(category=r["category"], major=r["major"], kind=r["kind"], candidates=r["candidates"],
+                         keywords=r.get("keywords") or [])
     order = {"none": 0, "multi": 1}
     return sorted(g.values(), key=lambda b: (order.get(b["kind"], 2), -b["n"]))
 

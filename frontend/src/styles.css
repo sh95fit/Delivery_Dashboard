@@ -765,3 +765,6 @@ tr.wl-dirty td { background: #fffbeb; }
 .rr-kw { display: inline-flex; align-items: center; gap: 2px; }
 .rr-x { border: 0; background: none; padding: 0 4px; font-size: var(--fs-xs); color: var(--faint); cursor: pointer; border-radius: var(--r-sm); }
 .rr-x:hover { color: var(--danger); background: var(--danger-soft); }
+/* [P7-1b-3] 기간 선택(일·주·월·연·기간) · 메모 정리 완료 표시 */
+.pp { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rr-clear { display: flex; align-items: center; gap: 8px; }
