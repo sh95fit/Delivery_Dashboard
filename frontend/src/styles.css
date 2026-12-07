@@ -768,3 +768,15 @@ tr.wl-dirty td { background: #fffbeb; }
 /* [P7-1b-3] 기간 선택(일·주·월·연·기간) · 메모 정리 완료 표시 */
 .pp { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .rr-clear { display: flex; align-items: center; gap: 8px; }
+/* [P7-1b-4] 둥근 세그먼트(seg-r): 예전 .seg button 규칙(네모·파란 배경·구분선)을 이 수식어 안에서만 덮음 — 대시보드 식사 탭은 그대로 */
+.seg.seg-r { padding: 3px; gap: 2px; border: 0; border-radius: var(--r); background: #eef0f3; }
+.seg.seg-r > button { height: 26px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }
+.seg.seg-r > button:hover:not(.on) { color: var(--text); background: rgba(255, 255, 255, .7); }
+.seg.seg-r > button.on { background: var(--panel); color: var(--brand); box-shadow: 0 1px 2px rgba(0, 0, 0, .15); }
+.seg.seg-r > button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+/* 기간 선택: 왼쪽 정렬, 높이 32px 통일 */
+.pp .seg { margin-left: 0; }
+.pp .input { width: auto; }
+.pp-arrow { padding: 0 10px; font-size: var(--fs-lg); }
+/* 모달 아래쪽의 grow 버튼은 늘이지 않고 왼쪽에 붙이기만 함 */
+.modal-foot .grow { flex: 0 0 auto; margin-right: auto; }

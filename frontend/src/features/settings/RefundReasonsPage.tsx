@@ -69,7 +69,7 @@ export default function RefundReasonsPage() {
     <PageLayout
       title="환불 사유"
       right={
-        <div className="seg">
+        <div className="seg seg-r">{/* [P7-1b-4] */}
           {TABS.map(([k, label]) => (
             <button key={k} type="button" className={tab === k ? "on" : undefined} onClick={() => setTab(k)}>{label}</button>
           ))}
@@ -199,7 +199,7 @@ function GroupsTab({ range, cats, canEdit }: { range: Range; cats: RrCategory[];
                 <td className="muted small">{basis(g, memoOver[g.memo_norm])}</td>
                 <td className="num">{num(g.n)}</td>
                 <td className="num">{won(g.amount_vat)}</td>
-                <td className="rr-act"><Button size="sm" variant="ghost" onClick={() => setDetail(g)}>내역</Button></td>
+                <td className="rr-act"><Button size="sm" onClick={() => setDetail(g)}>내역</Button></td>
               </tr>
             ))}
           </DataTable>
@@ -302,15 +302,15 @@ function RowsModal({ group, over, range, cats, canEdit, onClose, onChanged, onAs
     <Modal open size="xl" title={`내역 · ${group.examples[0] ?? "(빈 메모)"} (${group.n}건)`} onClose={onClose}
       footer={
         <>
-          {canEdit && group.memo_norm && (
-            <Button className="grow" variant={left ? "primary" : "ghost"} onClick={onAssignGroup}>
-              {left ? "메모 전체 분류 지정" : "메모 전체 분류 바꾸기"}
-            </Button>
-          )}
           {canEdit && (
-            <Button variant="ghost" onClick={() => setEditing((v) => !v)}>{editing ? "건별 지정 닫기" : "건별로 바꾸기"}</Button>
+            <Button className="grow" onClick={() => setEditing((v) => !v)}>{editing ? "건별 지정 닫기" : "건별로 지정"}</Button>
           )}
           <Button onClick={onClose}>닫기</Button>
+          {canEdit && group.memo_norm && (
+            <Button variant={left ? "primary" : "default"} onClick={onAssignGroup}>
+              {left ? "메모 전체 지정" : "메모 전체 변경"}
+            </Button>
+          )}
         </>
       }>
       {error && <div className="stack"><ErrorBox message={error} /></div>}
@@ -330,7 +330,9 @@ function RowsModal({ group, over, range, cats, canEdit, onClose, onChanged, onAs
               <td>{r.work_date}<div className="muted small">주문 {r.order_id}</div></td>
               <td>
                 {r.account_name ?? (r.account_id ? `고객사 #${r.account_id}` : "-")}
-                <div className="muted small">{r.address_name ?? (r.address_id ? `배송지 #${r.address_id}` : "배송지 미연결")}</div>
+                {(!r.address_name || r.address_name !== r.account_name) && (
+                  <div className="muted small">{r.address_name ?? (r.address_id ? `배송지 #${r.address_id}` : "배송지 미연결")}</div>
+                )}
               </td>
               <td>{r.product_id}</td>
               <td className="num">{num(r.qty)}</td>

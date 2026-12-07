@@ -70,7 +70,7 @@ export default function PeriodPicker({ value, onChange, maxDays = 400 }: {
 
   return (
     <div className="pp">
-      <div className="seg">
+      <div className="seg seg-r">{/* [P7-1b-4] 둥근 탭 */}
         {GRANS.map(([k, label]) => (
           <button key={k} type="button" className={g === k ? "on" : undefined} onClick={() => pick(k)}>{label}</button>
         ))}
@@ -86,7 +86,7 @@ export default function PeriodPicker({ value, onChange, maxDays = 400 }: {
         </>
       ) : (
         <>
-          <Button size="sm" variant="ghost" aria-label="이전 기간" onClick={() => onChange(shifted(value, -1))}>‹</Button>
+          <Button className="pp-arrow" aria-label="이전 기간" onClick={() => onChange(shifted(value, -1))}>‹</Button>
           {g === "month" ? (
             <input type="month" className="input" value={value.from.slice(0, 7)} max={today.slice(0, 7)}
               onChange={(e) => e.target.value && onChange(periodOf("month", `${e.target.value}-01`))} />
@@ -99,9 +99,9 @@ export default function PeriodPicker({ value, onChange, maxDays = 400 }: {
             <input type="date" className="input" value={value.from} max={today}
               onChange={(e) => e.target.value && onChange(periodOf(g, e.target.value))} />
           )}
-          <Button size="sm" variant="ghost" aria-label="다음 기간" disabled={!next || next.from > today}
+          <Button className="pp-arrow" aria-label="다음 기간" disabled={!next || next.from > today}
             onClick={() => next && onChange(next)}>›</Button>
-          <Button size="sm" disabled={periodOf(g, today).from === value.from}
+          <Button disabled={periodOf(g, today).from === value.from}
             onClick={() => onChange(periodOf(g, today))}>{NOW[g]}</Button>
         </>
       )}
