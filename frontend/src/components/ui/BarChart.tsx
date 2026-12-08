@@ -1,0 +1,92 @@
+/** [P7-2a] 공통 막대(누적) 차트 + hover 툴팁 — 모양은 styles.css rc-* (P7-1f 환불 현황과 같음).
+ *  막대 높이·색만 데이터 값이라 인라인 style. 툴팁 내용은 호출하는 쪽이 ChartTip으로 만든다. */
+import { useState } from "react";
+import type { ReactNode } from "react";
+
+export type BarSeg = { key: string; color: string; value: number };
+export type BarItem = { key: string; tick: string; label: string; segs: BarSeg[]; tip: ReactNode };
+export type TipRow = { key: string; label: string; value: string; sub?: string; color?: string; em?: boolean };
+
+export function scaleOf(maxV: number, integer = false): { max: number; ticks: number[] } {
+  if (maxV <= 0) return { max: 1, ticks: [0] };
+  const raw = maxV / 4;
+  const p = 10 ** Math.floor(Math.log10(raw));
+  const m = raw / p;
+  let step = (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
+  if (integer) step = Math.max(1, Math.ceil(step));
+  const max = Math.ceil(maxV / step - 1e-9) * step;
+  const ticks: number[] = [];
+  for (let v = 0; v <= max + 1e-9; v += step) ticks.push(v);
+  return { max, ticks };
+}
+
+export function ChartTip({ title, total, totalSub, rows }: {
+  title: string; total?: string; totalSub?: string; rows: TipRow[];
+}) {
+  return (
+    <>
+      <div className="rc-tip-h">{title}</div>
+      {total !== undefined && (
+        <div className="rc-tip-total"><b>{total}</b>{totalSub && <span>{totalSub}</span>}</div>
+      )}
+      <ul className="rc-tip-list">
+        {rows.map((r) => (
+          <li key={r.key} className={r.em ? "em" : undefined}>
+            <i style={r.color ? { background: r.color } : undefined} />
+            <span className="nm">{r.label}</span>
+            <span className="vn">{r.value}</span>
+            <span className="va">{r.sub ?? ""}</span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+export default function BarChart({ items, fmtAxis, integer = false }: {
+  items: BarItem[]; fmtAxis: (v: number) => string; integer?: boolean;
+}) {
+  const [hover, setHover] = useState<number | null>(null);
+  const sums = items.map((it) => it.segs.reduce((s, g) => s + Math.max(0, g.value), 0));
+  const sc = scaleOf(sums.reduce((m, v) => Math.max(m, v), 0), integer);
+  const every = Math.max(1, Math.ceil(items.length / 12));
+  const hv = hover === null ? undefined : items[hover];
+  const pos = hover === null ? 0 : (hover + 0.5) / Math.max(items.length, 1);
+  const side = pos > 0.7 ? " r" : pos < 0.3 ? " l" : "";
+
+  return (
+    <div className="rc">
+      <div className="rc-plot" onMouseLeave={() => setHover(null)}>
+        {sc.ticks.map((t) => (
+          <div key={t} className={t === 0 ? "rc-grid base" : "rc-grid"} style={{ bottom: `${(t / sc.max) * 100}%` }}>
+            <span>{fmtAxis(t)}</span>
+          </div>
+        ))}
+        <div className={hover === null ? "rc-cols" : "rc-cols hovering"}>
+          {items.map((it, i) => {
+            const h = ((sums[i] ?? 0) / sc.max) * 100;
+            return (
+              <div key={it.key} className={hover === i ? "rc-col on" : "rc-col"} tabIndex={0} aria-label={it.label}
+                onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)}>
+                {h > 0 && (
+                  <div className="rc-stack" style={{ height: `${h}%` }}>
+                    {it.segs.map((g) => (g.value > 0
+                      ? <i key={g.key} style={{ flexGrow: g.value, background: g.color }} /> : null))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {hv && (
+          <div className={`rc-tip${side}`} style={{ left: `${pos * 100}%` }} role="tooltip">{hv.tip}</div>
+        )}
+      </div>
+      <div className="rc-x">
+        {items.map((it, i) => (
+          <span key={it.key} className={hover === i ? "on" : undefined}>{i % every === 0 || hover === i ? it.tick : ""}</span>
+        ))}
+      </div>
+    </div>
+  );
+}

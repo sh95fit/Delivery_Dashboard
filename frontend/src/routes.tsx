@@ -12,6 +12,7 @@ import LogisticsPage from "./features/logistics/LogisticsPage";
 import RequirePage from "./layouts/RequirePage";
 import PermissionsPage from "./features/settings/PermissionsPage";
 import RefundReasonsPage from "./features/settings/RefundReasonsPage";
+import SalesPage from "./features/sales/SalesPage"; // [P7-2a]
 
 
 export const router = createBrowserRouter([
@@ -27,6 +28,7 @@ export const router = createBrowserRouter([
       { path: "/ops/work", element: <RequirePage page="worklogs"><WorkLogPage /></RequirePage> },
       { path: "/finance/incentive", element: <RequirePage page="incentive"><IncentivePage /></RequirePage> },
       { path: "/finance/cost", element: <RequirePage page="logistics"><LogisticsPage /></RequirePage> },
+      { path: "/finance/revenue", element: <RequirePage page="sales"><SalesPage /></RequirePage> },
       { path: "/settings/refund-reasons", element: <RequirePage page="sales"><RefundReasonsPage /></RequirePage> },
       { path: "/settings/permissions", element: <RequirePage superOnly><PermissionsPage /></RequirePage> },      
     ],

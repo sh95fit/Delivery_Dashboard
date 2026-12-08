@@ -1,0 +1,379 @@
+/** [P7-2a] 재무 → 매출 관리 — 핵심 지표 · 추이 · 기준별 영향도. 환불 분석 탭은 P7-2b.
+ *  원천 = /sales API (스냅샷 합산, 오늘·어제 실시간). 금액 = 부가세 제외, 배송일 기준. 기간 기본 = 이번 달 1일~오늘
+ *  추이 → 기준별 순서로 조회 (두 API 모두 저장 안 된 날짜를 채우므로 동시에 부르지 않음) */
+import { useEffect, useMemo, useRef, useState } from "react";
+import PageLayout from "@/layouts/PageLayout";
+import Panel from "@/components/ui/Panel";
+import Button from "@/components/ui/Button";
+import Chip from "@/components/ui/Chip";
+import DataTable from "@/components/ui/DataTable";
+import type { Col } from "@/components/ui/DataTable";
+import ErrorBox from "@/components/ui/ErrorBox";
+import Spinner from "@/components/ui/Spinner";
+import BarChart, { ChartTip } from "@/components/ui/BarChart";
+import type { BarItem, TipRow } from "@/components/ui/BarChart";
+import PeriodPicker, { addDays, daysOf, thisMonth } from "@/components/ui/PeriodPicker";
+import type { Period } from "@/components/ui/PeriodPicker";
+import * as api from "@/api/sales";
+import type { Breakdown, DimRow, Overview, SalesBucket, SalesDim, SalesGran, SalesMeal } from "@/api/sales";
+import { errText } from "@/lib/form";
+import { monthRange, num, won } from "@/lib/format";
+
+type Metric = "net" | "meals" | "refund";
+type Cmp = "none" | "prev" | "yoy";
+
+const C = { net: "#3b82f6", lunch: "#60a5fa", dinner: "#6366f1", refund: "#f87171" };
+const WD = ["일", "월", "화", "수", "목", "금", "토"];
+const MEALS: Array<[SalesMeal, string]> = [["all", "전체"], ["lunch", "중식"], ["dinner", "석식"]];
+const GRANS: Array<[SalesGran, string]> = [["day", "일"], ["week", "주"], ["month", "월"]];
+const METRICS: Array<[Metric, string]> = [["net", "순매출"], ["meals", "식수"], ["refund", "환불"]];
+const DIMS: Array<[SalesDim, string]> = [["weekday", "요일"], ["lineup", "라인업"], ["manager", "노선"], ["region", "권역"], ["account", "고객사"]];
+const DIM_COL: Record<SalesDim, string> = { weekday: "요일", lineup: "라인업", manager: "노선(매니저)", region: "권역", account: "고객사" };
+const CMPS: Array<[Cmp, string]> = [["prev", "이전 기간"], ["yoy", "전년 동기"], ["none", "비교 안 함"]];
+const PAGE_ROWS = 20;
+
+const pct = (a: number, b: number) => (b ? `${(Math.round((a / b) * 1000) / 10).toFixed(1)}%` : "-");
+const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+const wdOf = (d: string) => WD[new Date(`${d}T00:00:00Z`).getUTCDay()] ?? "";
+const normQ = (s: string) => s.toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
+const moneyAxis = (v: number) => (v >= 1e8 ? `${Number((v / 1e8).toFixed(1))}억` : v >= 1e4 ? `${num(Math.round(v / 1e4))}만` : num(v));
+const autoGran = (n: number): SalesGran => (n <= 45 ? "day" : n <= 200 ? "week" : "month");
+
+function shiftYear(d: string, n: number): string {
+  const t = new Date(`${d}T00:00:00Z`);
+  t.setUTCFullYear(t.getUTCFullYear() + n);
+  return t.toISOString().slice(0, 10);
+}
+/** 비교 기간 — 월: 전월 같은 날짜 구간, 주: 지난주, 연·전년 동기: 1년 전, 일·직접: 바로 앞 같은 길이 */
+function cmpRange(p: Period, c: Cmp): { from: string; to: string } | null {
+  if (c === "none") return null;
+  if (c === "yoy" || p.gran === "year") return { from: shiftYear(p.from, -1), to: shiftYear(p.to, -1) };
+  const len = daysOf(p);
+  if (p.gran === "month") {
+    const [y, m] = p.from.split("-").map(Number);
+    const pf = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 2, 1)).toISOString().slice(0, 10);
+    const pEnd = monthRange(pf.slice(0, 7))[1];
+    const pt = addDays(pf, len - 1);
+    return { from: pf, to: pt < pEnd ? pt : pEnd };
+  }
+  if (p.gran === "week") return { from: addDays(p.from, -7), to: addDays(p.to, -7) };
+  return { from: addDays(p.from, -len), to: addDays(p.from, -1) };
+}
+
+function tickOf(b: SalesBucket, g: SalesGran): string {
+  if (g === "month") return `${b.key.slice(2, 4)}.${b.key.slice(5, 7)}`;
+  if (g === "year") return b.key;
+  return md(b.start);
+}
+function titleOf(b: SalesBucket, g: SalesGran): string {
+  if (g === "day") return `${Number(b.key.slice(5, 7))}월 ${Number(b.key.slice(8, 10))}일 (${wdOf(b.key)})`;
+  if (g === "week") return `${md(b.start)} ~ ${md(b.end)} 주`;
+  if (g === "month") return `${b.key.slice(0, 4)}년 ${Number(b.key.slice(5, 7))}월`;
+  return `${b.key}년`;
+}
+
+function Delta({ cur, prev, inverse }: { cur?: number | null; prev?: number | null; inverse?: boolean }) {
+  if (cur == null || prev == null || prev === 0) return <span className="sv-delta">-</span>;
+  const r = (cur - prev) / Math.abs(prev);
+  if (Math.abs(r) < 0.0005) return <span className="sv-delta">0.0%</span>;
+  const up = r > 0;
+  return <span className={`sv-delta ${up !== Boolean(inverse) ? "good" : "bad"}`}>{up ? "▲" : "▼"} {Math.abs(r * 100).toFixed(1)}%</span>;
+}
+
+function Kpi({ title, value, sub, cur, prev, prevText, inverse }: {
+  title: string; value: string; sub: string; cur?: number | null; prev?: number | null; prevText?: string; inverse?: boolean;
+}) {
+  return (
+    <div className="stat">
+      <div className="stat-title">{title}</div>
+      <div className="stat-value">{value}</div>
+      <div className="stat-sub">{sub}</div>
+      {prevText !== undefined && (
+        <div className="sl-cmp"><Delta cur={cur} prev={prev} inverse={inverse} /><span>비교 {prevText}</span></div>
+      )}
+    </div>
+  );
+}
+
+function DeltaCell({ r }: { r: DimRow }) {
+  const d = r.delta ?? 0;
+  if (!d) return <span className="muted">-</span>;
+  const rate = r.delta_rate == null ? "신규" : `${d > 0 ? "▲" : "▼"}${Math.abs(r.delta_rate * 100).toFixed(1)}%`;
+  return <span className={`sv-delta ${d > 0 ? "good" : "bad"}`}>{d > 0 ? "+" : "−"}{num(Math.abs(d))} ({rate})</span>;
+}
+
+export default function SalesPage() {
+  const [period, setPeriod] = useState<Period>(thisMonth);
+  const [meal, setMeal] = useState<SalesMeal>("all");
+  const [cmp, setCmp] = useState<Cmp>("prev");
+  const [granSel, setGranSel] = useState<{ for: string; g: SalesGran } | null>(null);
+  const [metric, setMetric] = useState<Metric>("net");
+  const [dim, setDim] = useState<SalesDim>("weekday");
+  const [ov, setOv] = useState<Overview | null>(null);
+  const [bd, setBd] = useState<Breakdown | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [bdBusy, setBdBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [reload, setReload] = useState(0);
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(0);
+
+  const pkey = `${period.from}|${period.to}`;
+  const gran = granSel && granSel.for === pkey ? granSel.g : autoGran(daysOf(period));
+  const cr = cmpRange(period, cmp);
+  const cmpFrom = cr?.from ?? "";
+  const cmpTo = cr?.to ?? "";
+  const base = useMemo(() => ({
+    from: period.from, to: period.to, meal, cmp_from: cmpFrom || undefined, cmp_to: cmpTo || undefined,
+  }), [period.from, period.to, meal, cmpFrom, cmpTo]);
+  const keyOf = (d: SalesDim) => `${base.from}|${base.to}|${base.meal}|${cmpFrom}|${cmpTo}|${d}`;
+  const bdKey = useRef("");
+  const dimRef = useRef(dim);
+  dimRef.current = dim;
+
+  // 추이 → (필요하면) 기준별 — 순서대로
+  useEffect(() => {
+    let alive = true;
+    setBusy(true);
+    setError("");
+    (async () => {
+      try {
+        const o = await api.getOverview({ ...base, gran });
+        if (!alive) return;
+        setOv(o);
+        const d = dimRef.current;
+        if (bdKey.current !== keyOf(d)) {
+          const b = await api.getBreakdown({ ...base, dim: d });
+          if (!alive) return;
+          bdKey.current = keyOf(d);
+          setBd(b);
+        }
+      } catch (e) {
+        if (alive) setError(errText(e));
+      } finally {
+        if (alive) setBusy(false);
+      }
+    })();
+    return () => { alive = false; };
+  }, [base, gran, reload]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 기준만 바뀜 → 표만 (추이 조회 중이면 그쪽이 이어서 불러옴)
+  useEffect(() => {
+    if (!ov || busy || bdKey.current === keyOf(dim)) return;
+    let alive = true;
+    setBdBusy(true);
+    api.getBreakdown({ ...base, dim })
+      .then((b) => { if (alive) { bdKey.current = keyOf(dim); setBd(b); } })
+      .catch((e) => { if (alive) setError(errText(e)); })
+      .finally(() => { if (alive) setBdBusy(false); });
+    return () => { alive = false; };
+  }, [dim]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const again = () => { bdKey.current = ""; setReload((n) => n + 1); };
+
+  const items: BarItem[] = useMemo(() => {
+    if (!ov) return [];
+    const g = ov.gran;
+    return ov.series
+      .filter((b) => !(g === "day" && b.open_days === 0 && b.stops === 0))   // 일별: 휴무일 제외
+      .map((b) => {
+        const segs = metric === "net" ? [{ key: "n", color: C.net, value: b.net_revenue }]
+          : metric === "meals" ? [{ key: "l", color: C.lunch, value: b.lunch_meals }, { key: "d", color: C.dinner, value: b.dinner_meals }]
+          : [{ key: "r", color: C.refund, value: b.refund_amount }];
+        const rows: TipRow[] = [
+          { key: "g", label: "총매출", value: won(b.gross_revenue) },
+          { key: "r", color: C.refund, label: "환불", value: won(b.refund_amount), sub: pct(b.refund_amount, b.gross_revenue), em: metric === "refund" },
+          { key: "m", label: "식수", value: `${num(b.meals)}식`, sub: `중 ${num(b.lunch_meals)} · 석 ${num(b.dinner_meals)}`, em: metric === "meals" },
+          { key: "s", label: "배송지", value: `${num(b.stops)}곳`, sub: `고객사 ${num(b.accounts)}` },
+          ...(g !== "day" ? [{ key: "a", label: "영업일 평균", value: b.avg_net == null ? "-" : won(b.avg_net), sub: `${b.open_days}일` }] : []),
+        ];
+        return {
+          key: b.key, tick: tickOf(b, g), label: `${titleOf(b, g)} 순매출 ${won(b.net_revenue)}`, segs,
+          tip: <ChartTip title={titleOf(b, g)} total={won(b.net_revenue)} totalSub="순매출" rows={rows} />,
+        };
+      });
+  }, [ov, metric]);
+
+  const rows = useMemo(() => {
+    if (!bd) return [];
+    const k = normQ(q);
+    return k ? bd.rows.filter((r) => normQ(r.label ?? r.key).includes(k)) : bd.rows;
+  }, [bd, q]);
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_ROWS));
+  const pg = Math.min(page, pages - 1);
+  const shown = rows.slice(pg * PAGE_ROWS, pg * PAGE_ROWS + PAGE_ROWS);
+  const maxShare = rows.reduce((m, r) => Math.max(m, r.share), 0);
+
+  const t = ov?.totals;
+  const pv = ov?.compare?.totals;
+  const hasCmp = Boolean(bd?.compare);
+  const isLu = bd?.dim === "lineup";
+  const cmpCols: Col[] = hasCmp ? [{ label: "비교 기간", num: true }, { label: "증감", num: true }] : [];
+  const cols: Col[] = isLu
+    ? ["라인업", "구분", { label: "판매 수량", num: true }, { label: "직원식", num: true }, { label: "순매출", num: true }, { label: "비중", num: true }, ...cmpCols]
+    : [DIM_COL[bd?.dim ?? "weekday"], { label: "순매출", num: true }, { label: "비중", num: true },
+       { label: bd?.dim === "weekday" ? "영업일 평균" : "배송일 평균", num: true },
+       { label: "식수", num: true }, { label: "배송지", num: true }, { label: "환불", num: true }, ...cmpCols];
+  const labelOf = (r: DimRow) => (bd?.dim === "weekday" ? `${r.label ?? r.key}요일` : r.label ?? r.key);
+  const share = (r: DimRow) => (
+    <td className="num">
+      <span className="sl-share"><i style={{ width: `${maxShare ? (r.share / maxShare) * 100 : 0}%` }} /></span>
+      {pct(r.share, 1)}
+    </td>
+  );
+  const cmpTds = (r: DimRow) => (hasCmp ? (
+    <><td className="num">{won(r.cmp_net_revenue)}</td><td className="num"><DeltaCell r={r} /></td></>
+  ) : null);
+
+  return (
+    <PageLayout title="매출 관리">
+      <Panel>
+        <div className="sl-filters">
+          <PeriodPicker value={period} onChange={(p) => { setPeriod(p); setPage(0); }} />
+          <div className="seg seg-r" role="group" aria-label="식사">
+            {MEALS.map(([k, l]) => (
+              <button key={k} type="button" className={meal === k ? "on" : undefined} onClick={() => { setMeal(k); setPage(0); }}>{l}</button>
+            ))}
+          </div>
+          <label className="sl-lbl">비교
+            <select className="input" value={cmp} onChange={(e) => setCmp(e.target.value as Cmp)}>
+              {CMPS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+          </label>
+        </div>
+        {ov && (
+          <div className="sl-meta">
+            <span>금액 부가세 제외 · 배송일 기준</span>
+            {ov.compare && <span>비교 {ov.compare.from} ~ {ov.compare.to}</span>}
+            {ov.meta.live.length > 0 && <span>실시간 {ov.meta.live.map(md).join("·")}</span>}
+            {ov.meta.estimated.length > 0 && (
+              <Chip tone="warn" title="배송 결과가 아직 없어 주문 기준 예상치">예상치 {ov.meta.estimated.map(md).join(", ")}</Chip>
+            )}
+            {ov.meta.pending.length > 0 && (
+              <>
+                <Chip tone="caution" title={ov.meta.pending.join(", ")}>저장 안 된 {ov.meta.pending.length}일 제외됨</Chip>
+                <Button size="sm" onClick={again} disabled={busy}>이어서 채우기</Button>
+              </>
+            )}
+            {ov.meta.failed.length > 0 && (
+              <Chip tone="danger" title={ov.meta.failed.map((f) => `${f.date ?? "-"}: ${f.error}`).join("\n")}>집계 실패 {ov.meta.failed.length}건</Chip>
+            )}
+            {busy && <span>갱신 중…</span>}
+          </div>
+        )}
+      </Panel>
+
+      {error && <div className="mt"><ErrorBox message={error} /></div>}
+      {!ov && busy && <Spinner />}
+
+      {t && (
+        <>
+          <div className="stat-grid mt">
+            <Kpi title="순매출" value={won(t.net_revenue)} sub={`총매출 ${won(t.gross_revenue)} · 환불 ${won(t.refund_amount)}`}
+              cur={t.net_revenue} prev={pv?.net_revenue} prevText={pv ? won(pv.net_revenue) : undefined} />
+            <Kpi title="영업일 평균 순매출" value={t.avg_net == null ? "-" : won(t.avg_net)}
+              sub={`영업일 ${t.open_days}일 · 일평균 ${t.avg_meals ?? "-"}식`}
+              cur={t.avg_net} prev={pv?.avg_net} prevText={pv ? (pv.avg_net == null ? "-" : won(pv.avg_net)) : undefined} />
+            <Kpi title="식수" value={`${num(t.meals)}식`} sub={`중식 ${num(t.lunch_meals)} · 석식 ${num(t.dinner_meals)}`}
+              cur={t.meals} prev={pv?.meals} prevText={pv ? `${num(pv.meals)}식` : undefined} />
+            <Kpi title="환불" value={won(t.refund_amount)} sub={`총매출의 ${pct(t.refund_amount, t.gross_revenue)}`} inverse
+              cur={t.refund_amount} prev={pv?.refund_amount} prevText={pv ? won(pv.refund_amount) : undefined} />
+            <Kpi title="배송지" value={`${num(t.stops)}곳`}
+              sub={`고객사 ${num(t.accounts)} · 취소 ${num(t.cancel_stops)}건 (손실 ${won(t.cancel_loss)})`}
+              cur={t.stops} prev={pv?.stops} prevText={pv ? `${num(pv.stops)}곳` : undefined} />
+          </div>
+
+          <Panel
+            title="추이"
+            desc="막대에 마우스를 올리면 상세가 보입니다 · 일별은 휴무일(일요일·공휴일) 제외"
+            right={(
+              <>
+                <div className="seg seg-r" role="group" aria-label="값">
+                  {METRICS.map(([k, l]) => (
+                    <button key={k} type="button" className={metric === k ? "on" : undefined} onClick={() => setMetric(k)}>{l}</button>
+                  ))}
+                </div>
+                <div className="seg seg-r" role="group" aria-label="단위">
+                  {GRANS.map(([k, l]) => (
+                    <button key={k} type="button" className={gran === k ? "on" : undefined}
+                      onClick={() => setGranSel({ for: pkey, g: k })}>{l}</button>
+                  ))}
+                </div>
+              </>
+            )}
+          >
+            {items.length === 0 || t.stops === 0
+              ? <div className="muted small">이 기간에 배송 매출이 없습니다.</div>
+              : <BarChart items={items} fmtAxis={metric === "meals" ? num : moneyAxis} integer={metric === "meals"} />}
+            {metric === "meals" && items.length > 0 && (
+              <div className="rr-legend">
+                <span className="rr-lg"><i style={{ background: C.lunch }} />중식</span>
+                <span className="rr-lg"><i style={{ background: C.dinner }} />석식</span>
+              </div>
+            )}
+          </Panel>
+
+          <Panel
+            title="기준별 영향도"
+            desc={isLu ? "라인업 = 상품 기준 (혼합 배송의 석식 상품은 석식) · 판매 수량은 직원식 포함, 순매출은 직원식·취소 제외"
+              : "배송 건 기준 · 비중 = 이 기간 순매출 중 차지하는 몫" + (hasCmp ? " · 증감 = 비교 기간 대비 순매출" : "")}
+            right={(
+              <div className="seg seg-r" role="group" aria-label="기준">
+                {DIMS.map(([k, l]) => (
+                  <button key={k} type="button" className={dim === k ? "on" : undefined}
+                    onClick={() => { setDim(k); setQ(""); setPage(0); }}>{l}</button>
+                ))}
+              </div>
+            )}
+          >
+            {(bd?.rows.length ?? 0) > PAGE_ROWS && (
+              <div className="sl-tools">
+                <input className="input" placeholder={`${DIM_COL[dim]} 검색`} value={q}
+                  onChange={(e) => { setQ(e.target.value); setPage(0); }} />
+                <span className="muted small">{num(rows.length)}개</span>
+              </div>
+            )}
+            {!bd || bdBusy ? <Spinner /> : rows.length === 0 ? (
+              <div className="muted small">{q ? "검색 결과가 없습니다." : "데이터가 없습니다."}</div>
+            ) : (
+              <DataTable columns={cols}>
+                {shown.map((r) => (isLu ? (
+                  <tr key={r.key}>
+                    <td>{labelOf(r)}{r.only_prev && <> <Chip title="이번 기간 판매 없음">비교 기간에만</Chip></>}</td>
+                    <td>{r.meal === "mix" ? "중식·석식" : r.meal === "dinner" ? "석식" : r.meal === "lunch" ? "중식" : "-"}</td>
+                    <td className="num">{num(r.qty)}</td>
+                    <td className="num">{num(r.internal_qty)}</td>
+                    <td className="num">{won(r.net_revenue)}</td>
+                    {share(r)}
+                    {cmpTds(r)}
+                  </tr>
+                ) : (
+                  <tr key={r.key}>
+                    <td>{labelOf(r)}{r.only_prev && <> <Chip title="이번 기간 매출 없음">비교 기간에만</Chip></>}</td>
+                    <td className="num">{won(r.net_revenue)}</td>
+                    {share(r)}
+                    <td className="num">
+                      {(bd.dim === "weekday" ? r.avg_net : r.net_per_day) == null ? "-" : won(bd.dim === "weekday" ? r.avg_net : r.net_per_day)}
+                      {bd.dim === "weekday" && r.open_days ? <small className="muted"> · {r.open_days}일</small> : null}
+                    </td>
+                    <td className="num">{num(r.meals)}</td>
+                    <td className="num">{num(r.stops)}</td>
+                    <td className="num">{won(r.refund_amount)}</td>
+                    {cmpTds(r)}
+                  </tr>
+                )))}
+              </DataTable>
+            )}
+            {pages > 1 && (
+              <div className="rr-pager">
+                <button type="button" className="rr-pg" disabled={pg === 0} onClick={() => setPage(pg - 1)} aria-label="이전 페이지">‹</button>
+                <span>{pg + 1} / {pages}</span>
+                <button type="button" className="rr-pg" disabled={pg >= pages - 1} onClick={() => setPage(pg + 1)} aria-label="다음 페이지">›</button>
+              </div>
+            )}
+          </Panel>
+        </>
+      )}
+    </PageLayout>
+  );
+}

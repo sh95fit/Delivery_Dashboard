@@ -88,9 +88,11 @@ def load(frm: date, to: date, now: datetime | None = None, refunds: bool = False
 
 
 def _meta(cur: dict) -> dict:
+    is_open = calendar_service.open_checker(cur["frm"], cur["to"])      # [P7-2a] 예상치 = 영업일만 (휴무일 제외)
+    est = [calc.as_date(d["work_date"]) for d in cur["days"] if d.get("mode") != "delivery"]
     return {"from": cur["frm"].isoformat(), "to": cur["to"].isoformat(), "live": cur["live"],
             "pending": cur["pending"], "failed": cur["failed"],
-            "estimated": [calc.as_date(d["work_date"]).isoformat() for d in cur["days"] if d.get("mode") != "delivery"]}
+            "estimated": [d.isoformat() for d in est if is_open(d)]}
 
 
 def _account_names(ids) -> dict[int, str]:
