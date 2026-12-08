@@ -780,3 +780,8 @@ tr.wl-dirty td { background: #fffbeb; }
 .pp-arrow { padding: 0 10px; font-size: var(--fs-lg); }
 /* 모달 아래쪽의 grow 버튼은 늘이지 않고 왼쪽에 붙이기만 함 */
 .modal-foot .grow { flex: 0 0 auto; margin-right: auto; }
+
+/* [P7-1d] 환불 사유 — 메모 검색·필터 줄 */
+.rr-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rr-filter .input { width: auto; min-width: 160px; }
+.rr-filter .rr-q { flex: 1 1 240px; }

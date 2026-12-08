@@ -53,9 +53,10 @@ def test_overridden_rows_do_not_change():
 
 
 def test_norm_category():
-    assert svc.norm_category(" 품질 ", " 이물질 ", "50") == {"major": "품질", "name": "이물질", "sort": 50}
-    for bad in [("", "x", 0), ("품질", "", 0), ("품질", "미분류", 0), ("품질", "복수사유", 0),
-                ("품질", "x" * 21, 0), ("품질", "x", "a"), ("품질", "x", -1)]:
+    """[P7-1d] 대분류 = 목록에서 고른 id"""
+    assert svc.norm_category("3", " 이물질 ", "50") == {"major_id": 3, "name": "이물질", "sort": 50}
+    for bad in [(None, "x", 0), (0, "x", 0), ("품질", "x", 0), (1, "", 0), (1, "미분류", 0), (1, "복수사유", 0),
+                (1, "x" * 21, 0), (1, "x", "a"), (1, "x", -1)]:
         with pytest.raises(ValueError):
             svc.norm_category(*bad)
 
@@ -74,3 +75,17 @@ def test_check_range():
         svc.check_range(date(2026, 12, 5), date(2026, 8, 1))
     with pytest.raises(ValueError):
         svc.check_range(date(2025, 1, 1), date(2026, 12, 5))
+
+
+def test_norm_major():
+    """[P7-1d]"""
+    assert svc.norm_major(" 배송 ", "10") == {"name": "배송", "sort": 10}
+    for bad in [("", 0), ("x" * 11, 0), ("미분류", 0), ("복수", 0), ("배송", "a"), ("배송", 10000)]:
+        with pytest.raises(ValueError):
+            svc.norm_major(*bad)
+
+
+def test_major_routes_need_sales_edit():
+    from app.permissions import resolve
+    assert resolve("/refund-reasons/majors", "POST") == ("sales", "U")
+    assert resolve("/refund-reasons/majors/3", "DELETE") == ("sales", "U")

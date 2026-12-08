@@ -10,7 +10,7 @@ export interface RrKeyword {
   updated_by?: string | null; updated_at?: string | null;
 }
 export interface RrCategory {
-  id: number; major: string; name: string; sort: number; active: boolean;
+  id: number; major: string; major_id: number; name: string; sort: number; active: boolean;
   updated_by?: string | null; updated_at?: string | null; keywords: RrKeyword[];
 }
 export interface MemoGroup {
@@ -37,13 +37,22 @@ export interface RowOverride {
   detail_id: number; memo_at_set: string | null; category_id: number; category: string; active: boolean;
   work_date: string | null; qty: number | null; amount_vat: number | null; updated_by: string | null; updated_at: string | null;
 }
-export interface CategoryInput { major: string; name: string; sort: number; active: boolean }
+export interface CategoryInput { major_id: number; name: string; sort: number; active: boolean }
+/** [P7-1d] 대분류 (관리 목록) */
+export interface RrMajor {
+  id: number; name: string; sort: number; n_categories: number; categories: string[];
+  updated_by?: string | null; updated_at?: string | null;
+}
+export interface MajorInput { name: string; sort: number }
 export type KeywordChange = { add: { category_id: number; keyword: string; kind: KwKind } } | { remove_id: number };
 
 const B = "/api/refund-reasons";
 const q = (from: string, to: string) => `from=${from}&to=${to}`;
 
-export const getTaxonomy = () => http<{ categories: RrCategory[]; kinds: KwKind[] }>(`${B}/taxonomy`);
+export const getTaxonomy = () => http<{ categories: RrCategory[]; kinds: KwKind[]; majors: RrMajor[] }>(`${B}/taxonomy`);
+export const createMajor = (b: MajorInput) => post<{ ok: boolean; id: number }>(`${B}/majors`, b);
+export const updateMajor = (id: number, b: MajorInput) => put<{ ok: boolean }>(`${B}/majors/${id}`, b);
+export const deleteMajor = (id: number) => del<{ ok: boolean }>(`${B}/majors/${id}`);
 export const createCategory = (b: CategoryInput) => post<{ ok: boolean; id: number }>(`${B}/categories`, b);
 export const updateCategory = (id: number, b: CategoryInput) => put<{ ok: boolean }>(`${B}/categories/${id}`, b);
 export const addKeyword = (b: { category_id: number; keyword: string; kind: KwKind }) =>

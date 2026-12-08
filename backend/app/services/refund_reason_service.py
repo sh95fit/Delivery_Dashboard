@@ -21,24 +21,44 @@ logger = logging.getLogger("refund_reason")
 
 KINDS = ("contains", "exact", "exclude")
 RESERVED = {calc.UNCLASSIFIED[1], calc.MULTI[1]}
+RESERVED_MAJOR = {calc.UNCLASSIFIED[0], calc.MULTI[0]}       # [P7-1d] 미분류 · 복수
 
 
 # ---------------------------------------------------------------- 입력 정리 (DB 없음 → 테스트 대상)
-def norm_category(major, name, sort) -> dict:
-    major, name = (major or "").strip(), (name or "").strip()
-    if not 1 <= len(major) <= 10:
-        raise ValueError("대분류는 1~10자로 입력하세요")
-    if not 1 <= len(name) <= 20:
-        raise ValueError("카테고리 이름은 1~20자로 입력하세요")
-    if name in RESERVED:
-        raise ValueError(f"'{name}'은(는) 시스템이 쓰는 이름입니다")
+def _sort(sort) -> int:
     try:
         sort = int(sort)
     except (TypeError, ValueError):
         raise ValueError("순서는 숫자로 입력하세요") from None
     if not 0 <= sort <= 9999:
         raise ValueError("순서는 0~9999 사이로 입력하세요")
-    return {"major": major, "name": name, "sort": sort}
+    return sort
+
+
+def norm_major(name, sort) -> dict:
+    """[P7-1d] 대분류 = 관리 목록 (자유 입력 대신 선택 → 오탈자 방지)."""
+    name = (name or "").strip()
+    if not 1 <= len(name) <= 10:
+        raise ValueError("대분류 이름은 1~10자로 입력하세요")
+    if name in RESERVED_MAJOR:
+        raise ValueError(f"'{name}'은(는) 시스템이 쓰는 이름입니다")
+    return {"name": name, "sort": _sort(sort)}
+
+
+def norm_category(major_id, name, sort) -> dict:
+    """[P7-1d] 대분류는 목록에서 고른 id."""
+    try:
+        mid = int(major_id)
+    except (TypeError, ValueError):
+        raise ValueError("대분류를 선택하세요") from None
+    if mid <= 0:
+        raise ValueError("대분류를 선택하세요")
+    name = (name or "").strip()
+    if not 1 <= len(name) <= 20:
+        raise ValueError("카테고리 이름은 1~20자로 입력하세요")
+    if name in RESERVED:
+        raise ValueError(f"'{name}'은(는) 시스템이 쓰는 이름입니다")
+    return {"major_id": mid, "name": name, "sort": _sort(sort)}
 
 
 def norm_keyword(keyword, kind) -> tuple[str, str]:
@@ -90,7 +110,7 @@ def _category(cid: int, active_only: bool = False) -> dict:
 
 # ---------------------------------------------------------------- 카테고리 · 키워드
 def taxonomy() -> dict:
-    cats = dash_db.rows("""SELECT id, major, name, sort, active, updated_by, updated_at
+    cats = dash_db.rows("""SELECT id, major, major_id, name, sort, active, updated_by, updated_at
         FROM refund_categories ORDER BY sort, id""")
     kws = dash_db.rows("""SELECT id, category_id, keyword, kind, updated_by, updated_at
         FROM refund_keywords ORDER BY kind, id""")
@@ -98,22 +118,83 @@ def taxonomy() -> dict:
     for k in kws:
         if k["category_id"] in by:
             by[k["category_id"]]["keywords"].append(k)
-    return {"categories": list(by.values()), "kinds": list(KINDS)}
+    return {"categories": list(by.values()), "kinds": list(KINDS), "majors": majors()}
 
 
-def create_category(major, name, sort, email: str) -> int:
-    v = norm_category(major, name, sort)
-    return _insert("""INSERT INTO refund_categories (major, name, sort, updated_by)
-        VALUES (:major, :name, :sort, :e) RETURNING id""", {**v, "e": email})
+def _major_name(conn, mid: int) -> str:
+    r = conn.execute(text("SELECT name FROM refund_majors WHERE id = :i"), {"i": int(mid)}).first()
+    if r is None:
+        raise ValueError("대분류를 찾을 수 없습니다")
+    return r[0]
 
 
-def update_category(cid: int, major, name, sort, active: bool, email: str) -> None:
-    v = norm_category(major, name, sort)
-    n = _exec("""UPDATE refund_categories SET major = :major, name = :name, sort = :sort, active = :active,
-            updated_by = :e, updated_at = NOW() WHERE id = :i""",
-              {**v, "active": bool(active), "e": email, "i": int(cid)})
-    if n == 0:
-        raise ValueError("카테고리를 찾을 수 없습니다")
+def create_category(major_id, name, sort, email: str) -> int:
+    v = norm_category(major_id, name, sort)
+    try:
+        with get_dash_engine().begin() as conn:
+            major = _major_name(conn, v["major_id"])
+            return int(conn.execute(text("""INSERT INTO refund_categories (major, major_id, name, sort, updated_by)
+                VALUES (:major, :major_id, :name, :sort, :e) RETURNING id"""),
+                {**v, "major": major, "e": email}).scalar_one())
+    except IntegrityError as exc:
+        raise ValueError(DUP) from exc
+
+
+def update_category(cid: int, major_id, name, sort, active: bool, email: str) -> None:
+    v = norm_category(major_id, name, sort)
+    try:
+        with get_dash_engine().begin() as conn:
+            major = _major_name(conn, v["major_id"])
+            n = conn.execute(text("""UPDATE refund_categories SET major = :major, major_id = :major_id, name = :name,
+                    sort = :sort, active = :active, updated_by = :e, updated_at = NOW() WHERE id = :i"""),
+                {**v, "major": major, "active": bool(active), "e": email, "i": int(cid)}).rowcount
+            if n == 0:
+                raise ValueError("카테고리를 찾을 수 없습니다")
+    except IntegrityError as exc:
+        raise ValueError(DUP) from exc
+
+
+# ---------------------------------------------------------------- [P7-1d] 대분류
+def majors() -> list[dict]:
+    return dash_db.rows("""SELECT m.id, m.name, m.sort, m.updated_by, m.updated_at,
+            COUNT(c.id) AS n_categories,
+            COALESCE(array_agg(c.name ORDER BY c.sort, c.id) FILTER (WHERE c.id IS NOT NULL), ARRAY[]::text[]) AS categories
+        FROM refund_majors m LEFT JOIN refund_categories c ON c.major_id = m.id
+        GROUP BY m.id ORDER BY m.sort, m.id""")
+
+
+def create_major(name, sort, email: str) -> int:
+    v = norm_major(name, sort)
+    return _insert("""INSERT INTO refund_majors (name, sort, updated_by) VALUES (:name, :sort, :e) RETURNING id""",
+                   {**v, "e": email})
+
+
+def update_major(mid: int, name, sort, email: str) -> None:
+    """이름을 바꾸면 소속 카테고리의 major(이름)도 같은 트랜잭션에서 맞춘다."""
+    v = norm_major(name, sort)
+    try:
+        with get_dash_engine().begin() as conn:
+            n = conn.execute(text("""UPDATE refund_majors SET name = :name, sort = :sort, updated_by = :e,
+                    updated_at = NOW() WHERE id = :i"""), {**v, "e": email, "i": int(mid)}).rowcount
+            if n == 0:
+                raise ValueError("대분류를 찾을 수 없습니다")
+            conn.execute(text("UPDATE refund_categories SET major = :name WHERE major_id = :i"),
+                         {"name": v["name"], "i": int(mid)})
+    except IntegrityError as exc:
+        raise ValueError(DUP) from exc
+
+
+def delete_major(mid: int, email: str) -> None:
+    """쓰는 카테고리(꺼진 것 포함)가 있으면 거부 — DB FK로도 막힘."""
+    with get_dash_engine().begin() as conn:
+        used = list(conn.execute(text("SELECT name FROM refund_categories WHERE major_id = :i ORDER BY sort, id"),
+                                 {"i": int(mid)}).scalars())
+        if used:
+            raise ValueError(f"이 대분류를 쓰는 카테고리가 {len(used)}개 있습니다 ({', '.join(used[:5])}) — "
+                             "카테고리의 대분류를 먼저 바꾸세요")
+        if conn.execute(text("DELETE FROM refund_majors WHERE id = :i"), {"i": int(mid)}).rowcount == 0:
+            raise ValueError("대분류를 찾을 수 없습니다")
+    logger.info("환불 대분류 삭제 id=%s by %s", mid, email)
 
 
 def add_keyword(category_id: int, keyword, kind, email: str) -> int:

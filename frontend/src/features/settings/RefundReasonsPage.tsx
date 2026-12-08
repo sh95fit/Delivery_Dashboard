@@ -19,14 +19,15 @@ import { useCan } from "@/layouts/perm";
 import * as api from "@/api/refundReasons";
 import { KIND_LABEL } from "@/api/refundReasons";
 import type {
-  ClassKind, GroupsResp, HistoryRow, Impact, KwKind, MemoGroup, MemoOverride, RefundRow, RowOverride, RrCategory, RrKeyword,
+  ClassKind, GroupsResp, HistoryRow, Impact, KwKind, MemoGroup, MemoOverride, RefundRow, RowOverride, RrCategory, RrKeyword, RrMajor,
 } from "@/api/refundReasons";
 import { errText } from "@/lib/form";
 import { kstDateTime, num, won } from "@/lib/format";
 
 type Range = { from: string; to: string };
-type Tab = "groups" | "tax" | "over";
-const TABS: Array<[Tab, string]> = [["groups", "메모 정리"], ["tax", "카테고리·키워드"], ["over", "지정·변경 기록"]];
+type Tab = "groups" | "tax" | "over" | "major";
+// [P7-1d] 대분류 = 접근 빈도가 가장 낮아 맨 오른쪽
+const TABS: Array<[Tab, string]> = [["groups", "메모 정리"], ["tax", "카테고리·키워드"], ["over", "지정·변경 기록"], ["major", "대분류"]];
 const TAB_KEY = "ll.refund.tab";
 
 const isLeft = (k: ClassKind | null) => k === "none" || k === "multi";
@@ -49,11 +50,14 @@ export default function RefundReasonsPage() {
   });
   const [period, setPeriod] = useState<Period>(thisMonth);
   const [cats, setCats] = useState<RrCategory[]>([]);
+  const [majors, setMajors] = useState<RrMajor[]>([]); // [P7-1d]
   const [error, setError] = useState("");
 
   const reloadTax = useCallback(async () => {
     try {
-      setCats((await api.getTaxonomy()).categories);
+      const t = await api.getTaxonomy();
+      setCats(t.categories);
+      setMajors(t.majors ?? []);
       setError("");
     } catch (e) {
       setError(errText(e));
@@ -83,15 +87,16 @@ export default function RefundReasonsPage() {
         '지정·변경 기록'에서 되돌릴 수 있습니다. 금액은 부가세 포함, 직원식 제외.
       </div>
       {error && <div className="mt"><ErrorBox message={error} /></div>}
-      {tab !== "over" && (
+      {(tab === "groups" || tab === "tax") && (
         <Panel>
           <PeriodPicker value={period} onChange={setPeriod} />
           <div className="muted small mt">배송일 기준 · 키워드 변경 미리보기도 이 기간 기준 · 오늘·어제는 저장 전이라 제외</div>
         </Panel>
       )}
-      {tab === "groups" && <GroupsTab range={period} cats={activeCats} canEdit={canEdit} />}
-      {tab === "tax" && <TaxonomyTab range={period} cats={cats} canEdit={canEdit} onChanged={reloadTax} />}
+      {tab === "groups" && <GroupsTab range={period} cats={activeCats} majors={majors} canEdit={canEdit} />}
+      {tab === "tax" && <TaxonomyTab range={period} cats={cats} majors={majors} canEdit={canEdit} onChanged={reloadTax} />}
       {tab === "over" && <OverridesTab canEdit={canEdit} />}
+      {tab === "major" && <MajorsTab majors={majors} canEdit={canEdit} onChanged={reloadTax} />}
     </PageLayout>
   );
 }
@@ -109,13 +114,39 @@ function CatSelect({ cats, value, onChange, small }: { cats: RrCategory[]; value
   return (
     <select className={small ? "input input-sm" : "input"} value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">카테고리 선택</option>
-      {cats.map((c) => <option key={c.id} value={c.id}>{c.major} · {c.name}</option>)}
+      {groupByMajor(cats).map(([major, list]) => (
+        <optgroup key={major} label={major}>
+          {list.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </optgroup>
+      ))}
     </select>
   );
 }
 
 // ---------------------------------------------------------------- 메모 정리 (정리 필요 / 분류 완료)
-function GroupsTab({ range, cats, canEdit }: { range: Range; cats: RrCategory[]; canEdit: boolean }) {
+/** [P7-1d] 메모 검색 · 대분류/카테고리 필터 */
+type Filter = { q: string; major: string; cat: string };
+const EMPTY_FILTER: Filter = { q: "", major: "", cat: "" };
+/** 백엔드 calc.norm과 같은 규칙: 소문자 + 한글·영문·숫자만 */
+const normText = (s: string) => s.toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
+/** 필터 대상 카테고리: 복수사유 = 후보 전부, 미분류 = 없음 */
+const namesOf = (g: MemoGroup) => (g.kind === "multi" ? g.candidates : g.kind === "none" || !g.category ? [] : [g.category]);
+function hitFilter(g: MemoGroup, f: Filter, catMajor: Record<string, string>): boolean {
+  const k = normText(f.q);
+  if (k && !g.memo_norm.includes(k) && !g.examples.some((e) => normText(e).includes(k))) return false;
+  const names = namesOf(g);
+  if (f.cat && !names.includes(f.cat)) return false;
+  if (f.major && !names.some((n) => catMajor[n] === f.major)) return false;
+  return true;
+}
+function groupByMajor(cats: RrCategory[]): Array<[string, RrCategory[]]> {
+  const m = new Map<string, RrCategory[]>();
+  for (const c of cats) m.set(c.major, [...(m.get(c.major) ?? []), c]);
+  return Array.from(m);
+}
+
+function GroupsTab({ range, cats, majors, canEdit }: { range: Range; cats: RrCategory[]; majors: RrMajor[]; canEdit: boolean }) {
+  const [f, setF] = useState<Filter>(EMPTY_FILTER); // [P7-1d]
   const [data, setData] = useState<GroupsResp | null>(null);
   const [memoOver, setMemoOver] = useState<Record<string, MemoOverride>>({});
   const [loading, setLoading] = useState(true);
@@ -138,9 +169,15 @@ function GroupsTab({ range, cats, canEdit }: { range: Range; cats: RrCategory[];
   }, [range.from, range.to]);
   useEffect(() => { load().catch(() => {}); }, [load]);
 
-  const items = data?.items ?? [];
-  const left = items.filter((g) => isLeft(g.kind));
-  const done = items.filter((g) => !isLeft(g.kind));
+  const items = useMemo(() => data?.items ?? [], [data]);
+  const catMajor = useMemo(() => Object.fromEntries(cats.map((c) => [c.name, c.major])), [cats]);
+  const catOpts = useMemo(() => cats.filter((c) => !f.major || c.major === f.major), [cats, f.major]);
+  const filtered = normText(f.q) !== "" || f.major !== "" || f.cat !== "";
+  const shown = useMemo(() => items.filter((g) => hitFilter(g, f, catMajor)), [items, f, catMajor]);
+  const left = shown.filter((g) => isLeft(g.kind));
+  const done = shown.filter((g) => !isLeft(g.kind));
+  const anyLeft = items.some((g) => isLeft(g.kind));
+  const sumN = (gs: MemoGroup[]) => gs.reduce((s, g) => s + g.n, 0);
   const memoCell = (g: MemoGroup) => (
     <td className="rr-memo">
       {g.examples.length ? g.examples.join(" / ") : <span className="muted">(빈 메모)</span>}
@@ -154,13 +191,36 @@ function GroupsTab({ range, cats, canEdit }: { range: Range; cats: RrCategory[];
       {data && data.failed.length > 0 && (
         <div className="mt"><ErrorBox message={`저장 실패한 날짜가 있어 일부 환불이 빠졌을 수 있습니다: ${data.failed.map((f) => f.date ?? f.error).join(", ")}`} /></div>
       )}
+      <Panel>{/* [P7-1d] 메모 검색 · 대분류/카테고리 필터 */}
+        <div className="rr-filter">
+          <input className="input rr-q" value={f.q} placeholder="메모 검색 (띄어쓰기·기호 무시)" aria-label="메모 검색"
+            onChange={(e) => setF((p) => ({ ...p, q: e.target.value }))} />
+          <select className="input" value={f.major} aria-label="대분류"
+            onChange={(e) => {
+              const major = e.target.value;
+              setF((p) => ({ ...p, major, cat: major && p.cat && catMajor[p.cat] !== major ? "" : p.cat }));
+            }}>
+            <option value="">대분류 전체</option>
+            {majors.map((m) => <option key={m.id} value={m.name}>{m.name}</option>)}
+          </select>
+          <select className="input" value={f.cat} aria-label="카테고리" onChange={(e) => setF((p) => ({ ...p, cat: e.target.value }))}>
+            <option value="">카테고리 전체</option>
+            {catOpts.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+          </select>
+          <Button disabled={!filtered} onClick={() => setF(EMPTY_FILTER)}>필터 초기화</Button>
+          {filtered && <span className="muted small">{num(shown.length)} / {num(items.length)}개 메모 묶음</span>}
+        </div>
+        <div className="muted small mt">카테고리 필터는 복수사유의 후보 카테고리도 포함합니다. 미분류는 대분류·카테고리 필터를 걸면 빠집니다(검색으로는 찾을 수 있음).</div>
+      </Panel>
       <Panel
-        title={data ? `정리 필요 ${num(data.left)}건` : "정리 필요"}
+        title={data ? `정리 필요 ${num(sumN(left))}건${filtered ? " · 필터 적용" : ""}` : "정리 필요"}
         desc="키워드로 카테고리를 정하지 못한 환불입니다 (미분류 = 맞는 키워드 없음, 복수사유 = 2개 이상 해당). 지정하면 같은 메모는 앞으로도 그 카테고리로 분류됩니다."
         right={data && <span className="muted small">이 기간 환불 {num(data.total.n)}건 · {won(data.total.amount_vat)}</span>}
       >
         {loading ? (
           <Spinner />
+        ) : left.length === 0 && anyLeft ? (
+          <div className="muted small">조건에 맞는 메모가 없습니다.</div>
         ) : left.length === 0 ? (
           <div className="rr-clear"><Chip tone="ok">정리 완료</Chip><span className="small">이 기간의 환불은 모두 분류되었습니다. 지정할 메모가 없습니다.</span></div>
         ) : (
@@ -183,13 +243,13 @@ function GroupsTab({ range, cats, canEdit }: { range: Range; cats: RrCategory[];
         )}
       </Panel>
       <Panel
-        title={data ? `분류 완료 ${num(data.total.n - data.left)}건` : "분류 완료"}
+        title={data ? `분류 완료 ${num(sumN(done))}건${filtered ? " · 필터 적용" : ""}` : "분류 완료"}
         desc="자동(키워드) 또는 직접 지정으로 분류가 끝난 환불입니다. 할 일은 없으며, '내역'에서 어느 고객사·배송지의 환불인지와 분류 근거를 볼 수 있습니다."
       >
         {loading ? (
           <Spinner />
         ) : done.length === 0 ? (
-          <div className="muted small">이 기간에 분류된 환불이 없습니다.</div>
+          <div className="muted small">{filtered ? "조건에 맞는 메모가 없습니다." : "이 기간에 분류된 환불이 없습니다."}</div>
         ) : (
           <DataTable columns={["메모", "카테고리", "분류 근거", { label: "건수", num: true }, { label: "금액", num: true }, "보기"]}>
             {done.map((g) => (
@@ -361,8 +421,8 @@ function RowsModal({ group, over, range, cats, canEdit, onClose, onChanged, onAs
 // ---------------------------------------------------------------- 카테고리·키워드
 type KwTarget = { mode: "add"; cat: RrCategory } | { mode: "del"; cat: RrCategory; kw: RrKeyword };
 
-function TaxonomyTab({ range, cats, canEdit, onChanged }: {
-  range: Range; cats: RrCategory[]; canEdit: boolean; onChanged: () => Promise<void>;
+function TaxonomyTab({ range, cats, majors, canEdit, onChanged }: {
+  range: Range; cats: RrCategory[]; majors: RrMajor[]; canEdit: boolean; onChanged: () => Promise<void>;
 }) {
   const [catEdit, setCatEdit] = useState<RrCategory | "new" | null>(null);
   const [kw, setKw] = useState<KwTarget | null>(null);
@@ -410,31 +470,31 @@ function TaxonomyTab({ range, cats, canEdit, onChanged }: {
           ))}
         </DataTable>
       </Panel>
-      {catEdit && <CategoryModal cat={catEdit} nextSort={nextSort} onClose={() => setCatEdit(null)} onDone={onChanged} />}
+      {catEdit && <CategoryModal cat={catEdit} majors={majors} nextSort={nextSort} onClose={() => setCatEdit(null)} onDone={onChanged} />}
       {kw && <KeywordModal target={kw} range={range} onClose={() => setKw(null)} onDone={onChanged} />}
     </>
   );
 }
 
-function CategoryModal({ cat, nextSort, onClose, onDone }: {
-  cat: RrCategory | "new"; nextSort: number; onClose: () => void; onDone: () => Promise<void>;
+function CategoryModal({ cat, majors, nextSort, onClose, onDone }: {
+  cat: RrCategory | "new"; majors: RrMajor[]; nextSort: number; onClose: () => void; onDone: () => Promise<void>;
 }) {
   const [f, setF] = useState(() => (cat === "new"
-    ? { major: "", name: "", sort: String(nextSort), active: true }
-    : { major: cat.major, name: cat.name, sort: String(cat.sort), active: cat.active }));
+    ? { majorId: "", name: "", sort: String(nextSort), active: true }
+    : { majorId: String(cat.major_id), name: cat.name, sort: String(cat.sort), active: cat.active }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   async function save() {
     const sort = f.sort.trim() === "" ? 0 : Number(f.sort);
-    if (!f.major.trim() || !f.name.trim()) return setError("대분류와 카테고리 이름을 입력하세요");
+    if (!f.majorId || !f.name.trim()) return setError("대분류를 고르고 카테고리 이름을 입력하세요");
     if (!Number.isInteger(sort) || sort < 0) return setError("순서는 0 이상의 정수로 입력하세요");
     if (cat !== "new" && cat.active && !f.active
       && !window.confirm(`'${cat.name}'을(를) 끌까요?\n이 카테고리의 키워드와 지정 내역이 무시되고, 해당 환불은 다시 자동 분류됩니다(미분류가 생길 수 있음).`)) return;
     setBusy(true);
     setError("");
     try {
-      const body = { major: f.major.trim(), name: f.name.trim(), sort, active: f.active };
+      const body = { major_id: Number(f.majorId), name: f.name.trim(), sort, active: f.active };
       if (cat === "new") await api.createCategory(body);
       else await api.updateCategory(cat.id, body);
       await onDone();
@@ -451,8 +511,13 @@ function CategoryModal({ cat, nextSort, onClose, onDone }: {
       footer={<><Button onClick={onClose}>취소</Button><Button variant="primary" disabled={busy} onClick={save}>저장</Button></>}>
       {error && <div className="stack"><ErrorBox message={error} /></div>}
       <div className="form-grid">
-        <label className="field">대분류 *<input className="input" value={f.major} maxLength={10} placeholder="배송 · 품질 · 구성 · 운영"
-          onChange={(e) => setF((p) => ({ ...p, major: e.target.value }))} /></label>
+        <label className="field">대분류 *{/* [P7-1d] 목록에서 선택 */}
+          <select className="input" value={f.majorId} onChange={(e) => setF((p) => ({ ...p, majorId: e.target.value }))}>
+            <option value="">대분류 선택</option>
+            {majors.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+          </select>
+          {majors.length === 0 && <span className="muted small">'대분류' 탭에서 먼저 추가하세요</span>}
+        </label>
         <label className="field">카테고리 이름 *<input className="input" value={f.name} maxLength={20}
           onChange={(e) => setF((p) => ({ ...p, name: e.target.value }))} /></label>
         <label className="field">순서 (작을수록 위)<input className="input" inputMode="numeric" value={f.sort}
@@ -646,5 +711,94 @@ function OverridesTab({ canEdit }: { canEdit: boolean }) {
         )}
       </Panel>
     </>
+  );
+}
+
+// ---------------------------------------------------------------- [P7-1d] 대분류
+function MajorsTab({ majors, canEdit, onChanged }: { majors: RrMajor[]; canEdit: boolean; onChanged: () => Promise<void> }) {
+  const [edit, setEdit] = useState<RrMajor | "new" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const nextSort = majors.reduce((m, x) => Math.max(m, x.sort), 0) + 10;
+
+  async function remove(m: RrMajor) {
+    if (!window.confirm(`대분류 '${m.name}'을(를) 삭제할까요?`)) return;
+    setBusy(true);
+    setError("");
+    try { await api.deleteMajor(m.id); await onChanged(); } catch (e) { setError(errText(e)); } finally { setBusy(false); }
+  }
+
+  return (
+    <>
+      {error && <div className="mt"><ErrorBox message={error} /></div>}
+      <Panel
+        title={`대분류 ${majors.length}개`}
+        desc="카테고리를 묶는 상위 분류입니다. 카테고리를 만들거나 고칠 때 이 목록에서 고릅니다. 이름을 바꾸면 소속 카테고리에 바로 반영되고, 쓰는 카테고리가 있으면 삭제할 수 없습니다(카테고리 편집에서 대분류를 먼저 바꾸세요)."
+        right={canEdit && <Button size="sm" variant="primary" onClick={() => setEdit("new")}>대분류 추가</Button>}
+      >
+        <DataTable columns={[{ label: "순서", num: true }, "대분류", "소속 카테고리", ...(canEdit ? ["관리"] : [])]}>
+          {majors.map((m) => (
+            <tr key={m.id}>
+              <td className="num">{m.sort}</td>
+              <td>{m.name}</td>
+              <td>{m.categories.length ? m.categories.join(", ") : <span className="muted small">없음</span>}</td>
+              {canEdit && (
+                <td className="rr-act">
+                  <div className="row-actions">
+                    <Button size="sm" onClick={() => setEdit(m)}>편집</Button>
+                    <Button size="sm" variant="danger" disabled={busy || m.n_categories > 0}
+                      title={m.n_categories > 0 ? "소속 카테고리의 대분류를 먼저 바꾸세요" : undefined}
+                      onClick={() => remove(m)}>삭제</Button>
+                  </div>
+                </td>
+              )}
+            </tr>
+          ))}
+        </DataTable>
+      </Panel>
+      {edit && <MajorModal major={edit} nextSort={nextSort} onClose={() => setEdit(null)} onDone={onChanged} />}
+    </>
+  );
+}
+
+function MajorModal({ major, nextSort, onClose, onDone }: {
+  major: RrMajor | "new"; nextSort: number; onClose: () => void; onDone: () => Promise<void>;
+}) {
+  const [f, setF] = useState(() => (major === "new" ? { name: "", sort: String(nextSort) } : { name: major.name, sort: String(major.sort) }));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function save() {
+    const name = f.name.trim();
+    const sort = f.sort.trim() === "" ? 0 : Number(f.sort);
+    if (!name) return setError("대분류 이름을 입력하세요");
+    if (!Number.isInteger(sort) || sort < 0) return setError("순서는 0 이상의 정수로 입력하세요");
+    if (major !== "new" && major.name !== name && major.n_categories > 0
+      && !window.confirm(`'${major.name}' → '${name}'\n소속 카테고리 ${major.n_categories}개의 대분류 표시가 함께 바뀝니다.`)) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (major === "new") await api.createMajor({ name, sort });
+      else await api.updateMajor(major.id, { name, sort });
+      await onDone();
+      onClose();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open title={major === "new" ? "대분류 추가" : `대분류 수정 · ${major.name}`} onClose={onClose}
+      footer={<><Button onClick={onClose}>취소</Button><Button variant="primary" disabled={busy} onClick={save}>저장</Button></>}>
+      {error && <div className="stack"><ErrorBox message={error} /></div>}
+      <div className="form-grid">
+        <label className="field">대분류 이름 *<input className="input" value={f.name} maxLength={10} placeholder="예: 배송"
+          onChange={(e) => setF((p) => ({ ...p, name: e.target.value }))} /></label>
+        <label className="field">순서 (작을수록 위)<input className="input" inputMode="numeric" value={f.sort}
+          onChange={(e) => setF((p) => ({ ...p, sort: e.target.value }))} /></label>
+      </div>
+    </Modal>
   );
 }

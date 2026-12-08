@@ -4,7 +4,7 @@ from datetime import date as date_type
 from fastapi import APIRouter, Depends, Query
 
 from app.deps import guard, require_admin
-from app.schemas.refund_reason import CategoryIn, KeywordIn, MemoOverrideIn, PreviewIn, RowOverrideIn
+from app.schemas.refund_reason import CategoryIn, KeywordIn, MajorIn, MemoOverrideIn, PreviewIn, RowOverrideIn
 from app.services import refund_reason_service as svc
 
 router = APIRouter(prefix="/refund-reasons", tags=["refund-reasons"])
@@ -17,13 +17,32 @@ def get_taxonomy(_: str = Depends(require_admin)):
 
 @router.post("/categories")
 def create_category(body: CategoryIn, email: str = Depends(require_admin)):
-    new_id = guard(svc.create_category, body.major, body.name, body.sort, email, fail="카테고리 추가 실패")
+    new_id = guard(svc.create_category, body.major_id, body.name, body.sort, email, fail="카테고리 추가 실패")
     return {"ok": True, "id": new_id}
 
 
 @router.put("/categories/{cid}")
 def update_category(cid: int, body: CategoryIn, email: str = Depends(require_admin)):
-    guard(svc.update_category, cid, body.major, body.name, body.sort, body.active, email, fail="카테고리 수정 실패")
+    guard(svc.update_category, cid, body.major_id, body.name, body.sort, body.active, email, fail="카테고리 수정 실패")
+    return {"ok": True}
+
+
+# [P7-1d] 대분류 관리 (권한: refund-reasons 쓰기 = sales U)
+@router.post("/majors")
+def create_major(body: MajorIn, email: str = Depends(require_admin)):
+    new_id = guard(svc.create_major, body.name, body.sort, email, fail="대분류 추가 실패")
+    return {"ok": True, "id": new_id}
+
+
+@router.put("/majors/{mid}")
+def update_major(mid: int, body: MajorIn, email: str = Depends(require_admin)):
+    guard(svc.update_major, mid, body.name, body.sort, email, fail="대분류 수정 실패")
+    return {"ok": True}
+
+
+@router.delete("/majors/{mid}")
+def delete_major(mid: int, email: str = Depends(require_admin)):
+    guard(svc.delete_major, mid, email, fail="대분류 삭제 실패")
     return {"ok": True}
 
 

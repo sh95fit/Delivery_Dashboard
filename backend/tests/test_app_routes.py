@@ -44,3 +44,10 @@ def test_app_starts_with_sales_routes():
     from app.main import app
     paths = set(app.openapi()["paths"])
     assert {"/sales/overview", "/sales/breakdown", "/sales/refunds"} <= paths
+
+
+def test_app_starts_with_refund_major_routes():
+    """[P7-1d]"""
+    from app.main import app
+    paths = set(app.openapi()["paths"])
+    assert {"/refund-reasons/majors", "/refund-reasons/majors/{mid}"} <= paths

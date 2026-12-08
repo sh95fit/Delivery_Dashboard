@@ -4,8 +4,14 @@ from datetime import date
 from pydantic import BaseModel, Field
 
 
+class MajorIn(BaseModel):
+    """[P7-1d] 대분류"""
+    name: str
+    sort: int = 0
+
+
 class CategoryIn(BaseModel):
-    major: str
+    major_id: int                   # [P7-1d] 대분류는 목록에서 선택 (자유 입력 X)
     name: str
     sort: int = 0
     active: bool = True
