@@ -844,3 +844,10 @@ tr.wl-dirty td { background: #fffbeb; }
   .rr-viz { grid-template-columns: minmax(0, 1fr); }
   .rr-comp { padding-left: 0; border-left: 0; }
 }
+
+/* [P7-1g] 구성 목록 페이지 나누기 — 높이 고정 (빈 줄로 채움) */
+.rr-ph { visibility: hidden; cursor: default; }
+.rr-pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 6px; font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
+.rr-pg { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); font: inherit; line-height: 1; cursor: pointer; }
+.rr-pg:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
+.rr-pg:disabled { color: var(--faint); cursor: default; }

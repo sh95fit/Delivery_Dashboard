@@ -1,7 +1,7 @@
 /** [P7-1e] 환불 사유 → 메모 정리 위 '환불 현황' — 집계 카드 + 기간별 누적 막대 + 구성.
  *  [P7-1f] 차트 = HTML 막대(높이 고정·style.css 변수) + hover 툴팁. 막대 높이·색만 데이터 값이라 인라인 style
  *  숫자는 새로 계산하지 않음: 백엔드 groups().cells(배송일·메모 묶음·분류별 합계)를 묶기만 한다. */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Panel from "@/components/ui/Panel";
 import type { RefundCell } from "@/api/refundReasons";
 import { num, won } from "@/lib/format";
@@ -15,6 +15,7 @@ type Series = { key: string; label: string; color: string };
 const LEFT = "__left";
 const ETC = "__etc";
 const TOP = 6;
+const PAGE = 7; // [P7-1g] 구성 목록 한 페이지 줄 수 (차트 높이 안에 맞춤)
 const PALETTE = ["#3b82f6", "#14b8a6", "#8b5cf6", "#ec4899", "#84cc16", "#06b6d4"];
 const LEFT_COLOR = "#f59e0b";
 const ETC_COLOR = "#cbd5e1";
@@ -83,6 +84,7 @@ export default function RefundSummary({ cells, range, filtered, onPick, onShowLe
   const [dim, setDim] = useState<SummaryDim>("major");
   const [metric, setMetric] = useState<Metric>("n");
   const [hover, setHover] = useState<number | null>(null);
+  const [page, setPage] = useState(0);
   const bucket = bucketFor(spanDays(range.from, range.to));
   const mv = (v?: Val) => (v ? (metric === "n" ? v.n : v.amt) : 0);
 
@@ -163,6 +165,10 @@ export default function RefundSummary({ cells, range, filtered, onPick, onShowLe
   );
 
   const { xs, grid, sums, series, comp } = chart;
+  const pages = Math.max(1, Math.ceil(comp.length / PAGE));
+  const pg = Math.min(page, pages - 1);
+  const rows = comp.slice(pg * PAGE, pg * PAGE + PAGE);
+  useEffect(() => { setPage(0); }, [dim, metric, cells]); // 기준·값·필터·기간이 바뀌면 1페이지로
   const sc = scaleOf(sums.reduce((m, s) => Math.max(m, mv(s)), 0), metric);
   const every = Math.max(1, Math.ceil(xs.length / 12));
   const hk = hover === null ? undefined : xs[hover];
@@ -279,7 +285,7 @@ export default function RefundSummary({ cells, range, filtered, onPick, onShowLe
           </div>
           <div className="rr-comp">
             <div className="rr-comp-h">{dim === "major" ? "대분류" : "카테고리"}별 구성 · {metric === "n" ? "건수" : "금액"}</div>
-            {comp.slice(0, 10).map((r) => {
+            {rows.map((r) => {
               const share = chart.total > 0 ? mv(r.v) / chart.total : 0;
               return (
                 <button key={r.key} type="button" className={r.key === LEFT ? "rr-bar-row left" : "rr-bar-row"} onClick={() => pick(r.key)}>
@@ -289,7 +295,16 @@ export default function RefundSummary({ cells, range, filtered, onPick, onShowLe
                 </button>
               );
             })}
-            {comp.length > 10 && <div className="muted small">외 {comp.length - 10}개</div>}
+            {pages > 1 && Array.from({ length: PAGE - rows.length }, (_, i) => (
+              <div key={`ph${i}`} className="rr-bar-row rr-ph" aria-hidden="true"><span>&nbsp;</span></div>
+            ))}
+            {pages > 1 && (
+              <div className="rr-pager">
+                <button type="button" className="rr-pg" disabled={pg === 0} onClick={() => setPage(pg - 1)} aria-label="이전 페이지">‹</button>
+                <span>{pg + 1} / {pages}</span>
+                <button type="button" className="rr-pg" disabled={pg >= pages - 1} onClick={() => setPage(pg + 1)} aria-label="다음 페이지">›</button>
+              </div>
+            )}
           </div>
         </div>
       )}
