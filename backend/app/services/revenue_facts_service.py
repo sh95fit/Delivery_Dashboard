@@ -88,16 +88,20 @@ def _refund_raw(conn, d: date) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def save_day(d: date, now: datetime | None = None) -> dict:
-    """하루 스냅샷을 통째로 다시 저장 (지우고 넣기, 한 트랜잭션)."""
-    now = now or datetime.now(KST)
+def build_facts(d: date, now: datetime) -> tuple[dict, list[dict], list[dict]]:
+    """[P7-1c] 하루 스냅샷 행 만들기 (저장 안 함) — save_day와 live_day가 같이 씀."""
     agg = day_cache.get_day(d, now)
     aids = {int(s["address_id"]) for s in agg.get("stops") or [] if s.get("address_id") is not None}
     with get_engine().connect() as conn:
         meta = _addr_meta(conn, aids)
         raw = _refund_raw(conn, d)
-    stops = calc.stop_rows(agg, meta)
-    refunds = calc.refund_rows(raw, day_aggregate.internal_targets())
+    return agg, calc.stop_rows(agg, meta), calc.refund_rows(raw, day_aggregate.internal_targets())
+
+
+def save_day(d: date, now: datetime | None = None) -> dict:
+    """하루 스냅샷을 통째로 다시 저장 (지우고 넣기, 한 트랜잭션)."""
+    now = now or datetime.now(KST)
+    agg, stops, refunds = build_facts(d, now)
     t = agg["totals"]
     diff = calc.refund_diff(refunds, t)
 
@@ -124,8 +128,19 @@ def save_day(d: date, now: datetime | None = None) -> dict:
     return {"date": d.isoformat(), "mode": agg["mode"], "stops": len(stops), "refunds": len(refunds), "refund_diff": diff}
 
 
-def ensure_range(frm: date, to: date, now: datetime | None = None, force: bool = False) -> dict:
-    """frm~to 중 저장이 필요한 날짜만 저장. 오늘·어제는 건너뜀(실시간)."""
+def live_day(d: date, now: datetime | None = None) -> dict:
+    """[P7-1c] 저장하지 않는 날(오늘·어제) — 저장할 때와 같은 행을 메모리에서 만든다 (직원식 환불 제외)."""
+    now = now or datetime.now(KST)
+    agg, stops, refunds = build_facts(d, now)
+    return {"mode": agg["mode"], "totals": agg["totals"],
+            "stops": [{**s, "work_date": d} for s in stops],
+            "refunds": [{**r, "work_date": d} for r in refunds if not r["is_internal"]]}
+
+
+def ensure_range(frm: date, to: date, now: datetime | None = None, force: bool = False,
+                 limit: int | None = None) -> dict:
+    """frm~to 중 저장이 필요한 날짜만 저장. 오늘·어제는 건너뜀(실시간).
+    limit = 한 번에 저장할 최대 일수(최근 날짜부터). 남은 날짜는 pending으로 돌려줌."""
     if to < frm:
         raise ValueError("조회 종료일이 시작일보다 빠릅니다")
     if (to - frm).days + 1 > MAX_DAYS:
@@ -136,7 +151,7 @@ def ensure_range(frm: date, to: date, now: datetime | None = None, force: bool =
     live = [(frm + timedelta(days=i)).isoformat() for i in range((to - frm).days + 1)
             if frm + timedelta(days=i) > last]
     if last < frm:
-        return {"saved": [], "failed": [], "live": live}
+        return {"saved": [], "failed": [], "live": live, "pending": []}
 
     have = {r["work_date"]: r for r in dash_db.rows(
         "SELECT work_date, cache_version, saved_at FROM fact_day WHERE work_date BETWEEN :a AND :b",
@@ -144,6 +159,11 @@ def ensure_range(frm: date, to: date, now: datetime | None = None, force: bool =
     days = [frm + timedelta(days=i) for i in range((last - frm).days + 1)]
     need = days if force else [d for d in days
                                if calc.needs_save(d, have.get(d), today, day_cache.VERSION, REFRESH_DAYS)]
+
+    pending: list[str] = []
+    if limit is not None and len(need) > limit:      # [P7-1c] 화면 조회가 오래 걸리지 않게 — 나머지는 다음 조회 때
+        pending = [d.isoformat() for d in need[:-limit]]
+        need = need[-limit:]
 
     saved, failed = [], []
 
@@ -157,7 +177,7 @@ def ensure_range(frm: date, to: date, now: datetime | None = None, force: bool =
     with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
         for d, res, err in ex.map(run, need):
             (saved.append(res) if res else failed.append({"date": d.isoformat(), "error": err}))
-    return {"saved": saved, "failed": failed, "live": live}
+    return {"saved": saved, "failed": failed, "live": live, "pending": pending}
 
 
 # ---------------------------------------------------------------- [P7-0b] 환불 사유
@@ -175,8 +195,9 @@ def load_overrides() -> tuple[dict[str, int], dict[int, int]]:
     return memo, row
 
 
+# [P7-1c] delivery_id 추가 (환불 → 배송 건·매니저 연결)
 SQL_FACT_REFUNDS = """
-SELECT work_date, detail_id, order_id, account_id, address_id, product_id, qty, amount_vat, amount_ex, memo
+SELECT work_date, detail_id, order_id, account_id, address_id, delivery_id, product_id, qty, amount_vat, amount_ex, memo
 FROM fact_refund WHERE work_date BETWEEN :a AND :b AND NOT is_internal
 ORDER BY work_date, detail_id
 """
@@ -187,11 +208,10 @@ def refund_fact_rows(frm: date, to: date) -> list[dict]:
     return dash_db.rows(SQL_FACT_REFUNDS, {"a": frm, "b": to})
 
 
-def classified_refunds(frm: date, to: date) -> list[dict]:
-    """기간 환불 행 + 분류 결과 (직원식 제외). 분류는 저장하지 않고 매번 계산 → 키워드 수정이 지난 데이터에도 반영."""
+def classify_rows(rows: list[dict]) -> list[dict]:
+    """[P7-1c] 환불 행 + 분류 결과. 분류는 저장하지 않고 매번 계산 → 키워드 수정이 지난 데이터에도 반영."""
     tax = load_taxonomy()
     memo_over, row_over = load_overrides()
-    rows = refund_fact_rows(frm, to)
     out = []
     for r in rows:
         res = calc.resolve(r["detail_id"], r["memo"], tax, memo_over, row_over)
@@ -200,6 +220,11 @@ def classified_refunds(frm: date, to: date) -> list[dict]:
                     "keywords": res["keywords"], "comp": calc.comp_tags(r["memo"]),
                     "incident": calc.incident_key(r["memo"])})
     return out
+
+
+def classified_refunds(frm: date, to: date) -> list[dict]:
+    """기간 환불 행 + 분류 결과 (직원식 제외)."""
+    return classify_rows(refund_fact_rows(frm, to))
 
 
 def refund_summary(frm: date, to: date) -> dict:

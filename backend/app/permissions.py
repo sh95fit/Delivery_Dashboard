@@ -52,6 +52,8 @@ RULES: list[tuple[str, re.Pattern, str | None, str | None]] = [
     ("POST", re.compile(r"^/refund-reasons/preview$"), "sales", "R"),
     ("GET",  re.compile(r"^/refund-reasons"), "sales", "R"),
     ("POST|PUT|DELETE", re.compile(r"^/refund-reasons"), "sales", "U"),
+    # [P7-1c] 매출 관리 조회 — 읽기만 (쓰기 API 없음)
+    ("GET",  re.compile(r"^/sales"), "sales", "R"),
     # 차량·유류비 — 유류비는 차량 권한으로 통합 (내보내기 = R)
     ("GET",  re.compile(r"^/fuel/export"), "vehicles", "R"),
     ("ANY",  re.compile(r"^/vehicles"), "vehicles", None),

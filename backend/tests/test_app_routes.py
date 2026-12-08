@@ -38,3 +38,9 @@ def test_app_starts_with_refund_history_routes():
     from app.main import app
     paths = set(app.openapi()["paths"])
     assert {"/refund-reasons/history", "/refund-reasons/history/{log_id}/undo"} <= paths
+
+
+def test_app_starts_with_sales_routes():
+    from app.main import app
+    paths = set(app.openapi()["paths"])
+    assert {"/sales/overview", "/sales/breakdown", "/sales/refunds"} <= paths
