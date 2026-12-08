@@ -208,6 +208,39 @@ def refund_fact_rows(frm: date, to: date) -> list[dict]:
     return dash_db.rows(SQL_FACT_REFUNDS, {"a": frm, "b": to})
 
 
+# [P7-1f] 환불 사유 화면은 최근 FRESH_DAYS일을 원본에서 바로 읽는다 — 오늘·어제(저장 안 함)와
+#         오늘 이미 저장된 날짜에 뒤늦게 등록된 환불까지 바로 보이게. 환불 등록은 배송 후 최대 +8일 (2026-08~12 조회)
+FRESH_DAYS = 10
+SQL_REFUNDS_RANGE = (SQL_REFUNDS
+                     .replace("SELECT od.id AS detail_id", "SELECT o.delivery_date AS work_date, od.id AS detail_id", 1)
+                     .replace("WHERE o.delivery_date = :d", "WHERE o.delivery_date BETWEEN :a AND :b", 1))
+
+
+def fresh_refund_rows(frm: date, to: date) -> list[dict]:
+    """[P7-1f] 원본에서 바로 읽은 환불 행 — refund_fact_rows와 같은 모양, 직원식 제외. 운영 DB SELECT 1번."""
+    with get_engine().connect() as conn:
+        raw = [dict(r) for r in conn.execute(
+            text(SQL_REFUNDS_RANGE).bindparams(bindparam("lineups", expanding=True)),
+            {"a": frm, "b": to, "lineups": list(QUERY_IDS)}).mappings()]
+    out = []
+    for src, row in zip(raw, calc.refund_rows(raw, day_aggregate.internal_targets())):
+        if row["is_internal"]:
+            continue
+        d = src["work_date"]
+        out.append({**row, "work_date": d.date() if isinstance(d, datetime) else d})
+    return sorted(out, key=lambda r: (r["work_date"], r["detail_id"]))
+
+
+def recent_refund_rows(frm: date, to: date, now: datetime | None = None) -> tuple[list[dict], list[str]]:
+    """[P7-1f] 저장분 + 최근 FRESH_DAYS일은 원본. 반환 = (행, 원본에서 읽은 날짜)."""
+    today = (now or datetime.now(KST)).date()
+    a, b = max(frm, today - timedelta(days=FRESH_DAYS - 1)), min(to, today)
+    if a > b:
+        return refund_fact_rows(frm, to), []
+    saved = [r for r in refund_fact_rows(frm, to) if not a <= r["work_date"] <= b]
+    return saved + fresh_refund_rows(a, b), [(a + timedelta(days=i)).isoformat() for i in range((b - a).days + 1)]
+
+
 def classify_rows(rows: list[dict]) -> list[dict]:
     """[P7-1c] 환불 행 + 분류 결과. 분류는 저장하지 않고 매번 계산 → 키워드 수정이 지난 데이터에도 반영."""
     tax = load_taxonomy()

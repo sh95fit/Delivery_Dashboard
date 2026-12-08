@@ -91,7 +91,7 @@ export default function RefundReasonsPage() {
       {(tab === "groups" || tab === "tax") && (
         <Panel>
           <PeriodPicker value={period} onChange={setPeriod} />
-          <div className="muted small mt">배송일 기준 · 키워드 변경 미리보기도 이 기간 기준 · 오늘·어제는 저장 전이라 제외</div>
+          <div className="muted small mt">배송일 기준 · 키워드 변경 미리보기도 이 기간 기준 · 최근 10일은 실시간(원본) 반영</div>
         </Panel>
       )}
       {tab === "groups" && <GroupsTab range={period} cats={activeCats} majors={majors} canEdit={canEdit} />}

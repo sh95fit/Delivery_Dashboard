@@ -1,6 +1,6 @@
-/** [P7-1e] 환불 사유 → 메모 정리 위 '환불 현황' — 집계 카드 + 기간별 누적 막대 + 구성(가로 막대).
- *  숫자는 새로 계산하지 않음: 백엔드 groups().cells(배송일·메모 묶음·분류별 합계)를 묶기만 한다.
- *  범위 = 메모 정리 필터와 같음. 미분류·복수사유 = '정리 필요'(주황), 항상 맨 아래에 쌓아 눈에 띄게. */
+/** [P7-1e] 환불 사유 → 메모 정리 위 '환불 현황' — 집계 카드 + 기간별 누적 막대 + 구성.
+ *  [P7-1f] 차트 = HTML 막대(높이 고정·style.css 변수) + hover 툴팁. 막대 높이·색만 데이터 값이라 인라인 style
+ *  숫자는 새로 계산하지 않음: 백엔드 groups().cells(배송일·메모 묶음·분류별 합계)를 묶기만 한다. */
 import { useMemo, useState } from "react";
 import Panel from "@/components/ui/Panel";
 import type { RefundCell } from "@/api/refundReasons";
@@ -9,14 +9,16 @@ import { num, won } from "@/lib/format";
 export type SummaryDim = "major" | "cat";
 type Metric = "n" | "amount";
 type Bucket = "day" | "week" | "month";
-type Series = { key: string; label: string; color: string; total: number };
+type Val = { n: number; amt: number };
+type Series = { key: string; label: string; color: string };
 
 const LEFT = "__left";
 const ETC = "__etc";
-const TOP = 7;
-const PALETTE = ["#2563eb", "#0d9488", "#7c3aed", "#db2777", "#65a30d", "#0891b2", "#475569"];
+const TOP = 6;
+const PALETTE = ["#3b82f6", "#14b8a6", "#8b5cf6", "#ec4899", "#84cc16", "#06b6d4"];
 const LEFT_COLOR = "#f59e0b";
 const ETC_COLOR = "#cbd5e1";
+const WD = ["일", "월", "화", "수", "목", "금", "토"];
 const isLeftKind = (k: string) => k === "none" || k === "multi";
 
 const utc = (d: string) => new Date(`${d}T00:00:00Z`);
@@ -39,19 +41,34 @@ function axisOf(from: string, to: string, b: Bucket): string[] {
 }
 const spanDays = (from: string, to: string) => Math.round((utc(to).getTime() - utc(from).getTime()) / 86400000) + 1;
 const bucketFor = (n: number): Bucket => (n <= 45 ? "day" : n <= 200 ? "week" : "month");
-const BUCKET_LABEL: Record<Bucket, string> = { day: "일별", week: "주별(월요일 시작)", month: "월별" };
-const tickLabel = (k: string, b: Bucket) =>
-  b === "month" ? `${k.slice(2, 4)}.${k.slice(5, 7)}` : `${Number(k.slice(5, 7))}/${Number(k.slice(8, 10))}`;
-const fullLabel = (k: string, b: Bucket) => (b === "week" ? `${k} 주` : k);
-function niceMax(v: number): number {
-  if (v <= 0) return 1;
-  const p = 10 ** Math.floor(Math.log10(v));
-  const m = v / p;
-  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
+const BUCKET_LABEL: Record<Bucket, string> = { day: "일별", week: "주별", month: "월별" };
+const md = (k: string) => `${Number(k.slice(5, 7))}/${Number(k.slice(8, 10))}`;
+const tick = (k: string, b: Bucket) => (b === "month" ? `${k.slice(2, 4)}.${k.slice(5, 7)}` : md(k));
+function tipTitle(k: string, b: Bucket): string {
+  if (b === "month") return `${k.slice(0, 4)}년 ${Number(k.slice(5, 7))}월`;
+  const t = utc(k);
+  if (b === "week") {
+    const e = utc(k);
+    e.setUTCDate(e.getUTCDate() + 6);
+    return `${md(k)} ~ ${md(iso(e))} 주`;
+  }
+  return `${Number(k.slice(5, 7))}월 ${Number(k.slice(8, 10))}일 (${WD[t.getUTCDay()] ?? ""})`;
+}
+function scaleOf(maxV: number, metric: Metric): { max: number; ticks: number[] } {
+  if (maxV <= 0) return { max: 1, ticks: [0] };
+  const raw = maxV / 4;
+  const p = 10 ** Math.floor(Math.log10(raw));
+  const m = raw / p;
+  let step = (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
+  if (metric === "n") step = Math.max(1, Math.ceil(step)); // 건수는 정수 눈금만
+  const max = Math.ceil(maxV / step - 1e-9) * step;
+  const ticks: number[] = [];
+  for (let v = 0; v <= max + 1e-9; v += step) ticks.push(v);
+  return { max, ticks };
 }
 const fmtVal = (v: number, m: Metric) => (m === "n" ? `${num(v)}건` : won(v));
 const fmtAxis = (v: number, m: Metric) =>
-  m === "amount" && v >= 10000 ? `${num(Math.round(v / 1000) / 10)}만` : num(Math.round(v));
+  m === "amount" && v >= 10000 ? `${Number((v / 10000).toFixed(1))}만` : num(Math.round(v));
 const pct = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 1000) / 10}%` : "-");
 
 type Props = {
@@ -67,6 +84,7 @@ export default function RefundSummary({ cells, range, filtered, onPick, onShowLe
   const [metric, setMetric] = useState<Metric>("n");
   const [hover, setHover] = useState<number | null>(null);
   const bucket = bucketFor(spanDays(range.from, range.to));
+  const mv = (v?: Val) => (v ? (metric === "n" ? v.n : v.amt) : 0);
 
   const stat = useMemo(() => {
     let n = 0, qty = 0, amt = 0, none = 0, multi = 0, leftAmt = 0, manual = 0;
@@ -85,44 +103,44 @@ export default function RefundSummary({ cells, range, filtered, onPick, onShowLe
   }, [cells]);
 
   const chart = useMemo(() => {
-    const val = (c: RefundCell) => (metric === "n" ? c.n : c.amount_vat);
+    const val = (v?: Val) => (v ? (metric === "n" ? v.n : v.amt) : 0);
     const keyOf = (c: RefundCell) => (isLeftKind(c.kind) ? LEFT : dim === "major" ? c.major || "-" : c.category);
-    const tot = new Map<string, number>();
-    for (const c of cells) tot.set(keyOf(c), (tot.get(keyOf(c)) ?? 0) + val(c));
-    const leftTotal = tot.get(LEFT) ?? 0;
-    const ranked = Array.from(tot.entries()).filter(([k]) => k !== LEFT).sort((a, b) => b[1] - a[1]);
+    const add = (m: Map<string, Val>, k: string, c: RefundCell) => {
+      const v = m.get(k) ?? { n: 0, amt: 0 };
+      v.n += c.n; v.amt += c.amount_vat;
+      m.set(k, v);
+    };
+    const tot = new Map<string, Val>();
+    for (const c of cells) add(tot, keyOf(c), c);
+    const ranked = Array.from(tot.entries()).filter(([k]) => k !== LEFT).sort((a, b) => val(b[1]) - val(a[1]));
     const keep = new Set(ranked.slice(0, TOP).map(([k]) => k));
     const series: Series[] = [
-      ...(leftTotal ? [{ key: LEFT, label: "정리 필요", color: LEFT_COLOR, total: leftTotal }] : []),
-      ...ranked.slice(0, TOP).map(([k, v], i) => ({ key: k, label: k, color: PALETTE[i % PALETTE.length] ?? ETC_COLOR, total: v })),
-      ...(ranked.length > TOP
-        ? [{ key: ETC, label: `기타 ${ranked.length - TOP}개`, color: ETC_COLOR, total: ranked.slice(TOP).reduce((s, [, v]) => s + v, 0) }]
-        : []),
+      ...(tot.has(LEFT) ? [{ key: LEFT, label: "정리 필요", color: LEFT_COLOR }] : []),
+      ...ranked.slice(0, TOP).map(([k], i) => ({ key: k, label: k, color: PALETTE[i] ?? ETC_COLOR })),
+      ...(ranked.length > TOP ? [{ key: ETC, label: `기타 ${ranked.length - TOP}개`, color: ETC_COLOR }] : []),
     ];
     const xs = axisOf(range.from, range.to, bucket);
     const idx = new Map(xs.map((x, i) => [x, i] as [string, number]));
-    const grid = xs.map(() => new Map<string, number>());
+    const grid = xs.map(() => new Map<string, Val>());
+    const sums: Val[] = xs.map(() => ({ n: 0, amt: 0 }));
     for (const c of cells) {
       const i = idx.get(bucketOf(c.date, bucket));
-      const g = i === undefined ? undefined : grid[i];
-      if (!g) continue;
+      if (i === undefined) continue;
+      const g = grid[i];
+      const s = sums[i];
+      if (!g || !s) continue;
       const k0 = keyOf(c);
-      const k = k0 === LEFT || keep.has(k0) ? k0 : ETC;
-      g.set(k, (g.get(k) ?? 0) + val(c));
+      add(g, k0 === LEFT || keep.has(k0) ? k0 : ETC, c);
+      s.n += c.n; s.amt += c.amount_vat;
     }
-    const sums = grid.map((m) => Array.from(m.values()).reduce((s, v) => s + v, 0));
-    const total = Array.from(tot.values()).reduce((s, v) => s + v, 0);
-    return { series, xs, grid, sums, max: niceMax(sums.reduce((m, v) => Math.max(m, v), 0)), ranked, leftTotal, total };
+    const color = new Map(series.map((s) => [s.key, s.color] as [string, string]));
+    const leftV = tot.get(LEFT);
+    const comp = [...(leftV ? [[LEFT, leftV] as [string, Val]] : []), ...ranked].map(([k, v]) => ({
+      key: k, label: k === LEFT ? "정리 필요" : k, v, color: color.get(k) ?? ETC_COLOR,
+    }));
+    const total = Array.from(tot.values()).reduce((s, v) => s + val(v), 0);
+    return { series, xs, grid, sums, comp, total };
   }, [cells, dim, metric, range.from, range.to, bucket]);
-
-  const comp = useMemo(() => {
-    const color = new Map(chart.series.map((s) => [s.key, s.color] as [string, string]));
-    const rows = [
-      ...(chart.leftTotal ? [{ key: LEFT, label: "정리 필요", v: chart.leftTotal }] : []),
-      ...chart.ranked.map(([k, v]) => ({ key: k, label: k, v })),
-    ];
-    return rows.map((r) => ({ ...r, color: color.get(r.key) ?? ETC_COLOR, share: chart.total > 0 ? r.v / chart.total : 0 }));
-  }, [chart]);
 
   const pick = (key: string) => {
     if (key === LEFT) onShowLeft();
@@ -144,20 +162,19 @@ export default function RefundSummary({ cells, range, filtered, onPick, onShowLe
     </>
   );
 
-  const W = 760, H = 220, PL = 48, PR = 8, PT = 8, PB = 24;
-  const pw = W - PL - PR, ph = H - PT - PB;
-  const { xs, grid, sums, series, max } = chart;
-  const slot = pw / Math.max(xs.length, 1);
-  const bw = Math.max(2, Math.min(28, slot * 0.7));
+  const { xs, grid, sums, series, comp } = chart;
+  const sc = scaleOf(sums.reduce((m, s) => Math.max(m, mv(s)), 0), metric);
   const every = Math.max(1, Math.ceil(xs.length / 12));
-  const y = (v: number) => PT + ph - (v / max) * ph;
   const hk = hover === null ? undefined : xs[hover];
   const hg = hover === null ? undefined : grid[hover];
+  const hs = hover === null ? undefined : sums[hover];
+  const pos = hover === null ? 0 : (hover + 0.5) / Math.max(xs.length, 1);
+  const side = pos > 0.7 ? " r" : pos < 0.3 ? " l" : "";
 
   return (
     <Panel
       title={`환불 현황${filtered ? " · 필터 적용" : ""}`}
-      desc={`${BUCKET_LABEL[bucket]}(기간 길이에 따라 자동) · 주황 = 정리 필요(미분류·복수사유) · 범례·구성 항목을 누르면 아래 메모 정리가 그 조건으로 걸러집니다`}
+      desc={`배송일 기준 ${BUCKET_LABEL[bucket]} (기간 길이에 따라 일·주·월 자동) · 범례·구성 항목을 누르면 아래 메모 정리가 그 조건으로 걸러집니다`}
       right={right}
     >
       <div className="stat-grid rr-stats">
@@ -192,47 +209,64 @@ export default function RefundSummary({ cells, range, filtered, onPick, onShowLe
         <div className="muted small">{filtered ? "조건에 맞는 환불이 없습니다." : "이 기간에 환불이 없습니다."}</div>
       ) : (
         <div className="rr-viz">
-          <div>
-            <svg className="rr-chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="기간별 환불 누적 막대"
-              onMouseLeave={() => setHover(null)}>
-              {[0, 0.5, 1].map((t) => (
-                <g key={t}>
-                  <line className="rr-grid" x1={PL} x2={W - PR} y1={y(max * t)} y2={y(max * t)} />
-                  <text className="rr-tick" x={PL - 6} y={y(max * t) + 4} textAnchor="end">{fmtAxis(max * t, metric)}</text>
-                </g>
+          <div className="rc">
+            <div className="rc-plot" onMouseLeave={() => setHover(null)}>
+              {sc.ticks.map((t) => (
+                <div key={t} className={t === 0 ? "rc-grid base" : "rc-grid"} style={{ bottom: `${(t / sc.max) * 100}%` }}>
+                  <span>{fmtAxis(t, metric)}</span>
+                </div>
               ))}
-              {xs.map((x, i) => {
-                const cx = PL + slot * i + slot / 2;
-                let acc = 0;
-                return (
-                  <g key={x} onMouseEnter={() => setHover(i)} onClick={() => setHover(i)}>
-                    <rect className={hover === i ? "rr-hit on" : "rr-hit"} x={PL + slot * i} y={PT} width={slot} height={ph} />
-                    {series.map((s) => {
-                      const v = grid[i]?.get(s.key) ?? 0;
-                      if (!v) return null;
-                      const y0 = y(acc);
-                      acc += v;
-                      const y1 = y(acc);
-                      return <rect key={s.key} x={cx - bw / 2} y={y1} width={bw} height={Math.max(0.5, y0 - y1)} fill={s.color} />;
-                    })}
-                    {i % every === 0 && <text className="rr-tick" x={cx} y={H - 6} textAnchor="middle">{tickLabel(x, bucket)}</text>}
-                  </g>
-                );
-              })}
-            </svg>
-            <div className="rr-hover small">
-              {hk === undefined || !hg ? (
-                <span className="muted">막대에 마우스를 올리면 그 구간의 구성이 보입니다</span>
-              ) : (
-                <>
-                  <b>{fullLabel(hk, bucket)}</b>
-                  <span>합계 {fmtVal(sums[hover ?? 0] ?? 0, metric)}</span>
-                  {series.map((s) => {
-                    const v = hg.get(s.key) ?? 0;
-                    return v ? <span key={s.key} className="rr-lg"><i style={{ background: s.color }} />{s.label} {fmtVal(v, metric)}</span> : null;
-                  })}
-                </>
+              <div className={hover === null ? "rc-cols" : "rc-cols hovering"}>
+                {xs.map((x, i) => {
+                  const h = (mv(sums[i]) / sc.max) * 100;
+                  const g = grid[i];
+                  return (
+                    <div key={x} className={hover === i ? "rc-col on" : "rc-col"} tabIndex={0}
+                      aria-label={`${tipTitle(x, bucket)} ${fmtVal(mv(sums[i]), metric)}`}
+                      onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)}>
+                      {h > 0 && (
+                        <div className="rc-stack" style={{ height: `${h}%` }}>
+                          {series.map((s) => {
+                            const v = mv(g?.get(s.key));
+                            return v ? <i key={s.key} style={{ flexGrow: v, background: s.color }} /> : null;
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              {hk !== undefined && hg && hs && (
+                <div className={`rc-tip${side}`} style={{ left: `${pos * 100}%` }} role="tooltip">
+                  <div className="rc-tip-h">{tipTitle(hk, bucket)}</div>
+                  {hs.n === 0 ? (
+                    <div className="rc-tip-empty">환불 없음</div>
+                  ) : (
+                    <>
+                      <div className="rc-tip-total"><b>{num(hs.n)}건</b><span>{won(hs.amt)}</span></div>
+                      <ul className="rc-tip-list">
+                        {series.map((s) => {
+                          const v = hg.get(s.key);
+                          if (!v) return null;
+                          return (
+                            <li key={s.key} className={s.key === LEFT ? "left" : undefined}>
+                              <i style={{ background: s.color }} />
+                              <span className="nm">{s.label}</span>
+                              <span className="vn">{num(v.n)}건</span>
+                              <span className="va">{won(v.amt)}</span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </>
+                  )}
+                </div>
               )}
+            </div>
+            <div className="rc-x">
+              {xs.map((x, i) => (
+                <span key={x} className={hover === i ? "on" : undefined}>{i % every === 0 || hover === i ? tick(x, bucket) : ""}</span>
+              ))}
             </div>
             <div className="rr-legend">
               {series.map((s) => (
@@ -244,14 +278,17 @@ export default function RefundSummary({ cells, range, filtered, onPick, onShowLe
             </div>
           </div>
           <div className="rr-comp">
-            <div className="muted small">{dim === "major" ? "대분류" : "카테고리"}별 구성 ({metric === "n" ? "건수" : "금액"})</div>
-            {comp.slice(0, 10).map((r) => (
-              <button key={r.key} type="button" className="rr-bar-row" onClick={() => pick(r.key)}>
-                <span className="rr-bar-name" title={r.label}>{r.label}</span>
-                <span className="rr-bar-track"><i style={{ width: `${r.share * 100}%`, background: r.color }} /></span>
-                <span className="rr-bar-val">{fmtVal(r.v, metric)}<small>{pct(r.v, chart.total)}</small></span>
-              </button>
-            ))}
+            <div className="rr-comp-h">{dim === "major" ? "대분류" : "카테고리"}별 구성 · {metric === "n" ? "건수" : "금액"}</div>
+            {comp.slice(0, 10).map((r) => {
+              const share = chart.total > 0 ? mv(r.v) / chart.total : 0;
+              return (
+                <button key={r.key} type="button" className={r.key === LEFT ? "rr-bar-row left" : "rr-bar-row"} onClick={() => pick(r.key)}>
+                  <span className="rr-bar-name" title={r.label}>{r.label}</span>
+                  <span className="rr-bar-track"><i style={{ width: `${share * 100}%`, background: r.color }} /></span>
+                  <span className="rr-bar-val">{fmtVal(mv(r.v), metric)}<small>{pct(mv(r.v), chart.total)}</small></span>
+                </button>
+              );
+            })}
             {comp.length > 10 && <div className="muted small">외 {comp.length - 10}개</div>}
           </div>
         </div>

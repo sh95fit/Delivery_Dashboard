@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import date
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.exc import IntegrityError
@@ -16,6 +16,7 @@ from app.database import get_dash_engine, get_engine
 from app.services import dash_db
 from app.services import revenue_facts_calc as calc
 from app.services import revenue_facts_service as rfs
+from app.services.day_aggregate import KST
 
 logger = logging.getLogger("refund_reason")
 
@@ -224,13 +225,15 @@ def groups(frm: date, to: date) -> dict:
     except Exception as exc:  # noqa: BLE001 - 채우기 실패해도 저장된 데이터로 보여줌
         logger.exception("환불 스냅샷 채우기 실패 %s~%s", frm, to)
         live, failed = [], [{"date": None, "error": str(exc)}]
-    rows = rfs.classified_refunds(frm, to)
+    raw, fresh = rfs.recent_refund_rows(frm, to)        # [P7-1f] 최근 10일은 원본
+    rows = rfs.classify_rows(raw)
     return {
         "items": calc.memo_groups(rows),
         "total": {"n": len(rows), "amount_vat": sum(int(r["amount_vat"] or 0) for r in rows)},
         "left": sum(1 for r in rows if r["kind"] in ("none", "multi")),
         "live": live, "failed": failed,
         "cells": calc.daily_cells(rows),  # [P7-1e] 집계 카드·차트
+        "fresh": fresh,                   # [P7-1f] 원본에서 바로 읽은 날짜
     }
 
 
@@ -261,7 +264,7 @@ def rows_of(frm: date, to: date, memo_norm: str) -> list[dict]:
     """한 메모 묶음의 환불 건 (건별 지정용) + 고객사·배송지 이름."""
     check_range(frm, to)
     key = calc.norm(memo_norm)
-    rows = [r for r in rfs.classified_refunds(frm, to) if calc.norm(r["memo"]) == key]
+    rows = [r for r in rfs.classify_rows(rfs.recent_refund_rows(frm, to)[0]) if calc.norm(r["memo"]) == key]
     nm = _names({r["address_id"] for r in rows if r.get("address_id")},
                 {r["account_id"] for r in rows if r.get("account_id")})
     for r in rows:
@@ -289,7 +292,7 @@ def preview(frm: date, to: date, add: dict | None, remove_id: int | None) -> dic
         raise ValueError("키워드를 찾을 수 없습니다")
     cats2, kws2 = calc.apply_keyword_change(cats, kws, add=add_row, remove_id=remove_id)
     memo_over, row_over = rfs.load_overrides()
-    return calc.change_impact(rfs.refund_fact_rows(frm, to), calc.build_taxonomy(cats, kws),
+    return calc.change_impact(rfs.recent_refund_rows(frm, to)[0], calc.build_taxonomy(cats, kws),
                               calc.build_taxonomy(cats2, kws2), memo_over, row_over)
 
 
@@ -380,12 +383,20 @@ def clear_memo_override(memo_norm: str, email: str) -> None:
         _apply(conn, "memo", key, None, r[0] if r else None, email)
 
 
+def _fresh_memo(detail_id: int) -> str:
+    """[P7-1f] 아직 저장 안 된 환불 건(오늘·어제 등) — 최근 FRESH_DAYS일 원본에서 메모를 찾는다."""
+    today = datetime.now(KST).date()
+    for r in rfs.fresh_refund_rows(today - timedelta(days=rfs.FRESH_DAYS - 1), today):
+        if int(r["detail_id"]) == detail_id:
+            return r["memo"]
+    raise ValueError("환불 건을 찾을 수 없습니다")
+
+
 def set_row_override(detail_id: int, category_id: int, email: str) -> None:
     hit = dash_db.rows("SELECT memo FROM fact_refund WHERE detail_id = :i LIMIT 1", {"i": int(detail_id)})
-    if not hit:
-        raise ValueError("환불 건을 찾을 수 없습니다 (아직 저장되지 않은 날짜일 수 있습니다)")
+    memo = hit[0]["memo"] if hit else _fresh_memo(int(detail_id))
     with get_dash_engine().begin() as conn:
-        _apply(conn, "row", str(int(detail_id)), int(category_id), hit[0]["memo"], email)
+        _apply(conn, "row", str(int(detail_id)), int(category_id), memo, email)
 
 
 def clear_row_override(detail_id: int, email: str) -> None:

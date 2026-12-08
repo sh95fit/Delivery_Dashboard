@@ -22,6 +22,7 @@ export interface GroupsResp {
   items: MemoGroup[]; total: { n: number; amount_vat: number }; left: number;
   live: string[]; failed: Array<{ date: string | null; error: string }>;
   cells?: RefundCell[]; // [P7-1e]
+  fresh?: string[]; // [P7-1f] 원본에서 바로 읽은 날짜 (최근 10일)
 }
 /** [P7-1e] 집계·차트용 — (배송일, 메모 묶음, 분류)별 합계 */
 export interface RefundCell {
