@@ -785,3 +785,36 @@ tr.wl-dirty td { background: #fffbeb; }
 .rr-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .rr-filter .input { width: auto; min-width: 160px; }
 .rr-filter .rr-q { flex: 1 1 240px; }
+
+/* [P7-1e] 환불 사유 — 집계 카드 · 누적 막대 · 구성 */
+.rr-stats { margin-bottom: 12px; }
+.rr-stat-btn { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.rr-stat-btn > span { display: block; }
+.rr-stat-btn:disabled { cursor: default; }
+.rr-stat-left { background: var(--warn-soft); border-color: #fde68a; }
+.rr-stat-left .stat-value { color: var(--warn); }
+.rr-stat-left:hover { border-color: var(--warn); }
+.rr-stat-ok .stat-value { color: var(--ok); }
+.rr-viz { display: grid; grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr); gap: 16px; align-items: start; }
+.rr-chart { display: block; width: 100%; height: auto; }
+.rr-grid { stroke: var(--line); stroke-width: 1; }
+.rr-tick { font-size: 11px; fill: var(--faint); }
+.rr-hit { fill: transparent; }
+.rr-hit.on { fill: #f1f5f9; }
+.rr-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; }
+.rr-lg { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--fs-sm); color: var(--text); cursor: pointer; }
+.rr-lg:disabled { cursor: default; color: var(--muted); }
+.rr-lg:hover:not(:disabled) { text-decoration: underline; }
+.rr-lg i { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+span.rr-lg { cursor: default; }
+.rr-hover { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; min-height: 22px; margin-top: 6px; }
+.rr-comp { display: flex; flex-direction: column; gap: 6px; }
+.rr-bar-row { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 2px 4px; border: 0; border-radius: var(--r-sm); background: none; font: inherit; font-size: var(--fs-sm); color: var(--text); text-align: left; cursor: pointer; }
+.rr-bar-row:hover { background: var(--line-soft); }
+.rr-bar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rr-bar-track { height: 8px; border-radius: 4px; background: var(--line-soft); overflow: hidden; }
+.rr-bar-track > i { display: block; height: 100%; border-radius: 4px; }
+.rr-bar-val { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rr-bar-val small { color: var(--faint); margin-left: 4px; }
+.rr-anchor { scroll-margin-top: 72px; }
+@media (max-width: 900px) { .rr-viz { grid-template-columns: minmax(0, 1fr); } }

@@ -23,6 +23,7 @@ import type {
 } from "@/api/refundReasons";
 import { errText } from "@/lib/form";
 import { kstDateTime, num, won } from "@/lib/format";
+import RefundSummary from "./RefundSummary"; // [P7-1e]
 
 type Range = { from: string; to: string };
 type Tab = "groups" | "tax" | "over" | "major";
@@ -178,6 +179,11 @@ function GroupsTab({ range, cats, majors, canEdit }: { range: Range; cats: RrCat
   const done = shown.filter((g) => !isLeft(g.kind));
   const anyLeft = items.some((g) => isLeft(g.kind));
   const sumN = (gs: MemoGroup[]) => gs.reduce((s, g) => s + g.n, 0);
+  // [P7-1e] 집계·차트 = 메모 정리 필터와 같은 범위 (보이는 메모 묶음의 건만)
+  const cells = useMemo(() => {
+    const keys = new Set(shown.map((g) => g.memo_norm));
+    return (data?.cells ?? []).filter((c) => keys.has(c.memo_norm));
+  }, [data, shown]);
   const memoCell = (g: MemoGroup) => (
     <td className="rr-memo">
       {g.examples.length ? g.examples.join(" / ") : <span className="muted">(빈 메모)</span>}
@@ -212,6 +218,12 @@ function GroupsTab({ range, cats, majors, canEdit }: { range: Range; cats: RrCat
         </div>
         <div className="muted small mt">카테고리 필터는 복수사유의 후보 카테고리도 포함합니다. 미분류는 대분류·카테고리 필터를 걸면 빠집니다(검색으로는 찾을 수 있음).</div>
       </Panel>
+      {data && (
+        <RefundSummary cells={cells} range={range} filtered={filtered}
+          onPick={(dim, name) => setF((p) => (dim === "major" ? { ...p, major: name, cat: "" } : { ...p, major: "", cat: name }))}
+          onShowLeft={() => document.getElementById("rr-left")?.scrollIntoView({ behavior: "smooth", block: "start" })} />
+      )}
+      <div id="rr-left" className="rr-anchor" />{/* [P7-1e] 정리 필요 카드 → 여기로 이동 */}
       <Panel
         title={data ? `정리 필요 ${num(sumN(left))}건${filtered ? " · 필터 적용" : ""}` : "정리 필요"}
         desc="키워드로 카테고리를 정하지 못한 환불입니다 (미분류 = 맞는 키워드 없음, 복수사유 = 2개 이상 해당). 지정하면 같은 메모는 앞으로도 그 카테고리로 분류됩니다."

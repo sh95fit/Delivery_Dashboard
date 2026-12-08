@@ -230,6 +230,7 @@ def groups(frm: date, to: date) -> dict:
         "total": {"n": len(rows), "amount_vat": sum(int(r["amount_vat"] or 0) for r in rows)},
         "left": sum(1 for r in rows if r["kind"] in ("none", "multi")),
         "live": live, "failed": failed,
+        "cells": calc.daily_cells(rows),  # [P7-1e] 집계 카드·차트
     }
 
 

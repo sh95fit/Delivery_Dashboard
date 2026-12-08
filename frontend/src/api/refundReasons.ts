@@ -21,6 +21,12 @@ export interface MemoGroup {
 export interface GroupsResp {
   items: MemoGroup[]; total: { n: number; amount_vat: number }; left: number;
   live: string[]; failed: Array<{ date: string | null; error: string }>;
+  cells?: RefundCell[]; // [P7-1e]
+}
+/** [P7-1e] 집계·차트용 — (배송일, 메모 묶음, 분류)별 합계 */
+export interface RefundCell {
+  date: string; memo_norm: string; category: string; major: string | null; kind: ClassKind;
+  n: number; qty: number; amount_vat: number;
 }
 export interface RefundRow {
   work_date: string; detail_id: number; order_id: number; product_id: number; qty: number; amount_vat: number;

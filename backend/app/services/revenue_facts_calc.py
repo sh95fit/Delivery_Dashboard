@@ -191,6 +191,23 @@ def memo_groups(rows) -> list[dict]:
     return sorted(g.values(), key=lambda b: (order.get(b["kind"], 2), -b["n"]))
 
 
+def daily_cells(rows) -> list[dict]:
+    """[P7-1e] 집계 카드·차트용 — (배송일, 메모 묶음, 분류)별 합계. 화면이 필터·대분류/카테고리·일/주/월로 다시 묶는다."""
+    g: dict[tuple, dict] = {}
+    for r in rows:
+        d = r["work_date"]
+        day = d.isoformat() if hasattr(d, "isoformat") else str(d)
+        key = (day, norm(r.get("memo")), r["category"], r["major"], r["kind"])
+        b = g.get(key)
+        if b is None:
+            b = g[key] = {"date": day, "memo_norm": key[1], "category": r["category"], "major": r["major"],
+                          "kind": r["kind"], "n": 0, "qty": 0, "amount_vat": 0}
+        b["n"] += 1
+        b["qty"] += int(r.get("qty") or 0)
+        b["amount_vat"] += int(r.get("amount_vat") or 0)
+    return sorted(g.values(), key=lambda b: (b["date"], b["memo_norm"], b["category"]))
+
+
 _COMP = (("할인", "할인"), ("보상", "식사보상"), ("전액환불", "전액환불"), ("반품", "반품"), ("차감", "차감"))
 _INCIDENT = re.compile(r"^\s*(\d{1,2}/\d{1,2}|\d{1,2}일)")
 
