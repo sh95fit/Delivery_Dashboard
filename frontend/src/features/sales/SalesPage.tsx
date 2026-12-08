@@ -31,6 +31,12 @@ const DIMS: Array<[SalesDim, string]> = [["weekday", "요일"], ["lineup", "라�
 const DIM_COL: Record<SalesDim, string> = { weekday: "요일", lineup: "라인업", manager: "노선(매니저)", region: "권역", account: "고객사" };
 const CMPS: Array<[Cmp, string]> = [["prev", "이전 기간"], ["yoy", "전년 동기"], ["none", "비교 안 함"]];
 const PAGE_ROWS = 20;
+// [P7-2a-1] 기준 안내 (마우스 오버)
+const CMP_HELP = "날짜 기준 비교 (영업일 수가 다를 수 있어 영업일 평균으로 비교 권장)\n"
+  + "이전 기간 — 일: 전날 · 주: 지난주 · 월: 전월 같은 날짜 구간 · 직접 기간: 바로 앞 같은 길이 · 연: 1년 전\n"
+  + "전년 동기 — 1년 전 같은 날짜";
+const EST_HELP = "배송 기록(delivery)이 아직 없는 영업일 — 주문 기준 수치 (마감 전이면 앱 미전환 선택 포함).\n"
+  + "지난 날짜에 표시되면 그날 배송 기록 누락 확인 필요";
 
 const pct = (a: number, b: number) => (b ? `${(Math.round((a / b) * 1000) / 10).toFixed(1)}%` : "-");
 const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
@@ -235,7 +241,7 @@ export default function SalesPage() {
               <button key={k} type="button" className={meal === k ? "on" : undefined} onClick={() => { setMeal(k); setPage(0); }}>{l}</button>
             ))}
           </div>
-          <label className="sl-lbl">비교
+          <label className="sl-lbl" title={CMP_HELP}>비교
             <select className="input" value={cmp} onChange={(e) => setCmp(e.target.value as Cmp)}>
               {CMPS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
             </select>
@@ -244,10 +250,25 @@ export default function SalesPage() {
         {ov && (
           <div className="sl-meta">
             <span>금액 부가세 제외 · 배송일 기준</span>
-            {ov.compare && <span>비교 {ov.compare.from} ~ {ov.compare.to}</span>}
+            {ov.compare && (
+              <span title={CMP_HELP}>비교({CMPS.find(([k]) => k === cmp)?.[1]}) {ov.compare.from} ~ {ov.compare.to}</span>
+            )}
+            {(ov.compare?.pending?.length ?? 0) > 0 && (
+              <>
+                <Chip tone="caution" title={(ov.compare?.pending ?? []).join(", ")}>
+                  비교 기간 저장 안 된 {ov.compare?.pending?.length}일 제외됨 (비교값이 작게 보일 수 있음)
+                </Chip>
+                {ov.meta.pending.length === 0 && <Button size="sm" onClick={again} disabled={busy}>이어서 채우기</Button>}
+              </>
+            )}
+            {(ov.compare?.failed?.length ?? 0) > 0 && (
+              <Chip tone="danger" title={(ov.compare?.failed ?? []).map((f) => `${f.date ?? "-"}: ${f.error}`).join("\n")}>
+                비교 기간 집계 실패 {ov.compare?.failed?.length}건
+              </Chip>
+            )}
             {ov.meta.live.length > 0 && <span>실시간 {ov.meta.live.map(md).join("·")}</span>}
             {ov.meta.estimated.length > 0 && (
-              <Chip tone="warn" title="배송 결과가 아직 없어 주문 기준 예상치">예상치 {ov.meta.estimated.map(md).join(", ")}</Chip>
+              <Chip tone="warn" title={EST_HELP}>예상치 {ov.meta.estimated.map(md).join(", ")}</Chip>
             )}
             {ov.meta.pending.length > 0 && (
               <>

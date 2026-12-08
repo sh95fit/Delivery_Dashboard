@@ -18,7 +18,7 @@ export interface SalesTotals {
 export interface SalesBucket extends SalesTotals { key: string; start: string; end: string }
 export interface Overview {
   meta: SalesMeta; gran: SalesGran; meal: SalesMeal; totals: SalesTotals; series: SalesBucket[];
-  compare?: { from: string; to: string; totals: SalesTotals };
+  compare?: { from: string; to: string; totals: SalesTotals; pending?: string[]; failed?: SalesMeta["failed"] }; // [P7-2a-1]
 }
 export interface DimRow extends Partial<SalesTotals> {
   key: string; label: string | null; share: number;

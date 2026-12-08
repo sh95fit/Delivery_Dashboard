@@ -865,3 +865,11 @@ tr.wl-dirty td { background: #fffbeb; }
 .sl-tools { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .sl-tools .input { max-width: 260px; }
 .rc-tip-list li.em .nm, .rc-tip-list li.em .vn { font-weight: 700; color: var(--text); }
+
+/* [P7-2a-1] 툴팁 — 열 너비 = 내용 (항목명 잘림·값 줄바꿈 방지) */
+.rc-tip { width: max-content; min-width: 200px; max-width: min(380px, 90vw); }
+.rc-tip-list { grid-template-columns: 8px max-content max-content max-content; column-gap: 10px; row-gap: 5px; align-items: center; }
+.rc-tip-list li { display: contents; }
+.rc-tip-list .nm { overflow: visible; white-space: nowrap; color: var(--muted); }
+.rc-tip-list .vn, .rc-tip-list .va, .rc-tip-total b, .rc-tip-total span { white-space: nowrap; }
+.rc-tip-list .va { font-size: var(--fs-xs); }

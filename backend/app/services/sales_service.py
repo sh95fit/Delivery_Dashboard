@@ -123,7 +123,8 @@ def overview(frm: date, to: date, gran: str = "day", meal: str = "all",
         prev = load(cmp_from, cmp_to, now)
         p_open = calendar_service.open_checker(prev["frm"], prev["to"])
         out["compare"] = {"from": prev["frm"].isoformat(), "to": prev["to"].isoformat(),
-                          "totals": calc.totals(calc.pick_meal(prev["stops"], meal), prev["frm"], prev["to"], p_open)}
+                          "totals": calc.totals(calc.pick_meal(prev["stops"], meal), prev["frm"], prev["to"], p_open),
+                          "pending": prev["pending"], "failed": prev["failed"]}      # [P7-2a-1]
     return out
 
 
@@ -147,7 +148,8 @@ def breakdown(frm: date, to: date, dim: str, meal: str = "all",
     if cmp_from and cmp_to:
         prev = load(cmp_from, cmp_to, now)
         rows = calc.with_compare(rows, _dim_rows(prev, dim, meal))
-        out["compare"] = {"from": prev["frm"].isoformat(), "to": prev["to"].isoformat()}
+        out["compare"] = {"from": prev["frm"].isoformat(), "to": prev["to"].isoformat(),
+                          "pending": prev["pending"], "failed": prev["failed"]}      # [P7-2a-1]
     if dim == "account":
         names = _account_names(int(r["key"]) for r in rows if r["key"] != "none")
         for r in rows:
