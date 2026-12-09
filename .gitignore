@@ -27,4 +27,8 @@ rclone.conf
 # Frontend TypeScript/Vite generated files
 *.tsbuildinfo
 frontend/vite.config.js
-frontend/vite.config.d.ts/*_patch.py
+frontend/vite.config.d.ts
+
+# 패치 스크립트 (레포에 올리지 않음)
+*_patch.py
+
