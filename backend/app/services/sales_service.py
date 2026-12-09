@@ -6,8 +6,11 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
+import threading
+import time
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import bindparam, text
@@ -24,6 +27,25 @@ from app.services.day_aggregate import KST
 logger = logging.getLogger("sales")
 
 FILL_LIMIT = 40
+
+LIVE_TTL = 60   # [P7-2b-5a] 오늘·어제 실시간 계산 재사용(초) — 추이·기준별·영향 내역이 같은 계산을 반복하던 것
+_live_cache: dict = {}
+_live_lock = threading.Lock()
+
+
+def _cached(key, fn):
+    """같은 key는 LIVE_TTL초 동안 재사용. 깊은 복사로 돌려줌(호출 쪽이 값을 바꿔도 캐시 안전). 예외는 저장 안 함."""
+    with _live_lock:
+        hit = _live_cache.get(key)
+        if hit and time.monotonic() - hit[0] < LIVE_TTL:
+            return copy.deepcopy(hit[1])
+    val = fn()
+    with _live_lock:
+        now = time.monotonic()
+        for k in [k for k, v in _live_cache.items() if now - v[0] >= LIVE_TTL]:
+            _live_cache.pop(k, None)
+        _live_cache[key] = (now, val)
+    return copy.deepcopy(val)
 
 SQL_STOPS = """
 SELECT work_date, stop_key, meal, manager_id, manager_name, address_id, account_id, address_name, sido, gu,
@@ -88,7 +110,7 @@ def load(frm: date, to: date, now: datetime | None = None, refunds: bool = False
     refs = [r for r in rfs.refund_fact_rows(frm, to) if r["work_date"] not in live_set] if refunds else []
     for d in live_days:
         try:
-            f = rfs.live_day(d, now)
+            f = _cached(("day", d), lambda d=d: rfs.live_day(d, now))
         except Exception as exc:  # noqa: BLE001
             logger.exception("실시간 매출 집계 실패 %s", d)
             failed.append({"date": d.isoformat(), "error": str(exc)})
@@ -119,7 +141,7 @@ def _with_lines(frm: date, to: date, stops: list, days: list, live_days: list, f
         return stops, []
     if live_days:
         try:
-            live, _ = _live_lines(live_days)
+            live, _ = _cached(("lines", tuple(live_days)), lambda: _live_lines(live_days))
             stop_lines += live
             prod += live
         except Exception as exc:  # noqa: BLE001
@@ -293,7 +315,7 @@ def _load_lines(frm: date, to: date, now: datetime) -> dict:
     chk = {k: int(v or 0) for k, v in chk.items()}
     live_days = [d for d in calc.days_of(frm, to) if d >= live_from]
     try:
-        live, diffs = _live_lines(live_days)
+        live, diffs = _cached(("lines", tuple(live_days)), lambda: _live_lines(live_days))
     except Exception as exc:  # noqa: BLE001
         logger.exception("실시간 상품 행 계산 실패")
         live, diffs = [], []
