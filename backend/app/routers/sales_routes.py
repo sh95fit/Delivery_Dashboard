@@ -45,18 +45,3 @@ def get_impact_rows(kind: str = Query(...),
                     offset: int = Query(0), limit: int = Query(50), _: str = Depends(require_admin)):
     return guard(svc.impact_rows, from_date, to_date, kind, meal, account_id, offset, limit,
                  fail="매출 영향 행 조회 실패")
-
-
-@router.get("/impact")      # [P7-2b-3] 매출 영향 내역 · 상품별 매출 (전 상품)
-def get_impact(from_date: date_type = Query(..., alias="from"), to_date: date_type = Query(..., alias="to"),
-               meal: str = Query("all"), gran: str = Query("month"), _: str = Depends(require_admin)):
-    return guard(svc.impact, from_date, to_date, meal, gran, fail="매출 영향 내역 조회 실패")
-
-
-@router.get("/impact/rows")
-def get_impact_rows(kind: str = Query(...),
-                    from_date: date_type = Query(..., alias="from"), to_date: date_type = Query(..., alias="to"),
-                    meal: str = Query("all"), account_id: int | None = Query(None),
-                    offset: int = Query(0), limit: int = Query(50), _: str = Depends(require_admin)):
-    return guard(svc.impact_rows, from_date, to_date, kind, meal, account_id, offset, limit,
-                 fail="매출 영향 행 조회 실패")
