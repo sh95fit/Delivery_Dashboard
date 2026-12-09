@@ -892,6 +892,7 @@ tr.wl-dirty td { background: #fffbeb; }
 .seg > button.seg-btn.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
 /* [P7-3a-3] 지도 식사 탭: 다른 섹션처럼 오른쪽 · 작은 탭(MealSeg) */
 .meal-tabs { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-/* [P7-3a-3] 지도 식사 탭: 다른 섹션처럼 오른쪽 · 작은 탭(MealSeg) */
-.meal-tabs { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .meal-tabs > .seg { margin-left: 0; }
+
+/* [P7-2b-4] 표 안 색 점 */
+.rr-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }

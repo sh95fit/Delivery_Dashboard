@@ -36,3 +36,42 @@ const qs = (o: Record<string, string | undefined>) =>
 
 export const getOverview = (q: SalesQuery & { gran: SalesGran }) => http<Overview>(`/api/sales/overview?${qs(q)}`);
 export const getBreakdown = (q: SalesQuery & { dim: SalesDim }) => http<Breakdown>(`/api/sales/breakdown?${qs(q)}`);
+
+// [P7-2b-4] 매출 영향 내역 · 상품별 (판매된 모든 상품) — /sales/impact
+export type PriceKind = "no_base" | "base" | "contract_free" | "contract_disc" | "contract_up" | "free"
+  | "rule" | "prev_contract" | "special" | "adjust";
+export interface ImpactKind {
+  key: PriceKind; label: string; n: number; qty: number; amount_ex: number; impact_ex: number; impact_vat: number; qty_share: number;
+}
+export interface ImpactProduct {
+  key: string; group: "lineup" | "other"; label: string; product_ids: number[]; meal: "lunch" | "dinner" | "mix";
+  qty: number; sales_ex: number; refund_ex: number; cancel_ex: number; impact_ex: number; net_ex: number; share: number;
+}
+export interface ImpactAccount {
+  account_id: number | null; account_name: string | null; qty: number; amount_ex: number; impact_ex: number;
+  base_ex: number; kinds: Record<string, number>;
+}
+export interface Impact {
+  meta: { from: string; to: string; live: string[]; pending: string[]; failed: SalesMeta["failed"] };
+  meal: SalesMeal; gran: SalesGran;
+  waterfall: {
+    steps: Array<{ key: string; label: string; value: number; total: boolean }>;
+    base_sales: number; impact: number; gross: number; refund: number; cancel: number; net: number; internal_net: number;
+  };
+  kinds: ImpactKind[]; products: ImpactProduct[]; accounts: { count: number; rows: ImpactAccount[] };
+  series: Array<{ key: string; kinds: Record<string, number>; total: number }>;
+  order_check: { days: number; bad: number; missing: number; diff: number };
+}
+export interface ImpactRow {
+  work_date: string; detail_id: number; order_id: number; account_id: number | null; account_name: string | null;
+  address_id: number | null; street_address: string | null; product_id: number; product_name: string | null;
+  meal: string; kind: PriceKind; qty: number; price: number; base_price: number | null;
+  amount_vat: number; impact_vat: number; impact_ex: number;
+}
+export interface ImpactRows {
+  kind: PriceKind; label: string; total: number; offset: number; limit: number; saved_to: string; rows: ImpactRow[];
+}
+export const getImpact = (q: { from: string; to: string; meal: SalesMeal; gran: SalesGran }) =>
+  http<Impact>(`/api/sales/impact?${qs(q)}`);
+export const getImpactRows = (q: { from: string; to: string; meal: SalesMeal; kind: PriceKind; offset: number; limit: number }) =>
+  http<ImpactRows>(`/api/sales/impact/rows?${qs({ ...q, offset: String(q.offset), limit: String(q.limit) })}`);

@@ -14,6 +14,7 @@ import BarChart, { ChartTip } from "@/components/ui/BarChart";
 import type { BarItem, TipRow } from "@/components/ui/BarChart";
 import PeriodPicker, { addDays, daysOf, thisMonth } from "@/components/ui/PeriodPicker";
 import type { Period } from "@/components/ui/PeriodPicker";
+import SalesImpact from "./SalesImpact";      // [P7-2b-4]
 import * as api from "@/api/sales";
 import type { Breakdown, DimRow, Overview, SalesBucket, SalesDim, SalesGran, SalesMeal } from "@/api/sales";
 import { errText } from "@/lib/form";
@@ -393,6 +394,9 @@ export default function SalesPage() {
               </div>
             )}
           </Panel>
+
+          {/* [P7-2b-4] 매출 영향 내역 · 상품별 (추이·기준별 조회가 끝난 뒤 불러옴) */}
+          <SalesImpact from={period.from} to={period.to} meal={meal} gran={gran} ready={!busy && !bdBusy && Boolean(ov)} />
         </>
       )}
     </PageLayout>
