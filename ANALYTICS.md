@@ -13,12 +13,14 @@
 | P8-a | 매출·비용 분석 그리드 + 물류비 화면 보강 | `/finance/grid` · `analysis` / `logistics` |
 | P8-b | 매출·비용 분석 지도 | `analysis` |
 | P9 | 시뮬레이션 | `/tools/simulation` · `simulation` |
+| P10 | 고객사 관리(LTV·이탈·신규) — 최후순위 | `/sales/customers` · `customers` |
 | 보류 | 포장 그룹(담당자 출발 시간) | P2 |
 
 ## 2. 데이터 원천과 기준
 - 매출: 부가세 제외(÷1.1), 순매출 = 총매출 − 환불. **환불은 배송일(orders.delivery_date) 기준**으로 집계
   (환불 등록은 배송 당일 74%, 최대 +8일, 배송 전 등록 13건 — 2026-08~12 조회)
 - 비용: `cost_view`의 `COST_KEYS` 그대로. 정규직 월급·차량비·유류비는 영업일로 균등 배분(`split_over`)
+  → **비용 신뢰 시작일 2026-09-01** (이전은 '비용 미확정', 과거 입력 후 `cost_facts_service --force`로 앞당김. 계획은 ROADMAP.md)
 - 경로: `route_legs` 2026-08-03부터. 그 이전·누락일은 시간 비중 배분 불가 → 식수 비중 대체 (2026-10-17은 수집 누락 → backfill로 채움. 누락 확인 명령은 ANALYTICS_PLAN.md 부록)
 - 영업일: 월~토, 일요일·공휴일 휴무, 대체공휴일 영업, 예외는 `business_day_overrides`
   → **실제로 쉰 날은 반드시 휴무 지정** (안 하면 비용이 매출 0인 날로 배분됨)
@@ -29,7 +31,8 @@
 |---|---|---|
 | `fact_stop_day` | 날짜 × 배송 건 | 식사, 매니저, address_id, 고객사, 시도·구, 좌표, 식수, 총매출·환불·순매출, 직원식, 취소 손실, 라인업 수량(JSON), 들어온 구간 거리·시간, 완료 시각 |
 | `fact_refund` | 환불 행(order-details.is_refund=1) | 배송일, order_id, 고객사, address_id, 매니저, 식사, product_id, 수량, 금액(부가세 제외), memo 원문 |
-| `fact_cost_day` | 날짜 × 계정 | `COST_KEYS` 항목별 비용, 식사별 배분 비용, 배분 근거(time/meals) |
+| `fact_cost_day` | 날짜 × 계정 (P8-0a, 월 단위 저장) | `COST_KEYS` 항목별 비용, 참고 칸, cost_view 매출(참고) |
+| `fact_cost_stop` | 날짜 × 배송 건 + 계정별 미배분 (P8-0b) | 배분된 `COST_KEYS`, 운전·정차 시간, 배분 근거(time/meals/equal/none) |
 
 - 저장: 매일 밤 최근 35일 재저장(`day_cache.ARCHIVE_DAYS`와 동일). 오늘·어제는 저장하지 않고 실시간 계산
 - `day_cache.VERSION`을 올리면 전체 재저장. 화면에 "다시 집계" 버튼
