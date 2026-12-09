@@ -360,15 +360,8 @@ export default function DashboardPage() {
 
       {/* [D2-c4] 전체 / 중식 / 석식 탭 (석식이 있는 날만) · [D2-c5] 세그먼트 탭 모양 */}
       {!error && mealCount.dinner > 0 && (
-        <div className="meal-tabs">
-          <div className="seg" role="tablist" aria-label="식사 구분">
-            {MEAL_TABS.map(([k, label]) => (
-              <button key={k} type="button" role="tab" aria-selected={meal === k}
-                className={`seg-btn seg-${k}${meal === k ? " on" : ""}`} onClick={() => setMeal(k)}>
-                {label}<span className="seg-n">{num(mealCount[k])}</span>
-              </button>
-            ))}
-          </div>
+        <div className="meal-tabs">{/* [P7-3a-3] 다른 섹션과 같은 작은 탭 · 오른쪽 */}
+          <MealSeg value={meal} onChange={setMeal} counts={mealCount} label="식사 구분" />
           <span className="muted small">지도·남은 경로·관제에 적용 · 중식·석식 노선은 각각 출발지에서 시작</span>
         </div>
       )}

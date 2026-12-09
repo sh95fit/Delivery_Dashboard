@@ -890,4 +890,8 @@ tr.wl-dirty td { background: #fffbeb; }
 .seg > button.seg-btn { height: 34px; padding: 0 16px; border-radius: 8px; background: none; color: var(--muted); font-size: var(--fs); font-weight: 600; }
 .seg > button.seg-btn:hover:not(.on) { color: var(--text); background: rgba(255, 255, 255, .6); }
 .seg > button.seg-btn.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
+/* [P7-3a-3] 지도 식사 탭: 다른 섹션처럼 오른쪽 · 작은 탭(MealSeg) */
+.meal-tabs { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+/* [P7-3a-3] 지도 식사 탭: 다른 섹션처럼 오른쪽 · 작은 탭(MealSeg) */
+.meal-tabs { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .meal-tabs > .seg { margin-left: 0; }
