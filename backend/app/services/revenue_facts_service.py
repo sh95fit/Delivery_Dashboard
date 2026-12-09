@@ -19,6 +19,8 @@ from sqlalchemy import bindparam, text
 from app.database import get_dash_engine, get_engine
 from app.services import dash_db, day_aggregate, day_cache
 from app.services import revenue_facts_calc as calc
+from app.services import price_kind as pk            # [P7-2b-2]
+from app.services import sale_line_calc as slc
 from app.services.day_aggregate import KST, QUERY_IDS
 
 logger = logging.getLogger("revenue_facts")
@@ -98,16 +100,18 @@ def build_facts(d: date, now: datetime) -> tuple[dict, list[dict], list[dict]]:
     return agg, calc.stop_rows(agg, meta), calc.refund_rows(raw, day_aggregate.internal_targets())
 
 
-def save_day(d: date, now: datetime | None = None) -> dict:
+def save_day(d: date, now: datetime | None = None, ctx: dict | None = None) -> dict:
     """하루 스냅샷을 통째로 다시 저장 (지우고 넣기, 한 트랜잭션)."""
     now = now or datetime.now(KST)
     agg, stops, refunds = build_facts(d, now)
     t = agg["totals"]
     diff = calc.refund_diff(refunds, t)
+    lines, lines_diff = build_lines(d, ctx or price_ctx(log=False))     # [P7-2b-2] 판매된 모든 상품 행
 
     with get_dash_engine().begin() as conn:
         conn.execute(text("DELETE FROM fact_stop_day WHERE work_date = :d"), {"d": d})
         conn.execute(text("DELETE FROM fact_refund WHERE work_date = :d"), {"d": d})
+        conn.execute(text("DELETE FROM fact_sale_line WHERE work_date = :d"), {"d": d})
         conn.execute(text(SQL_UPSERT_DAY), {
             "d": d, "mode": agg["mode"], "ver": day_cache.VERSION,
             "stops": int(t.get("stops") or 0), "meals": int(t.get("meals") or 0),
@@ -122,10 +126,14 @@ def save_day(d: date, now: datetime | None = None) -> dict:
                 {**s, "d": d, "lineups": json.dumps(s["lineups"], ensure_ascii=False, default=str)} for s in stops])
         if refunds:
             conn.execute(text(SQL_INS_REFUND), [{**r, "d": d} for r in refunds])
+        if lines:
+            conn.execute(text(SQL_INS_LINE), [{**r, "d": d} for r in lines])
+        conn.execute(text("UPDATE fact_day SET lines_diff = :x WHERE work_date = :d"), {"x": lines_diff, "d": d})
 
     if not calc.diff_ok(diff, len(refunds)):
         logger.warning("환불 합계 차이 %s: %s원 (행 %s개)", d, diff, len(refunds))
-    return {"date": d.isoformat(), "mode": agg["mode"], "stops": len(stops), "refunds": len(refunds), "refund_diff": diff}
+    return {"date": d.isoformat(), "mode": agg["mode"], "stops": len(stops), "refunds": len(refunds), "refund_diff": diff,
+            "lines": len(lines), "lines_diff": lines_diff}
 
 
 def live_day(d: date, now: datetime | None = None) -> dict:
@@ -166,10 +174,11 @@ def ensure_range(frm: date, to: date, now: datetime | None = None, force: bool =
         need = need[-limit:]
 
     saved, failed = [], []
+    ctx = price_ctx() if need else None     # [P7-2b-2] 계약·가격 규칙 1번만 읽음 + 계약 단가 변경 기록
 
     def run(d: date):
         try:
-            return d, save_day(d, now), None
+            return d, save_day(d, now, ctx), None
         except Exception as exc:  # noqa: BLE001 - 하루 실패가 나머지를 막지 않게
             logger.exception("스냅샷 저장 실패 %s", d)
             return d, None, str(exc)
@@ -178,6 +187,89 @@ def ensure_range(frm: date, to: date, now: datetime | None = None, force: bool =
         for d, res, err in ex.map(run, need):
             (saved.append(res) if res else failed.append({"date": d.isoformat(), "error": err}))
     return {"saved": saved, "failed": failed, "live": live, "pending": pending}
+
+
+# ---------------------------------------------------------------- [P7-2b-2] 판매된 모든 상품 행 + 가격 유형
+# 라인업 외 상품(곱빼기·프레시밀 v1/v2·액티비아·기타)까지. 판매 − 환불 합계 = orders.total_amount (13개월 검증)
+SQL_SALE_LINES = """
+SELECT od.id AS detail_id, o.id AS order_id, o.account_id, o.address_id, o.delivery_id, o.source,
+       o.meal_type AS order_meal, od.product_id, p.name AS product_name, p.price AS base_price,
+       od.is_refund, od.price, od.quantity AS qty, od.total_amount AS amount
+FROM orders o
+JOIN `order-details` od ON od.order_id = o.id AND od.deleted_at IS NULL
+LEFT JOIN products p ON p.id = od.product_id
+WHERE o.delivery_date = :d
+  AND o.deleted_at IS NULL
+"""
+SQL_DELIVERY_MEAL = "SELECT id, meal_type, status FROM delivery WHERE date = :d AND deleted_at IS NULL"
+SQL_ORDER_TOTAL = "SELECT COALESCE(SUM(total_amount), 0) FROM orders WHERE delivery_date = :d AND deleted_at IS NULL"
+SQL_POLICIES = "SELECT id, account_id, product_id, price, block, updated_at FROM account_product_policy"
+SQL_REPEAT = """
+SELECT COUNT(*)
+FROM orders o
+JOIN `order-details` od ON od.order_id = o.id AND od.deleted_at IS NULL AND od.is_refund = 0
+WHERE o.deleted_at IS NULL AND o.account_id = :a AND od.product_id IN :pids
+  AND od.price = :p AND o.delivery_date < :upd
+"""
+SQL_RULES = "SELECT id, name, mode, value, product_ids, sort, active FROM price_rules ORDER BY sort, id"
+SQL_POLICY_LAST = """
+SELECT DISTINCT ON (policy_id) policy_id, account_id, product_id, price, block, change
+FROM policy_price_log ORDER BY policy_id, id DESC
+"""
+SQL_POLICY_LOG = """
+INSERT INTO policy_price_log (policy_id, account_id, product_id, price, block, change, src_updated_at)
+VALUES (:policy_id, :account_id, :product_id, :price, :block, :change, :src_updated_at)
+"""
+SQL_INS_LINE = """
+INSERT INTO fact_sale_line (work_date, detail_id, order_id, account_id, address_id, delivery_id, source,
+    product_id, product_name, lineup, meal, route_meal, is_refund, is_internal, cancelled,
+    qty, price, base_price, kind, rule_id, amount_vat, amount_ex, impact_vat, impact_ex)
+VALUES (:d, :detail_id, :order_id, :account_id, :address_id, :delivery_id, :source,
+    :product_id, :product_name, :lineup, :meal, :route_meal, :is_refund, :is_internal, :cancelled,
+    :qty, :price, :base_price, :kind, :rule_id, :amount_vat, :amount_ex, :impact_vat, :impact_ex)
+"""
+
+
+def record_policy_changes(pol_rows: list[dict]) -> int:
+    """계약 단가 현재값을 마지막 기록과 비교해 바뀐 것만 남긴다 (운영 DB에 이력 표가 없음)."""
+    last = {int(r["policy_id"]): r for r in dash_db.rows(SQL_POLICY_LAST)}
+    ins = slc.policy_changes(pol_rows, last)
+    if ins:
+        with get_dash_engine().begin() as conn:
+            conn.execute(text(SQL_POLICY_LOG), ins)
+    return len(ins)
+
+
+def price_ctx(log: bool = True) -> dict:
+    """가격 유형 판정 재료 (계약 단가 · 가격 규칙). log=True면 계약 단가 변경도 기록."""
+    with get_engine().connect() as conn:
+        pol_rows = [dict(r) for r in conn.execute(text(SQL_POLICIES)).mappings()]
+    if log:
+        try:
+            record_policy_changes(pol_rows)
+        except Exception:  # noqa: BLE001 - 기록 실패가 저장을 막지 않게
+            logger.exception("계약 단가 변경 기록 실패")
+    return {"policies": slc.policy_map(pol_rows), "rules": dash_db.rows(SQL_RULES)}
+
+
+def build_lines(d: date, ctx: dict, targets: dict | None = None) -> tuple[list[dict], int]:
+    """하루 전 상품 행 + 가격 유형. 반환 = (행, 상품 행 합계 − 주문 합계). 운영 DB SELECT만."""
+    targets = targets if targets is not None else day_aggregate.internal_targets()
+    with get_engine().connect() as conn:
+        raw = [dict(r) for r in conn.execute(text(SQL_SALE_LINES), {"d": d}).mappings()]
+        dmap = {str(r["id"]): r for r in conn.execute(text(SQL_DELIVERY_MEAL), {"d": d}).mappings()}
+        order_total = int(conn.execute(text(SQL_ORDER_TOTAL), {"d": d}).scalar() or 0)
+        for r in raw:
+            dv = dmap.get(str(r["delivery_id"])) if r.get("delivery_id") is not None else None
+            r["delivery_meal"] = dv["meal_type"] if dv else None
+            r["delivery_status"] = dv["status"] if dv else None
+        repeats = {}
+        for acc, pid, price, upd in slc.repeat_keys(raw, d, ctx["policies"], ctx["rules"]):
+            repeats[(acc, pid, price)] = int(conn.execute(
+                text(SQL_REPEAT).bindparams(bindparam("pids", expanding=True)),
+                {"a": acc, "pids": list(pk.policy_ids(pid)), "p": price, "upd": upd}).scalar() or 0)
+    lines = slc.build_lines(raw, d, ctx["policies"], ctx["rules"], targets, repeats)
+    return lines, slc.lines_total(lines) - order_total
 
 
 # ---------------------------------------------------------------- [P7-0b] 환불 사유
@@ -277,6 +369,7 @@ if __name__ == "__main__":
     bad = [s for s in res["saved"] if not calc.diff_ok(s["refund_diff"], s["refunds"])]
     print(f"저장 {len(res['saved'])}일 / 실패 {len(res['failed'])}일 / 실시간(저장 안 함) {len(res['live'])}일")
     print("실패:", res["failed"])
+    print("상품 행 합계 ≠ 주문 합계인 날:", [(s["date"], s["lines_diff"]) for s in res["saved"] if s.get("lines_diff")])
     print("환불 합계 차이가 큰 날:", [(s["date"], s["refund_diff"], s["refunds"]) for s in bad])
     print("환불 분류 (카테고리별):")
     for name, v in sorted(refund_summary(a, b).items(), key=lambda kv: -kv[1]["amount_vat"]):
