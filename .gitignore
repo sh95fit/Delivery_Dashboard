@@ -27,4 +27,4 @@ rclone.conf
 # Frontend TypeScript/Vite generated files
 *.tsbuildinfo
 frontend/vite.config.js
-frontend/vite.config.d.ts
+frontend/vite.config.d.ts/*_patch.py
