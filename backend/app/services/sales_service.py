@@ -16,6 +16,7 @@ from app.database import get_engine
 from app.services import calendar_service, dash_db
 from app.services import revenue_facts_service as rfs
 from app.services import sales_calc as calc
+from app.services import revenue_facts_calc as rfc            # [P7-2b-5]
 from app.services import day_aggregate, price_kind            # [P7-2b-3]
 from app.services import sale_impact_calc as sic
 from app.services.day_aggregate import KST
@@ -32,6 +33,19 @@ FROM fact_stop_day WHERE work_date BETWEEN :a AND :b
 """
 SQL_DAYS = "SELECT work_date, mode, totals FROM fact_day WHERE work_date BETWEEN :a AND :b ORDER BY work_date"
 SQL_ACC_NAMES = "SELECT id, name FROM accounts WHERE id IN :ids"
+# [P7-2b-5] 판매된 모든 상품 행 (배송 건 연결용 · 라인업 표용)
+SQL_LINE_STOP = """
+SELECT work_date, delivery_id, address_id, account_id, route_meal, is_internal, cancelled, is_refund,
+       SUM(amount_ex) AS amount_ex
+FROM fact_sale_line WHERE work_date BETWEEN :a AND :b
+GROUP BY work_date, delivery_id, address_id, account_id, route_meal, is_internal, cancelled, is_refund
+"""
+SQL_LINE_PROD = """
+SELECT work_date, product_id, MAX(product_name) AS product_name, lineup, meal, is_internal, cancelled, is_refund,
+       SUM(qty) AS qty, SUM(amount_ex) AS amount_ex
+FROM fact_sale_line WHERE work_date BETWEEN :a AND :b
+GROUP BY work_date, product_id, lineup, meal, is_internal, cancelled, is_refund
+"""
 
 
 def _json(raw) -> dict:
@@ -85,8 +99,47 @@ def load(frm: date, to: date, now: datetime | None = None, refunds: bool = False
             refs += f["refunds"]
     for s in stops:
         s["lineups"] = _json(s.get("lineups"))
-    return {"frm": frm, "to": to, "stops": stops, "days": days, "refunds": refs,
+    stops, prod = _with_lines(frm, to, stops, days, live_days, failed)     # [P7-2b-5] 판매된 모든 상품 기준
+    return {"frm": frm, "to": to, "stops": stops, "days": days, "refunds": refs, "prod": prod,
             "live": [d.isoformat() for d in live_days], "pending": pending, "failed": failed}
+
+
+def _with_lines(frm: date, to: date, stops: list, days: list, live_days: list, failed: list) -> tuple[list, list]:
+    """[P7-2b-5] 배송 기록 있는 날의 배송 건 금액 = 상품 행(판매된 모든 상품) 합, 배송지 미연결 = '노선 미연결' 건.
+    상품 행 = fact_sale_line(저장분) + 오늘·어제 실시간(rfs.build_lines). 실패하면 기존(주력 라인업) 값 유지."""
+    live_set = set(live_days)
+    line_days = {calc.as_date(d["work_date"]) for d in days if d.get("mode") == "delivery"}
+    p = {"a": frm, "b": to}
+    try:
+        stop_lines = [x for x in dash_db.rows(SQL_LINE_STOP, p) if calc.as_date(x["work_date"]) not in live_set]
+        prod = [x for x in dash_db.rows(SQL_LINE_PROD, p) if calc.as_date(x["work_date"]) not in live_set]
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("상품 행 조회 실패 %s~%s", frm, to)
+        failed.append({"date": None, "error": f"상품 행 조회 실패: {exc}"})
+        return stops, []
+    if live_days:
+        try:
+            live, _ = _live_lines(live_days)
+            stop_lines += live
+            prod += live
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("실시간 상품 행 계산 실패")
+            failed.append({"date": None, "error": f"실시간 상품 행 계산 실패: {exc}"})
+            line_days -= live_set
+    keys = {(calc.as_date(s["work_date"]), str(s.get("stop_key"))) for s in stops}
+    ids = sorted({int(x["address_id"]) for x in stop_lines if x.get("address_id") is not None
+                  and calc.as_date(x["work_date"]) in line_days
+                  and (calc.as_date(x["work_date"]), str(x.get("delivery_id"))) not in keys})
+    reg: dict = {}
+    if ids:
+        try:
+            with get_engine().connect() as conn:
+                reg = {int(r["id"]): rfc.region_of(r["street_address"]) for r in conn.execute(
+                    text(SQL_ADDR_STREETS).bindparams(bindparam("ids", expanding=True)), {"ids": ids}).mappings()}
+        except Exception:  # noqa: BLE001 - 권역은 표시용
+            logger.exception("미연결 주소 권역 조회 실패")
+    region = lambda a: reg.get(int(a), (None, None)) if a is not None else (None, None)  # noqa: E731
+    return calc.apply_lines(stops, stop_lines, line_days, region), prod
 
 
 def _meta(cur: dict) -> dict:
@@ -131,8 +184,9 @@ def overview(frm: date, to: date, gran: str = "day", meal: str = "all",
 
 
 def _dim_rows(cur: dict, dim: str, meal: str) -> list[dict]:
-    if dim == "lineup":
-        return calc.with_share(calc.by_lineup(cur["stops"], meal), sort=False)
+    if dim == "lineup":          # [P7-2b-5] 판매된 모든 상품 (상품 행 없으면 기존 라인업 집계)
+        rows = calc.lineup_rows(cur["prod"], meal) if cur.get("prod") else calc.by_lineup(cur["stops"], meal)
+        return calc.with_share(rows, sort=False)
     stops = calc.pick_meal(cur["stops"], meal)
     if dim == "weekday":
         is_open = calendar_service.open_checker(cur["frm"], cur["to"])

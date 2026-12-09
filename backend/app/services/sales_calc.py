@@ -66,7 +66,8 @@ def _new() -> dict:
 def _add(b: dict, s: dict) -> None:
     for k in NUM:
         b[k] += int(s.get(k) or 0)
-    b["stops"] += 1
+    if not s.get("unlinked"):          # [P7-2b-5] 노선 미연결 = 배송지 수에서 제외
+        b["stops"] += 1
     if s.get("cancelled"):
         b["cancel_stops"] += 1
     if s.get("account_id") is not None:
@@ -134,6 +135,8 @@ def region_label(s: dict) -> str:
 
 def _key(s: dict, dim: str) -> tuple[str, str | None]:
     if dim == "manager":
+        if s.get("unlinked"):
+            return "unlinked", "노선 미연결"
         mid = s.get("manager_id")
         return ("none", "미배정") if mid is None else (str(mid), s.get("manager_name") or f"매니저 {mid}")
     if dim == "region":
@@ -318,3 +321,95 @@ def refund_report(rows, stops, frm: date, to: date, gran: str) -> dict:
         "incidents": sorted(incidents.values(), key=lambda b: -b["amount_ex"]),
         "items": sorted(items, key=lambda x: (x["work_date"], x["amount_ex"]), reverse=True),
     }
+
+
+# ---------------------------------------------------------------- [P7-2b-5] 판매된 모든 상품 기준
+MONEY = ("gross_revenue", "refund_amount", "net_revenue", "cancel_loss", "internal_net")
+
+
+def line_money(lines) -> dict:
+    """상품 행 → 배송 건 금액 (fact_stop_day와 같은 뜻). 직원식 = internal_net, 배송 취소 = cancel_loss(판매 − 환불)."""
+    m = dict.fromkeys(MONEY, 0)
+    for ln in lines:
+        amt = int(ln.get("amount_ex") or 0)
+        sg = -1 if ln["is_refund"] else 1
+        if ln["is_internal"]:
+            m["internal_net"] += sg * amt
+        elif ln["cancelled"]:
+            m["cancel_loss"] += sg * amt
+        elif ln["is_refund"]:
+            m["refund_amount"] += amt
+        else:
+            m["gross_revenue"] += amt
+    m["net_revenue"] = m["gross_revenue"] - m["refund_amount"]
+    return m
+
+
+def apply_lines(stops, lines, line_days, region_of_addr) -> list[dict]:
+    """line_days(배송 기록 있는 날)의 배송 건 금액 = 그 배송 건 상품 행 합 (stop_key = delivery_id).
+    배송 건에 안 붙는 행은 (날짜, 주소, 고객사, 식사)별 '노선 미연결' 건으로 추가. 그 외 날짜는 그대로."""
+    by: dict = {}
+    for ln in lines:
+        d = as_date(ln["work_date"])
+        if d in line_days:
+            did = None if ln.get("delivery_id") is None else str(ln["delivery_id"])
+            by.setdefault((d, did), []).append(ln)
+    out = []
+    for s in stops:
+        d = as_date(s["work_date"])
+        if d not in line_days:
+            out.append(s)
+            continue
+        out.append({**s, **line_money(by.pop((d, str(s.get("stop_key"))), []))})
+    loose: dict = {}
+    for ls in by.values():
+        for ln in ls:
+            k = (as_date(ln["work_date"]), ln.get("address_id"), ln.get("account_id"), ln.get("route_meal") or "lunch")
+            loose.setdefault(k, []).append(ln)
+    for (d, aid, cid, meal), ls in sorted(loose.items(), key=lambda kv: (kv[0][0], str(kv[0][1]), str(kv[0][2]), kv[0][3])):
+        sido, gu = region_of_addr(aid)
+        out.append({"work_date": d, "stop_key": f"unlinked:{d.isoformat()}:{aid}:{meal}", "unlinked": True, "meal": meal,
+                    "manager_id": None, "manager_name": None, "address_id": aid, "account_id": cid, "address_name": None,
+                    "sido": sido, "gu": gu, "is_internal": False, "cancelled": False,
+                    "meals": 0, "lunch_meals": 0, "dinner_meals": 0, "lineups": {}, **line_money(ls)})
+    return out
+
+
+def lineup_rows(prod_lines, meal: str | None = "all") -> list[dict]:
+    """라인업 표 (판매된 모든 상품). 주력 = by_lineup과 같은 키(전체 = 라인업 묶음, 중식/석식 = 상품 ID),
+    기타 = 상품별 'p{id}'. qty = 판매 − 환불(직원식 포함, 배송 취소 제외), net_revenue = 직원식·취소 제외."""
+    whole = meal in (None, "all")
+    acc: dict[str, dict] = {}
+    for ln in prod_lines:
+        if ln["cancelled"] or (not whole and ln.get("meal") != meal):
+            continue
+        pid, lu = int(ln["product_id"]), ln.get("lineup")
+        if lu:
+            p = meal_rules.PRODUCTS.get(pid)
+            key = lu if whole else str(pid)
+            label = meal_rules.LINEUP_LABELS.get(lu, lu) if whole else (p[2] if p else ln.get("product_name"))
+            group = lu
+        else:
+            key, label, group = f"p{pid}", ln.get("product_name") or f"상품 {pid}", "other"
+        b = acc.get(key)
+        if b is None:
+            b = acc[key] = {"key": key, "label": label, "group": group, "_meals": set(), "_days": set(),
+                            "qty": 0, "internal_qty": 0, "net_revenue": 0}
+        sg = -1 if ln["is_refund"] else 1
+        q = sg * int(ln.get("qty") or 0)
+        b["qty"] += q
+        if ln["is_internal"]:
+            b["internal_qty"] += q
+        else:
+            b["net_revenue"] += sg * int(ln.get("amount_ex") or 0)
+        b["_meals"].add(ln.get("meal"))
+        b["_days"].add(as_date(ln["work_date"]))
+    rows = []
+    for b in acc.values():
+        ms, days = b.pop("_meals"), b.pop("_days")
+        b["meal"] = "mix" if len(ms) > 1 else next(iter(ms))
+        b["data_days"] = len(days)
+        rows.append(b)
+    lu = sorted((r for r in rows if r["group"] != "other"),
+                key=lambda r: (_GROUP_ORDER.index(r["group"]) if r["group"] in _GROUP_ORDER else 99, r["key"]))
+    return lu + sorted((r for r in rows if r["group"] == "other"), key=lambda r: -r["net_revenue"])
