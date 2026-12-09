@@ -60,7 +60,7 @@ def _timed(timing: dict, key: str, fn):
         timing[key] = round(time.perf_counter() - s, 2)
 
 
-def cost_view(frm: date, to: date) -> dict:
+def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
     if to < frm:
         raise ValueError("조회 종료일이 시작일보다 빠릅니다")
     if days_incl(frm, to) > MAX_DAYS:
@@ -352,8 +352,14 @@ def cost_view(frm: date, to: date) -> dict:
         add("info", f"인건비 중 {totals['labor_est']:,}원은 근무 기록이 없는 날의 예상 금액", link_month)
     timing["total"] = round(time.perf_counter() - started, 2)
     logger.info("cost_view %s~%s %d일 %s", frm, to, len(days), timing)
-    return {"from": frm.isoformat(), "to": to.isoformat(), "days": len(days), "today": t.isoformat(),
+    out = {"from": frm.isoformat(), "to": to.isoformat(), "days": len(days), "today": t.isoformat(),
             "open_days": sum(1 for d in days if is_open(d)), "timing": timing,
             "accounts": rows,
             "by_day": [{"date": d.isoformat(), **_finish(v)} for d, v in sorted(by_day.items())],
             "totals": totals, "issues": issues}
+    if cells_out:   # [P8-0a] 날짜 × 계정 (스냅샷 저장용 · 화면 응답에는 넣지 않음)
+        def _nm(mid):
+            return NO_ACCOUNT if mid is None else ((mgrs.get(mid) or {}).get("name") or names.get(mid) or f"계정 {mid}")
+        out["cells"] = [{"date": d.isoformat(), "manager_id": mid, "manager_name": _nm(mid), **_finish(c)}
+                        for (d, mid), c in sorted(cells.items(), key=lambda kv: (kv[0][0], kv[0][1] is None, kv[0][1] or 0))]
+    return out
