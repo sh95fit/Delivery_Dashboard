@@ -16,6 +16,10 @@ from app.database import get_engine
 from app.services import calendar_service, dash_db
 from app.services import revenue_facts_service as rfs
 from app.services import sales_calc as calc
+from app.services import day_aggregate, price_kind            # [P7-2b-3]
+from app.services import sale_impact_calc as sic
+from app.services import day_aggregate, price_kind            # [P7-2b-3]
+from app.services import sale_impact_calc as sic
 from app.services.day_aggregate import KST
 
 logger = logging.getLogger("sales")
@@ -172,3 +176,251 @@ def refunds(frm: date, to: date, gran: str = "week") -> dict:
     rep.update(meta=_meta(cur), gran=gran, base=base,
                check=rep["total"]["amount_ex"] - base["refund_amount"] - base["cancel_refund"])
     return rep
+
+
+# ---------------------------------------------------------------- [P7-2b-3] 매출 영향 내역 · 상품별 매출 (전 상품)
+SQL_LINE_AGG = """
+SELECT product_id, MAX(product_name) AS product_name, lineup, meal, kind, is_refund, is_internal, cancelled, account_id,
+       COUNT(*) AS n, SUM(qty) AS qty, SUM(amount_ex) AS amount_ex, SUM(impact_ex) AS impact_ex,
+       SUM(amount_vat) AS amount_vat, SUM(impact_vat) AS impact_vat
+FROM fact_sale_line WHERE work_date BETWEEN :a AND :b
+GROUP BY product_id, lineup, meal, kind, is_refund, is_internal, cancelled, account_id
+"""
+SQL_KIND_DAY = """
+SELECT work_date, meal, kind, SUM(impact_ex) AS impact_ex FROM fact_sale_line
+WHERE work_date BETWEEN :a AND :b AND NOT is_refund AND NOT is_internal
+GROUP BY work_date, meal, kind
+"""
+SQL_LINES_CHECK = """
+SELECT COUNT(*) AS days, COUNT(*) FILTER (WHERE lines_diff <> 0) AS bad,
+       COUNT(*) FILTER (WHERE lines_diff IS NULL) AS missing, COALESCE(SUM(ABS(lines_diff)), 0) AS diff
+FROM fact_day WHERE work_date BETWEEN :a AND :b
+"""
+SQL_LINE_ROWS = """
+SELECT work_date, detail_id, order_id, account_id, address_id, product_id, product_name, lineup, meal, kind,
+       qty, price, base_price, amount_vat, impact_vat, impact_ex, COUNT(*) OVER () AS total
+FROM fact_sale_line
+WHERE work_date BETWEEN :a AND :b AND NOT is_refund AND NOT is_internal AND kind = :k
+  AND (:meal = 'all' OR meal = :meal) AND (CAST(:acc AS INT) IS NULL OR account_id = :acc)
+ORDER BY impact_ex, work_date DESC, detail_id
+LIMIT :lim OFFSET :off
+"""
+SQL_ADDR_STREETS = "SELECT id, street_address FROM addresses WHERE id IN :ids"
+
+
+def _live_lines(days: list[date]) -> tuple[list[dict], list[dict]]:
+    """오늘·어제 = 저장 때와 같은 함수로 실시간 계산 (n=1)."""
+    if not days:
+        return [], []
+    ctx, tg = rfs.price_ctx(log=False), day_aggregate.internal_targets()
+    out, diffs = [], []
+    for d in days:
+        lines, diff = rfs.build_lines(d, ctx, tg)
+        for ln in lines:
+            ln.update(work_date=d, n=1)
+        out += lines
+        diffs.append({"date": d.isoformat(), "diff": diff})
+    return out, diffs
+
+
+def _load_lines(frm: date, to: date, now: datetime) -> dict:
+    frm, to = _clip(frm, to, now)
+    live_from = now.date() - timedelta(days=rfs.LIVE_DAYS - 1)
+    pending, failed = [], []
+    try:
+        fill = rfs.ensure_range(frm, to, now, limit=FILL_LIMIT)
+        pending, failed = list(fill.get("pending") or []), list(fill.get("failed") or [])
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("매출 스냅샷 채우기 실패 %s~%s", frm, to)
+        failed = [{"date": None, "error": str(exc)}]
+    b = min(to, live_from - timedelta(days=1))           # 저장분은 그저께까지
+    p = {"a": frm, "b": b}
+    rows = dash_db.rows(SQL_LINE_AGG, p) if b >= frm else []
+    kday = dash_db.rows(SQL_KIND_DAY, p) if b >= frm else []
+    chk = dash_db.rows(SQL_LINES_CHECK, p)[0] if b >= frm else {"days": 0, "bad": 0, "missing": 0, "diff": 0}
+    chk = {k: int(v or 0) for k, v in chk.items()}
+    live_days = [d for d in calc.days_of(frm, to) if d >= live_from]
+    try:
+        live, diffs = _live_lines(live_days)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("실시간 상품 행 계산 실패")
+        live, diffs = [], []
+        failed.append({"date": None, "error": str(exc)})
+    rows += live
+    kday += [{"work_date": x["work_date"], "meal": x["meal"], "kind": x["kind"], "impact_ex": x["impact_ex"]}
+             for x in live if not x["is_refund"] and not x["is_internal"]]
+    chk["days"] += len(diffs)
+    chk["bad"] += sum(1 for x in diffs if x["diff"])
+    chk["diff"] += sum(abs(x["diff"]) for x in diffs)
+    return {"frm": frm, "to": to, "rows": rows, "kday": kday, "check": chk, "pending": pending, "failed": failed,
+            "live": [d.isoformat() for d in live_days]}
+
+
+def impact(frm: date, to: date, meal: str = "all", gran: str = "month") -> dict:
+    sic.check(meal, gran)
+    cur = _load_lines(frm, to, datetime.now(KST))
+    rows = sic.pick(cur["rows"], meal)
+    accs = sic.accounts(rows)
+    names = _account_names(a["account_id"] for a in accs["rows"] if a["account_id"] is not None)
+    for a in accs["rows"]:
+        a["account_name"] = names.get(int(a["account_id"])) if a["account_id"] is not None else None
+    return {"meta": {"from": cur["frm"].isoformat(), "to": cur["to"].isoformat(), "live": cur["live"],
+                     "pending": cur["pending"], "failed": cur["failed"]},
+            "meal": meal, "gran": gran, "waterfall": sic.waterfall(rows), "kinds": sic.kinds(rows),
+            "products": sic.products(rows), "accounts": accs,
+            "series": sic.series(sic.pick(cur["kday"], meal), gran), "order_check": cur["check"]}
+
+
+def impact_rows(frm: date, to: date, kind: str, meal: str = "all", account_id: int | None = None,
+                offset: int = 0, limit: int = 50) -> dict:
+    """유형별 행 목록 (영향 큰 순). 저장분만 — 오늘·어제 행은 저장 후(이틀 뒤) 표시."""
+    sic.check(meal)
+    if kind not in price_kind.LABELS:
+        raise ValueError("가격 유형이 올바르지 않습니다")
+    now = datetime.now(KST)
+    frm, to = _clip(frm, to, now)
+    b = min(to, now.date() - timedelta(days=rfs.LIVE_DAYS))
+    limit, offset = max(1, min(int(limit), 200)), max(0, int(offset))
+    rows = dash_db.rows(SQL_LINE_ROWS, {"a": frm, "b": b, "k": kind, "meal": meal, "acc": account_id,
+                                        "lim": limit, "off": offset}) if b >= frm else []
+    total = int(rows[0]["total"]) if rows else 0
+    names = _account_names(r["account_id"] for r in rows)
+    streets: dict[int, str] = {}
+    ids = sorted({int(r["address_id"]) for r in rows if r.get("address_id") is not None})
+    if ids:
+        try:
+            with get_engine().connect() as conn:
+                streets = {int(x["id"]): x["street_address"] for x in conn.execute(
+                    text(SQL_ADDR_STREETS).bindparams(bindparam("ids", expanding=True)), {"ids": ids}).mappings()}
+        except Exception:  # noqa: BLE001 - 표시용
+            logger.exception("배송지 주소 조회 실패")
+    for r in rows:
+        r.pop("total", None)
+        r["account_name"] = names.get(int(r["account_id"])) if r.get("account_id") is not None else None
+        r["street_address"] = streets.get(int(r["address_id"])) if r.get("address_id") is not None else None
+    return {"kind": kind, "label": price_kind.LABELS[kind], "total": total, "offset": offset, "limit": limit,
+            "saved_to": b.isoformat(), "rows": rows}
+
+
+# ---------------------------------------------------------------- [P7-2b-3] 매출 영향 내역 · 상품별 매출 (전 상품)
+SQL_LINE_AGG = """
+SELECT product_id, MAX(product_name) AS product_name, lineup, meal, kind, is_refund, is_internal, cancelled, account_id,
+       COUNT(*) AS n, SUM(qty) AS qty, SUM(amount_ex) AS amount_ex, SUM(impact_ex) AS impact_ex,
+       SUM(amount_vat) AS amount_vat, SUM(impact_vat) AS impact_vat
+FROM fact_sale_line WHERE work_date BETWEEN :a AND :b
+GROUP BY product_id, lineup, meal, kind, is_refund, is_internal, cancelled, account_id
+"""
+SQL_KIND_DAY = """
+SELECT work_date, meal, kind, SUM(impact_ex) AS impact_ex FROM fact_sale_line
+WHERE work_date BETWEEN :a AND :b AND NOT is_refund AND NOT is_internal
+GROUP BY work_date, meal, kind
+"""
+SQL_LINES_CHECK = """
+SELECT COUNT(*) AS days, COUNT(*) FILTER (WHERE lines_diff <> 0) AS bad,
+       COUNT(*) FILTER (WHERE lines_diff IS NULL) AS missing, COALESCE(SUM(ABS(lines_diff)), 0) AS diff
+FROM fact_day WHERE work_date BETWEEN :a AND :b
+"""
+SQL_LINE_ROWS = """
+SELECT work_date, detail_id, order_id, account_id, address_id, product_id, product_name, lineup, meal, kind,
+       qty, price, base_price, amount_vat, impact_vat, impact_ex, COUNT(*) OVER () AS total
+FROM fact_sale_line
+WHERE work_date BETWEEN :a AND :b AND NOT is_refund AND NOT is_internal AND kind = :k
+  AND (:meal = 'all' OR meal = :meal) AND (CAST(:acc AS INT) IS NULL OR account_id = :acc)
+ORDER BY impact_ex, work_date DESC, detail_id
+LIMIT :lim OFFSET :off
+"""
+SQL_ADDR_STREETS = "SELECT id, street_address FROM addresses WHERE id IN :ids"
+
+
+def _live_lines(days: list[date]) -> tuple[list[dict], list[dict]]:
+    """오늘·어제 = 저장 때와 같은 함수로 실시간 계산 (n=1)."""
+    if not days:
+        return [], []
+    ctx, tg = rfs.price_ctx(log=False), day_aggregate.internal_targets()
+    out, diffs = [], []
+    for d in days:
+        lines, diff = rfs.build_lines(d, ctx, tg)
+        for ln in lines:
+            ln.update(work_date=d, n=1)
+        out += lines
+        diffs.append({"date": d.isoformat(), "diff": diff})
+    return out, diffs
+
+
+def _load_lines(frm: date, to: date, now: datetime) -> dict:
+    frm, to = _clip(frm, to, now)
+    live_from = now.date() - timedelta(days=rfs.LIVE_DAYS - 1)
+    pending, failed = [], []
+    try:
+        fill = rfs.ensure_range(frm, to, now, limit=FILL_LIMIT)
+        pending, failed = list(fill.get("pending") or []), list(fill.get("failed") or [])
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("매출 스냅샷 채우기 실패 %s~%s", frm, to)
+        failed = [{"date": None, "error": str(exc)}]
+    b = min(to, live_from - timedelta(days=1))           # 저장분은 그저께까지
+    p = {"a": frm, "b": b}
+    rows = dash_db.rows(SQL_LINE_AGG, p) if b >= frm else []
+    kday = dash_db.rows(SQL_KIND_DAY, p) if b >= frm else []
+    chk = dash_db.rows(SQL_LINES_CHECK, p)[0] if b >= frm else {"days": 0, "bad": 0, "missing": 0, "diff": 0}
+    chk = {k: int(v or 0) for k, v in chk.items()}
+    live_days = [d for d in calc.days_of(frm, to) if d >= live_from]
+    try:
+        live, diffs = _live_lines(live_days)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("실시간 상품 행 계산 실패")
+        live, diffs = [], []
+        failed.append({"date": None, "error": str(exc)})
+    rows += live
+    kday += [{"work_date": x["work_date"], "meal": x["meal"], "kind": x["kind"], "impact_ex": x["impact_ex"]}
+             for x in live if not x["is_refund"] and not x["is_internal"]]
+    chk["days"] += len(diffs)
+    chk["bad"] += sum(1 for x in diffs if x["diff"])
+    chk["diff"] += sum(abs(x["diff"]) for x in diffs)
+    return {"frm": frm, "to": to, "rows": rows, "kday": kday, "check": chk, "pending": pending, "failed": failed,
+            "live": [d.isoformat() for d in live_days]}
+
+
+def impact(frm: date, to: date, meal: str = "all", gran: str = "month") -> dict:
+    sic.check(meal, gran)
+    cur = _load_lines(frm, to, datetime.now(KST))
+    rows = sic.pick(cur["rows"], meal)
+    accs = sic.accounts(rows)
+    names = _account_names(a["account_id"] for a in accs["rows"] if a["account_id"] is not None)
+    for a in accs["rows"]:
+        a["account_name"] = names.get(int(a["account_id"])) if a["account_id"] is not None else None
+    return {"meta": {"from": cur["frm"].isoformat(), "to": cur["to"].isoformat(), "live": cur["live"],
+                     "pending": cur["pending"], "failed": cur["failed"]},
+            "meal": meal, "gran": gran, "waterfall": sic.waterfall(rows), "kinds": sic.kinds(rows),
+            "products": sic.products(rows), "accounts": accs,
+            "series": sic.series(sic.pick(cur["kday"], meal), gran), "order_check": cur["check"]}
+
+
+def impact_rows(frm: date, to: date, kind: str, meal: str = "all", account_id: int | None = None,
+                offset: int = 0, limit: int = 50) -> dict:
+    """유형별 행 목록 (영향 큰 순). 저장분만 — 오늘·어제 행은 저장 후(이틀 뒤) 표시."""
+    sic.check(meal)
+    if kind not in price_kind.LABELS:
+        raise ValueError("가격 유형이 올바르지 않습니다")
+    now = datetime.now(KST)
+    frm, to = _clip(frm, to, now)
+    b = min(to, now.date() - timedelta(days=rfs.LIVE_DAYS))
+    limit, offset = max(1, min(int(limit), 200)), max(0, int(offset))
+    rows = dash_db.rows(SQL_LINE_ROWS, {"a": frm, "b": b, "k": kind, "meal": meal, "acc": account_id,
+                                        "lim": limit, "off": offset}) if b >= frm else []
+    total = int(rows[0]["total"]) if rows else 0
+    names = _account_names(r["account_id"] for r in rows)
+    streets: dict[int, str] = {}
+    ids = sorted({int(r["address_id"]) for r in rows if r.get("address_id") is not None})
+    if ids:
+        try:
+            with get_engine().connect() as conn:
+                streets = {int(x["id"]): x["street_address"] for x in conn.execute(
+                    text(SQL_ADDR_STREETS).bindparams(bindparam("ids", expanding=True)), {"ids": ids}).mappings()}
+        except Exception:  # noqa: BLE001 - 표시용
+            logger.exception("배송지 주소 조회 실패")
+    for r in rows:
+        r.pop("total", None)
+        r["account_name"] = names.get(int(r["account_id"])) if r.get("account_id") is not None else None
+        r["street_address"] = streets.get(int(r["address_id"])) if r.get("address_id") is not None else None
+    return {"kind": kind, "label": price_kind.LABELS[kind], "total": total, "offset": offset, "limit": limit,
+            "saved_to": b.isoformat(), "rows": rows}
