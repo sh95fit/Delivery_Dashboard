@@ -884,3 +884,10 @@ tr.wl-dirty td { background: #fffbeb; }
 .seg > button:not(.seg-btn).on { background: var(--panel); color: var(--brand); box-shadow: 0 1px 2px rgba(0, 0, 0, .15); }
 .seg > button:not(.seg-btn):disabled { opacity: .5; cursor: default; }
 .seg > button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+
+/* [P7-3a-2] 대시보드 식사 탭(.seg-btn) — 예전 .seg button 규칙(288~291줄: 파란 선택·작은 글자·margin-left:auto)이
+   우선순위가 높아 D2-c5 모양을 덮던 문제. 우선순위를 올려 D2-c5 의도대로 (흰 선택 칸 · 진한 글자 · 수량 배지 색) */
+.seg > button.seg-btn { height: 34px; padding: 0 16px; border-radius: 8px; background: none; color: var(--muted); font-size: var(--fs); font-weight: 600; }
+.seg > button.seg-btn:hover:not(.on) { color: var(--text); background: rgba(255, 255, 255, .6); }
+.seg > button.seg-btn.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
+.meal-tabs > .seg { margin-left: 0; }
