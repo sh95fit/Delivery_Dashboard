@@ -75,3 +75,24 @@ export const getImpact = (q: { from: string; to: string; meal: SalesMeal; gran: 
   http<Impact>(`/api/sales/impact?${qs(q)}`);
 export const getImpactRows = (q: { from: string; to: string; meal: SalesMeal; kind: PriceKind; offset: number; limit: number }) =>
   http<ImpactRows>(`/api/sales/impact/rows?${qs({ ...q, offset: String(q.offset), limit: String(q.limit) })}`);
+
+// [P7-2b-6] 환불 분석 — /sales/refunds (fact_refund + 오늘·어제 실시간 · 주력 라인업 · 직원식 제외 · 부가세 제외)
+export interface RefundAgg { n: number; qty: number; amount_vat: number; amount_ex: number; share?: number; cum_share?: number }
+export interface RefundCat extends RefundAgg { category: string; major: string; manual: number }
+export interface RefundMajor extends RefundAgg { major: string }
+export interface RefundComp extends RefundAgg { comp: string }
+export interface RefundIncident extends RefundAgg { incident: string; categories: string[] }
+export interface RefundItem {
+  work_date: string; detail_id: number | null; order_id: number | null; account_id: number | null; account_name: string | null;
+  address_id: number | null; address_name: string | null; manager_name: string | null; meal: string | null;
+  product_id: number | null; product_label: string | null; product_meal: string | null;
+  qty: number; amount_vat: number; amount_ex: number; memo: string; category: string; major: string;
+  kind: string | null; comp: string[]; incident: string | null;
+}
+export interface RefundReport {
+  meta: SalesMeta; gran: SalesGran; total: RefundAgg; by_category: RefundCat[]; by_major: RefundMajor[];
+  trend: { buckets: string[]; series: Array<{ category: string; values: number[] }> };
+  comp: RefundComp[]; incidents: RefundIncident[]; items: RefundItem[]; base: Record<string, number>; check: number;
+}
+export const getRefunds = (q: { from: string; to: string; gran: SalesGran }) =>
+  http<RefundReport>(`/api/sales/refunds?${qs(q)}`);

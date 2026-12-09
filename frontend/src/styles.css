@@ -896,3 +896,12 @@ tr.wl-dirty td { background: #fffbeb; }
 
 /* [P7-2b-4] 표 안 색 점 */
 .rr-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+
+/* [P7-2b-6] 매출 관리 상세 탭 · 환불 분석 */
+.sl-view { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 20px; }
+.sl-view-t { font-weight: 600; font-size: 14px; }
+.sl-click { cursor: pointer; }
+.sl-click:hover td { background: #f8fafc; }
+.sl-click.on td { background: #eff6ff; }
+.sl-memo { max-width: 280px; white-space: normal; word-break: keep-all; }
+.sl-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; align-items: start; }

@@ -15,6 +15,7 @@ import type { BarItem, TipRow } from "@/components/ui/BarChart";
 import PeriodPicker, { addDays, daysOf, thisMonth } from "@/components/ui/PeriodPicker";
 import type { Period } from "@/components/ui/PeriodPicker";
 import SalesImpact from "./SalesImpact";      // [P7-2b-4]
+import SalesRefunds from "./SalesRefunds";    // [P7-2b-6]
 import * as api from "@/api/sales";
 import type { Breakdown, DimRow, Overview, SalesBucket, SalesDim, SalesGran, SalesMeal } from "@/api/sales";
 import { errText } from "@/lib/form";
@@ -32,6 +33,8 @@ const DIMS: Array<[SalesDim, string]> = [["weekday", "요일"], ["lineup", "라�
 const DIM_COL: Record<SalesDim, string> = { weekday: "요일", lineup: "라인업", manager: "노선(매니저)", region: "권역", account: "고객사" };
 const CMPS: Array<[Cmp, string]> = [["prev", "이전 기간"], ["yoy", "전년 동기"], ["none", "비교 안 함"]];
 const PAGE_ROWS = 20;
+type View = "impact" | "refunds";
+const VIEWS: Array<[View, string]> = [["impact", "매출 영향 · 상품별"], ["refunds", "환불 분석"]];   // [P7-2b-6]
 // [P7-2a-1] 기준 안내 (마우스 오버)
 const CMP_HELP = "날짜 기준 비교 (영업일 수가 다를 수 있어 영업일 평균으로 비교 권장)\n"
   + "이전 기간 — 일: 전날 · 주: 지난주 · 월: 전월 같은 날짜 구간 · 직접 기간: 바로 앞 같은 길이 · 연: 1년 전\n"
@@ -124,6 +127,7 @@ export default function SalesPage() {
   const [reload, setReload] = useState(0);
   const [q, setQ] = useState("");
   const [page, setPage] = useState(0);
+  const [view, setView] = useState<View>("impact");
 
   const pkey = `${period.from}|${period.to}`;
   const gran = granSel && granSel.for === pkey ? granSel.g : autoGran(daysOf(period));
@@ -395,8 +399,18 @@ export default function SalesPage() {
             )}
           </Panel>
 
-          {/* [P7-2b-4] 매출 영향 내역 · 상품별 (추이·기준별 조회가 끝난 뒤 불러옴) */}
-          <SalesImpact from={period.from} to={period.to} meal={meal} gran={gran} ready={!busy && !bdBusy && Boolean(ov)} />
+          {/* [P7-2b-6] 상세 — 보이는 탭만 불러옴 (추이·기준별 조회가 끝난 뒤, API 동시 호출 없음) */}
+          <div className="sl-view">
+            <span className="sl-view-t">상세 분석</span>
+            <div className="seg seg-r" role="group" aria-label="상세 분석">
+              {VIEWS.map(([k, l]) => (
+                <button key={k} type="button" className={view === k ? "on" : undefined} onClick={() => setView(k)}>{l}</button>
+              ))}
+            </div>
+          </div>
+          {view === "impact"
+            ? <SalesImpact from={period.from} to={period.to} meal={meal} gran={gran} ready={!busy && !bdBusy && Boolean(ov)} />
+            : <SalesRefunds from={period.from} to={period.to} gran={gran} ready={!busy && !bdBusy && Boolean(ov)} />}
         </>
       )}
     </PageLayout>
