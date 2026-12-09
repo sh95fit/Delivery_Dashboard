@@ -1,6 +1,7 @@
 /** [P7-2b-6] 매출 관리 — 환불 분석. 원천 = /sales/refunds (fact_refund + 오늘·어제 실시간)
  *  사유 분류 = 설정 → 환불 사유(카테고리·키워드·직접 지정). 주력 라인업 · 직원식 제외 · 부가세 제외 · 배송일 기준
- *  식사 탭과 무관(전체 환불). 페이지의 추이·기준별 조회가 끝난 뒤(ready) 불러온다 */
+ *  식사 탭과 무관(전체 환불). 페이지의 추이·기준별 조회가 끝난 뒤(ready) 불러온다
+ *  [P7-2b-6a] 사유 표 클릭 필터 제거 → 환불 상세 목록에 대분류·카테고리 복수 선택 필터 + 선택 범위 집계 */
 import { useEffect, useMemo, useState } from "react";
 import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
@@ -18,9 +19,11 @@ import { num, won } from "@/lib/format";
 
 type By = "category" | "major";
 type PRow = RefundAgg & { key: string; name: string; major?: string; manual?: number };
+type Opt = { key: string; n: number; amount: number; major?: string };
 
 const TOP = 6;
 const PAGE = 20;
+const AGG_TOP = 6;
 const PALETTE = ["#f87171", "#fb923c", "#fbbf24", "#60a5fa", "#a78bfa", "#34d399"];
 const REST = "#cbd5e1";
 const MEAL_TXT: Record<string, string> = { lunch: "중식", dinner: "석식" };
@@ -29,6 +32,7 @@ const pct = (a: number, b: number) => (b ? `${(Math.round((a / b) * 1000) / 10).
 const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 const normQ = (s: string) => s.toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
 const moneyAxis = (v: number) => (v >= 1e8 ? `${Number((v / 1e8).toFixed(1))}억` : v >= 1e4 ? `${num(Math.round(v / 1e4))}만` : num(v));
+const toggle = (xs: string[], k: string) => (xs.includes(k) ? xs.filter((x) => x !== k) : [...xs, k]);
 
 function tickOf(k: string, g: SalesGran): string {
   if (g === "month") return `${k.slice(2, 4)}.${k.slice(5, 7)}`;
@@ -59,6 +63,33 @@ function KindChip({ kind }: { kind: string | null }) {
   return null;
 }
 
+/** 복수 선택 칩 — 아무것도 안 고르면 '전체' */
+function FilterChips({ label, opts, value, onToggle, onAll }: {
+  label: string; opts: Opt[]; value: string[]; onToggle: (k: string) => void; onAll: () => void;
+}) {
+  return (
+    <div className="rf-row">
+      <span className="rf-label">{label}</span>
+      <div className="rf-chips" role="group" aria-label={label}>
+        <button type="button" className={value.length === 0 ? "rf-chip on" : "rf-chip"} aria-pressed={value.length === 0} onClick={onAll}>
+          전체
+        </button>
+        {opts.map((o) => {
+          const on = value.includes(o.key);
+          return (
+            <button key={o.key} type="button" aria-pressed={on} className={on ? "rf-chip on" : "rf-chip"}
+              title={`${o.major ? `${o.major} · ` : ""}${num(o.n)}건 · ${won(o.amount)}`} onClick={() => onToggle(o.key)}>
+              {on && <span className="rf-check" aria-hidden="true">✓</span>}
+              {o.key}
+              <span className="rf-n">{num(o.n)}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function SalesRefunds({ from, to, gran, ready }: {
   from: string; to: string; gran: SalesGran; ready: boolean;
 }) {
@@ -68,7 +99,8 @@ export default function SalesRefunds({ from, to, gran, ready }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [by, setBy] = useState<By>("category");
-  const [cat, setCat] = useState<string | null>(null);
+  const [majors, setMajors] = useState<string[]>([]);
+  const [cats, setCats] = useState<string[]>([]);
   const [q, setQ] = useState("");
   const [page, setPage] = useState(0);
 
@@ -78,7 +110,10 @@ export default function SalesRefunds({ from, to, gran, ready }: {
     setBusy(true);
     setError("");
     api.getRefunds({ from, to, gran })
-      .then((d) => { if (!alive) return; setData(d); setLoaded(key); setCat(null); setPage(0); })
+      .then((d) => {
+        if (!alive) return;
+        setData(d); setLoaded(key); setMajors([]); setCats([]); setPage(0);
+      })
       .catch((e) => { if (alive) setError(errText(e)); })
       .finally(() => { if (alive) setBusy(false); });
     return () => { alive = false; };
@@ -95,7 +130,7 @@ export default function SalesRefunds({ from, to, gran, ready }: {
     const g = data.gran;
     return data.trend.buckets.map((k, i) => {
       const segs: BarSeg[] = [];
-      const rows: TipRow[] = [];
+      const parts: Array<{ key: string; label: string; color: string; v: number }> = [];
       let total = 0;
       let rest = 0;
       for (const s of data.trend.series) {
@@ -105,16 +140,16 @@ export default function SalesRefunds({ from, to, gran, ready }: {
         const c = colors[s.category];
         if (c) {
           segs.push({ key: s.category, color: c, value: v });
-          rows.push({ key: s.category, color: c, label: s.category, value: won(v), sub: pct(v, total) });
+          parts.push({ key: s.category, label: s.category, color: c, v });
         } else {
           rest += v;
         }
       }
       if (rest) {
         segs.push({ key: "_rest", color: REST, value: rest });
-        rows.push({ key: "_rest", color: REST, label: "그 외", value: won(rest) });
+        parts.push({ key: "_rest", label: "그 외", color: REST, v: rest });
       }
-      for (const r of rows) r.sub = pct(Number(r.value.replace(/[^0-9]/g, "")), total);
+      const rows: TipRow[] = parts.map((p) => ({ key: p.key, color: p.color, label: p.label, value: won(p.v), sub: pct(p.v, total) }));
       const title = titleOf(k, g);
       return {
         key: k, tick: tickOf(k, g), label: `${title} 환불 ${won(total)}`, segs,
@@ -130,15 +165,49 @@ export default function SalesRefunds({ from, to, gran, ready }: {
       : data.by_category.map((c) => ({ ...c, key: c.category, name: c.category }));
   }, [data, by]);
 
+  // ---- [P7-2b-6a] 환불 상세 목록 필터
+  const catMajor = useMemo(() => {
+    const m: Record<string, string> = {};
+    for (const c of data?.by_category ?? []) m[c.category] = c.major;
+    return m;
+  }, [data]);
+  const majorOpts = useMemo<Opt[]>(
+    () => (data?.by_major ?? []).map((m) => ({ key: m.major, n: m.n, amount: m.amount_ex })), [data]);
+  const catOpts = useMemo<Opt[]>(
+    () => (data?.by_category ?? [])
+      .filter((c) => majors.length === 0 || majors.includes(c.major))
+      .map((c) => ({ key: c.category, n: c.n, amount: c.amount_ex, major: c.major })),
+    [data, majors]);
+
   const list = useMemo(() => {
     if (!data) return [];
-    let xs = data.items;
-    if (cat) xs = xs.filter((x) => (by === "major" ? x.major : x.category) === cat);
     const k = normQ(q);
-    return k
-      ? xs.filter((x) => normQ(`${x.memo} ${x.account_name ?? ""} ${x.address_name ?? ""} ${x.manager_name ?? ""} ${x.category} ${x.major}`).includes(k))
-      : xs;
-  }, [data, cat, by, q]);
+    return data.items.filter((x) => (majors.length === 0 || majors.includes(x.major))
+      && (cats.length === 0 || cats.includes(x.category))
+      && (!k || normQ(`${x.memo} ${x.account_name ?? ""} ${x.address_name ?? ""} ${x.manager_name ?? ""} ${x.category} ${x.major}`).includes(k)));
+  }, [data, majors, cats, q]);
+
+  const all = useMemo(() => {
+    const xs = data?.items ?? [];
+    return { n: xs.length, ex: xs.reduce((s, x) => s + x.amount_ex, 0) };
+  }, [data]);
+
+  const agg = useMemo(() => {
+    const m = new Map<string, { n: number; amount: number; major: string }>();
+    const acc = new Set<number>();
+    const days = new Set<string>();
+    let n = 0; let qty = 0; let ex = 0; let vat = 0;
+    for (const x of list) {
+      n += 1; qty += x.qty; ex += x.amount_ex; vat += x.amount_vat;
+      if (x.account_id != null) acc.add(x.account_id);
+      days.add(x.work_date);
+      const b = m.get(x.category) ?? { n: 0, amount: 0, major: x.major };
+      b.n += 1; b.amount += x.amount_ex;
+      m.set(x.category, b);
+    }
+    const rows = [...m.entries()].map(([k, v]) => ({ key: k, ...v })).sort((a, b) => b.amount - a.amount);
+    return { n, qty, ex, vat, accounts: acc.size, days: days.size, rows };
+  }, [list]);
 
   if (!data) {
     return (
@@ -159,6 +228,16 @@ export default function SalesRefunds({ from, to, gran, ready }: {
   const shown = list.slice(pg * PAGE, pg * PAGE + PAGE);
   const used = Object.keys(colors);
   const hasRest = items.some((it) => it.segs.some((s) => s.key === "_rest"));
+  const filtered = majors.length > 0 || cats.length > 0 || q.trim() !== "";
+  const aggMax = agg.rows[0]?.amount ?? 0;
+
+  const toggleMajor = (k: string) => {
+    const next = toggle(majors, k);
+    setMajors(next);
+    setCats((cs) => cs.filter((c) => next.length === 0 || next.includes(catMajor[c] ?? "")));
+    setPage(0);
+  };
+  const reset = () => { setMajors([]); setCats([]); setQ(""); setPage(0); };
 
   const pCols: Col[] = by === "major"
     ? ["대분류", { label: "건수", num: true }, { label: "수량", num: true }, { label: "금액", num: true }, { label: "비중", num: true }, { label: "누적", num: true }]
@@ -211,20 +290,18 @@ export default function SalesRefunds({ from, to, gran, ready }: {
         )}
       </Panel>
 
-      <Panel title="사유별 비중" desc="금액 큰 순 · 누적 = 위에서부터 더한 비중 · 행을 누르면 아래 환불 건이 그 사유로 걸러짐"
+      <Panel title="사유별 비중" desc="금액 큰 순 · 누적 = 위에서부터 더한 비중"
         right={(
           <div className="seg seg-r" role="group" aria-label="사유 기준">
             {([["category", "카테고리"], ["major", "대분류"]] as Array<[By, string]>).map(([k, l]) => (
-              <button key={k} type="button" className={by === k ? "on" : undefined}
-                onClick={() => { setBy(k); setCat(null); setPage(0); }}>{l}</button>
+              <button key={k} type="button" className={by === k ? "on" : undefined} onClick={() => setBy(k)}>{l}</button>
             ))}
           </div>
         )}>
         {pareto.length === 0 ? <div className="muted small">환불이 없습니다.</div> : (
           <DataTable columns={pCols}>
             {pareto.map((r) => (
-              <tr key={r.key} className={cat === r.key ? "sl-click on" : "sl-click"}
-                onClick={() => { setCat(cat === r.key ? null : r.key); setPage(0); }}>
+              <tr key={r.key}>
                 <td>{r.name}</td>
                 {by === "category" && <td className="muted">{r.major}</td>}
                 <td className="num">{num(r.n)}</td>
@@ -266,14 +343,57 @@ export default function SalesRefunds({ from, to, gran, ready }: {
         </Panel>
       )}
 
-      <Panel title="환불 건" desc="최근 날짜 순 · 고객사·배송지·노선 = 그날 배송 건 기준">
-        <div className="sl-tools">
-          <input className="input" placeholder="메모·고객사·배송지·노선·사유 검색" value={q}
-            onChange={(e) => { setQ(e.target.value); setPage(0); }} />
-          {cat && <Chip title="사유별 비중 표에서 선택">{cat} <button type="button" className="rr-pg" onClick={() => setCat(null)} aria-label="사유 필터 해제">×</button></Chip>}
-          <span className="muted small">{num(list.length)}건</span>
+      <Panel title="환불 상세 목록" desc="대분류·카테고리는 여러 개 선택 가능 · 고객사·배송지·노선 = 그날 배송 건 기준 · 최근 날짜 순">
+        {/* 필터 */}
+        <div className="rf-filter">
+          <FilterChips label="대분류" opts={majorOpts} value={majors} onToggle={toggleMajor}
+            onAll={() => { setMajors([]); setCats([]); setPage(0); }} />
+          <FilterChips label="카테고리" opts={catOpts} value={cats}
+            onToggle={(k) => { setCats(toggle(cats, k)); setPage(0); }} onAll={() => { setCats([]); setPage(0); }} />
+          <div className="rf-row">
+            <span className="rf-label">검색</span>
+            <div className="rf-search">
+              <input className="input input-sm" placeholder="메모·고객사·배송지·노선" value={q}
+                onChange={(e) => { setQ(e.target.value); setPage(0); }} />
+              <Button size="sm" onClick={reset} disabled={!filtered}>필터 초기화</Button>
+            </div>
+          </div>
         </div>
-        {shown.length === 0 ? <div className="muted small">{q || cat ? "조건에 맞는 환불이 없습니다." : "환불이 없습니다."}</div> : (
+
+        {/* 선택 범위 집계 */}
+        <div className="rf-agg">
+          <div className="rf-agg-h">
+            <b>{filtered ? "선택한 조건" : "전체"}</b>
+            {filtered && (
+              <span className="muted small">
+                {[majors.length ? `대분류 ${majors.join("·")}` : "", cats.length ? `카테고리 ${cats.join("·")}` : "", q.trim() ? `"${q.trim()}"` : ""]
+                  .filter(Boolean).join(" / ")}
+              </span>
+            )}
+          </div>
+          <div className="rf-agg-stats">
+            <div><span>건수</span><b>{num(agg.n)}건</b><small>전체 {num(all.n)}건 중 {pct(agg.n, all.n)}</small></div>
+            <div><span>금액</span><b>{won(agg.ex)}</b><small>전체 환불의 {pct(agg.ex, all.ex)} · 부가세 포함 {won(agg.vat)}</small></div>
+            <div><span>수량</span><b>{num(agg.qty)}개</b><small>건당 {agg.n ? (agg.qty / agg.n).toFixed(1) : "-"}개</small></div>
+            <div><span>범위</span><b>{num(agg.accounts)}곳</b><small>고객사 · {num(agg.days)}일</small></div>
+          </div>
+          {agg.rows.length > 1 && (
+            <div className="rf-agg-bars">
+              {agg.rows.slice(0, AGG_TOP).map((r) => (
+                <div key={r.key} className="rf-bar">
+                  <span className="nm" title={r.major}>{r.key}</span>
+                  <span className="tr"><i style={{ width: `${aggMax ? (r.amount / aggMax) * 100 : 0}%` }} /></span>
+                  <span className="v">{won(r.amount)}</span>
+                  <span className="s">{num(r.n)}건 · {pct(r.amount, agg.ex)}</span>
+                </div>
+              ))}
+              {agg.rows.length > AGG_TOP && <div className="muted small">외 {agg.rows.length - AGG_TOP}개 사유</div>}
+            </div>
+          )}
+        </div>
+
+        {/* 목록 */}
+        {shown.length === 0 ? <div className="muted small mt">{filtered ? "조건에 맞는 환불이 없습니다." : "환불이 없습니다."}</div> : (
           <DataTable columns={iCols}>
             {shown.map((x, i) => (
               <tr key={x.detail_id ?? `${x.work_date}-${i}`}>

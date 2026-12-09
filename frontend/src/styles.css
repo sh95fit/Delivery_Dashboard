@@ -905,3 +905,33 @@ tr.wl-dirty td { background: #fffbeb; }
 .sl-click.on td { background: #eff6ff; }
 .sl-memo { max-width: 280px; white-space: normal; word-break: keep-all; }
 .sl-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; align-items: start; }
+
+/* [P7-2b-6a] 환불 상세 목록 — 복수 선택 필터 · 선택 범위 집계 */
+.rf-filter { display: flex; flex-direction: column; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid #e2e8f0; }
+.rf-row { display: flex; align-items: flex-start; gap: 12px; }
+.rf-label { flex: 0 0 56px; padding-top: 5px; font-size: 12px; font-weight: 600; color: #64748b; }
+.rf-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rf-chip { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border: 1px solid #e2e8f0;
+  border-radius: 999px; background: #fff; color: #334155; font-size: 12px; cursor: pointer; transition: background .15s, border-color .15s; }
+.rf-chip:hover { border-color: #94a3b8; }
+.rf-chip.on { border-color: var(--brand, #2563eb); background: #eff6ff; color: var(--brand, #2563eb); font-weight: 600; }
+.rf-check { font-size: 11px; }
+.rf-n { padding: 0 6px; border-radius: 999px; background: #f1f5f9; color: #64748b; font-size: 11px; font-weight: 500; }
+.rf-chip.on .rf-n { background: #dbeafe; color: var(--brand, #2563eb); }
+.rf-search { display: flex; align-items: center; gap: 8px; flex: 1; max-width: 420px; }
+.rf-search .input { flex: 1; }
+.rf-agg { margin: 12px 0; padding: 12px 14px; border-radius: 10px; background: #f8fafc; }
+.rf-agg-h { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; font-size: 13px; }
+.rf-agg-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.rf-agg-stats > div { display: flex; flex-direction: column; gap: 2px; }
+.rf-agg-stats span { font-size: 12px; color: #64748b; }
+.rf-agg-stats b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.rf-agg-stats small { font-size: 11px; color: #94a3b8; }
+.rf-agg-bars { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px dashed #e2e8f0; }
+.rf-bar { display: grid; grid-template-columns: 120px 1fr 96px 110px; align-items: center; gap: 10px; font-size: 12px; }
+.rf-bar .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rf-bar .tr { height: 8px; border-radius: 999px; background: #e2e8f0; overflow: hidden; }
+.rf-bar .tr i { display: block; height: 100%; border-radius: 999px; background: #f87171; }
+.rf-bar .v { text-align: right; font-variant-numeric: tabular-nums; }
+.rf-bar .s { color: #94a3b8; font-variant-numeric: tabular-nums; }
+@media (max-width: 720px) { .rf-row { flex-direction: column; gap: 4px; } .rf-bar { grid-template-columns: 90px 1fr 80px; } .rf-bar .s { display: none; } }
