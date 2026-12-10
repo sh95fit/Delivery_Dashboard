@@ -39,7 +39,7 @@ export const getBreakdown = (q: SalesQuery & { dim: SalesDim }) => http<Breakdow
 
 // [P7-2b-4] 매출 영향 내역 · 상품별 (판매된 모든 상품) — /sales/impact
 export type PriceKind = "no_base" | "base" | "contract_free" | "contract_disc" | "contract_up" | "free"
-  | "rule" | "prev_contract" | "special" | "adjust";
+  | "rule" | "prev_contract" | "special" | "adjust" | "order_adjust";   // [P7-2d-1]
 export interface ImpactKind {
   key: PriceKind; label: string; n: number; qty: number; amount_ex: number; impact_ex: number; impact_vat: number; qty_share: number;
 }
