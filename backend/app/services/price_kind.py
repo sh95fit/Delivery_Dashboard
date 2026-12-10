@@ -19,6 +19,7 @@ LABELS = {
     "contract_free": "계약 무료", "contract_disc": "계약 할인", "contract_up": "계약 할증",
     "free": "무상 제공", "rule": "가격 규칙", "prev_contract": "이전 계약 단가(추정)",
     "special": "특별 단가", "adjust": "단가 조정",
+    "order_adjust": "주문 합계 보정",   # [P7-2d] 상품 행 합 ≠ 주문 합계 → 차이 행
 }
 ORDER = list(LABELS)
 

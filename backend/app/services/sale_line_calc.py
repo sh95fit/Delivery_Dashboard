@@ -79,6 +79,8 @@ def build_lines(raw, d: date, policies: dict, rules, targets: dict, repeats: dic
         base = None if r.get("base_price") is None else int(r["base_price"])
         refund = bool(int(r.get("is_refund") or 0))
         amount = int(r.get("amount") or 0)
+        if not refund and amount < 0:          # [P7-2d] 2023년 음수 판매 행(차감) = 환불
+            refund, amount, price, qty = True, -amount, abs(price), abs(qty)
         aid = r.get("account_id")
         if refund:
             kind, rule_id, imp = "refund", None, 0
@@ -136,4 +138,38 @@ def policy_changes(cur_rows, last: dict) -> list[dict]:
             out.append({"policy_id": int(k), "account_id": int(prev["account_id"]), "product_id": int(prev["product_id"]),
                         "price": prev.get("price"), "block": prev.get("block"), "change": "deleted",
                         "src_updated_at": None})
+    return out
+
+
+# ---------------------------------------------------------------- [P7-2d] 주문 합계 보정
+ADJUST_PID = 0
+ADJUST_KIND = "order_adjust"
+
+
+def order_adjust_lines(lines, orders, targets: dict) -> list[dict]:
+    """주문별 상품 행 합(판매 − 환불) ≠ orders.total_amount → 차이만큼 보정 행 1개.
+    주문 합계 = 실제 청구액 (2023-03-20·2024-01-02·2025-11-12 원본 확인). detail_id = −order_id (상세 id와 안 겹침).
+    영향 = 차이 → 워터폴 '기준가 매출 + 영향 = 판매 총매출' 유지."""
+    addr = set(targets.get("address_ids") or ())
+    acc = set(targets.get("account_ids") or ())
+    by: dict[int, int] = {}
+    for ln in lines:
+        by[int(ln["order_id"])] = by.get(int(ln["order_id"]), 0) + (-ln["amount_vat"] if ln["is_refund"] else ln["amount_vat"])
+    out = []
+    for o in orders:
+        oid = int(o["id"])
+        diff = int(o.get("total_amount") or 0) - by.get(oid, 0)
+        if not diff:
+            continue
+        aid, rm = o.get("account_id"), route_meal(o)
+        out.append({
+            "detail_id": -oid, "order_id": oid, "account_id": aid, "address_id": o.get("address_id"),
+            "delivery_id": None if o.get("delivery_id") is None else str(o["delivery_id"]),
+            "source": o.get("source"), "product_id": ADJUST_PID, "product_name": "주문 합계 보정",
+            "lineup": None, "meal": rm, "route_meal": rm, "is_refund": False,
+            "is_internal": o.get("address_id") in addr or aid in acc,
+            "cancelled": o.get("delivery_status") == "cancel",
+            "qty": 0, "price": 0, "base_price": None, "kind": ADJUST_KIND, "rule_id": None,
+            "amount_vat": diff, "amount_ex": ex_vat(diff), "impact_vat": diff, "impact_ex": ex_vat(diff),
+        })
     return out

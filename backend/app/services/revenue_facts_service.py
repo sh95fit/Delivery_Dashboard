@@ -133,7 +133,8 @@ def save_day(d: date, now: datetime | None = None, ctx: dict | None = None) -> d
     if not calc.diff_ok(diff, len(refunds)):
         logger.warning("환불 합계 차이 %s: %s원 (행 %s개)", d, diff, len(refunds))
     return {"date": d.isoformat(), "mode": agg["mode"], "stops": len(stops), "refunds": len(refunds), "refund_diff": diff,
-            "lines": len(lines), "lines_diff": lines_diff}
+            "lines": len(lines), "lines_diff": lines_diff,
+            "adjust": sum(l["amount_vat"] for l in lines if l["kind"] == slc.ADJUST_KIND)}   # [P7-2d]
 
 
 def live_day(d: date, now: datetime | None = None) -> dict:
@@ -203,6 +204,8 @@ WHERE o.delivery_date = :d
 """
 SQL_DELIVERY_MEAL = "SELECT id, meal_type, status FROM delivery WHERE date = :d AND deleted_at IS NULL"
 SQL_ORDER_TOTAL = "SELECT COALESCE(SUM(total_amount), 0) FROM orders WHERE delivery_date = :d AND deleted_at IS NULL"
+SQL_ORDERS_DAY = ("SELECT id, account_id, address_id, delivery_id, source, meal_type AS order_meal, total_amount "
+                  "FROM orders WHERE delivery_date = :d AND deleted_at IS NULL")   # [P7-2d] 주문별 합계
 SQL_POLICIES = "SELECT id, account_id, product_id, price, block, updated_at FROM account_product_policy"
 SQL_REPEAT = """
 SELECT COUNT(*)
@@ -258,7 +261,8 @@ def build_lines(d: date, ctx: dict, targets: dict | None = None) -> tuple[list[d
     with get_engine().connect() as conn:
         raw = [dict(r) for r in conn.execute(text(SQL_SALE_LINES), {"d": d}).mappings()]
         dmap = {str(r["id"]): r for r in conn.execute(text(SQL_DELIVERY_MEAL), {"d": d}).mappings()}
-        order_total = int(conn.execute(text(SQL_ORDER_TOTAL), {"d": d}).scalar() or 0)
+        orders = [dict(r) for r in conn.execute(text(SQL_ORDERS_DAY), {"d": d}).mappings()]   # [P7-2d]
+        order_total = sum(int(o.get("total_amount") or 0) for o in orders)
         for r in raw:
             dv = dmap.get(str(r["delivery_id"])) if r.get("delivery_id") is not None else None
             r["delivery_meal"] = dv["meal_type"] if dv else None
@@ -269,6 +273,11 @@ def build_lines(d: date, ctx: dict, targets: dict | None = None) -> tuple[list[d
                 text(SQL_REPEAT).bindparams(bindparam("pids", expanding=True)),
                 {"a": acc, "pids": list(pk.policy_ids(pid)), "p": price, "upd": upd}).scalar() or 0)
     lines = slc.build_lines(raw, d, ctx["policies"], ctx["rules"], targets, repeats)
+    for o in orders:   # [P7-2d] 주문 합계 보정 행 (주문 합계 = 실제 청구액)
+        dv = dmap.get(str(o["delivery_id"])) if o.get("delivery_id") is not None else None
+        o["delivery_meal"] = dv["meal_type"] if dv else None
+        o["delivery_status"] = dv["status"] if dv else None
+    lines += slc.order_adjust_lines(lines, orders, targets)
     return lines, slc.lines_total(lines) - order_total
 
 
@@ -370,6 +379,7 @@ if __name__ == "__main__":
     print(f"저장 {len(res['saved'])}일 / 실패 {len(res['failed'])}일 / 실시간(저장 안 함) {len(res['live'])}일")
     print("실패:", res["failed"])
     print("상품 행 합계 ≠ 주문 합계인 날:", [(s["date"], s["lines_diff"]) for s in res["saved"] if s.get("lines_diff")])
+    print("주문 합계 보정(부가세 포함):", [(s["date"], s["adjust"]) for s in res["saved"] if s.get("adjust")])   # [P7-2d]
     print("환불 합계 차이가 큰 날:", [(s["date"], s["refund_diff"], s["refunds"]) for s in bad])
     print("환불 분류 (카테고리별):")
     for name, v in sorted(refund_summary(a, b).items(), key=lambda kv: -kv[1]["amount_vat"]):

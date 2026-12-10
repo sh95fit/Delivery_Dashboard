@@ -19,7 +19,7 @@ import { num, won } from "@/lib/format";
 const KIND_LABEL: Record<string, string> = {
   contract_disc: "계약 할인", contract_free: "계약 무료", contract_up: "계약 할증", free: "무상 제공",
   rule: "가격 규칙", prev_contract: "이전 계약 단가(추정)", special: "특별 단가", adjust: "단가 조정",
-  base: "기준가", no_base: "기준가 없음",
+  base: "기준가", no_base: "기준가 없음", order_adjust: "주문 합계 보정", // [P7-2d]
 };
 const KIND_HELP: Record<string, string> = {
   contract_disc: "고객사 계약 단가가 기준가보다 낮음", contract_free: "계약 단가 0원",
@@ -28,14 +28,17 @@ const KIND_HELP: Record<string, string> = {
   prev_contract: "계약 수정 전 같은 단가로 3회 이상 판매 → 이전 계약 단가로 추정",
   special: "계약 없이 기준가보다 비싸게 판매 (예: 9,500원)", adjust: "위 어디에도 해당하지 않는 단가",
   base: "기준가 그대로 판매", no_base: "기준가가 없는 상품 (비교 불가)",
+  order_adjust: "상품 행 합계와 주문 합계(실제 청구액)가 다른 주문의 차이 — 주문 합계 기준으로 맞춤",
 };
 const KIND_COLOR: Record<string, string> = {
   contract_disc: "#60a5fa", contract_free: "#93c5fd", free: "#f59e0b", rule: "#a78bfa",
-  prev_contract: "#94a3b8", adjust: "#cbd5e1", contract_up: "#34d399", special: "#10b981",
+  prev_contract: "#94a3b8", adjust: "#cbd5e1", contract_up: "#34d399", special: "#10b981", order_adjust: "#f87171",
 };
-const KIND_ORDER = ["contract_disc", "contract_free", "free", "rule", "prev_contract", "adjust", "contract_up", "special"];
+const KIND_ORDER = ["contract_disc", "contract_free", "free", "rule", "prev_contract", "adjust", "contract_up", "special", "order_adjust"];
 const MEAL_TXT: Record<string, string> = { lunch: "중식", dinner: "석식", mix: "중식·석식" };
 const ROWS_LIMIT = 50;
+const POLICY_FROM = "2023-11-27";     // [P7-2d] 계약 단가 표 시작일 — 이전 가격 유형은 참고 불가
+const POLICY_LOG_FROM = "2025-12-01"; // 계약 단가 변경 기록 시작 — 이전은 현재 계약 기준 추정
 
 const colorOf = (k: string) => KIND_COLOR[k] ?? "#cbd5e1";
 const labelOf = (k: string) => KIND_LABEL[k] ?? k;
@@ -160,6 +163,13 @@ export default function SalesImpact({ from, to, meal, gran, ready }: {
           )}
           {data.meta.failed.length > 0 && (
             <Chip tone="danger" title={data.meta.failed.map((f) => `${f.date ?? "-"}: ${f.error}`).join("\n")}>집계 실패 {data.meta.failed.length}건</Chip>
+          )}
+          {data.meta.from < POLICY_FROM && (
+            <Chip tone="caution" title="계약 단가 표는 2023-11-27부터 — 그 전 기간의 계약 할인·단가 조정 등 유형 구분은 참고 불가 (금액 합계는 정확)">
+              {data.meta.to < POLICY_FROM ? "계약 단가 기록 없음 — 가격 유형 참고 불가" : "2023-11-27 이전 가격 유형 참고 불가"}</Chip>
+          )}
+          {data.meta.to >= POLICY_FROM && data.meta.from < POLICY_LOG_FROM && (
+            <Chip tone="caution" title="계약 단가 변경 기록은 2025-12부터 — 그 전 기간은 현재 계약 단가로 판정한 추정">현재 계약 기준 추정 (2025-11 이전)</Chip>
           )}
           {busy && <span>갱신 중…</span>}
         </div>
