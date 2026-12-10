@@ -162,7 +162,7 @@ def ensure_range(frm: date, to: date, now: datetime | None = None, force: bool =
         return {"saved": [], "failed": [], "live": live, "pending": []}
 
     have = {r["work_date"]: r for r in dash_db.rows(
-        "SELECT work_date, cache_version, saved_at FROM fact_day WHERE work_date BETWEEN :a AND :b",
+        "SELECT work_date, cache_version, saved_at, lines_diff FROM fact_day WHERE work_date BETWEEN :a AND :b",  # [P7-2c-0]
         {"a": frm, "b": last})}
     days = [frm + timedelta(days=i) for i in range((last - frm).days + 1)]
     need = days if force else [d for d in days

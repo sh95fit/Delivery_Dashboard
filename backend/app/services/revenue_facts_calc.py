@@ -301,6 +301,8 @@ def needs_save(d: date, row: dict | None, today: date, version: str, refresh_day
     """저장 안 됨 / 집계 버전 바뀜 / 최근 refresh_days일인데 오늘 아직 다시 저장 안 함 → 저장."""
     if row is None or row.get("cache_version") != version:
         return True
+    if "lines_diff" in row and row["lines_diff"] is None:     # [P7-2c-0] 상품 행(fact_sale_line) 생기기 전 저장분
+        return True
     saved = row.get("saved_at")
     if saved is None:
         return True
