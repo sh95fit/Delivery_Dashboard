@@ -13,8 +13,9 @@ router = APIRouter(prefix="/sales", tags=["sales"])
 def get_overview(from_date: date_type = Query(..., alias="from"), to_date: date_type = Query(..., alias="to"),
                  gran: str = Query("day"), meal: str = Query("all"),
                  cmp_from: date_type | None = Query(None), cmp_to: date_type | None = Query(None),
+                 unit: str | None = Query(None), cmp: str | None = Query(None),  # [P7-2c]
                  _: str = Depends(require_admin)):
-    return guard(svc.overview, from_date, to_date, gran, meal, cmp_from, cmp_to, fail="매출 추이 조회 실패")
+    return guard(svc.overview, from_date, to_date, gran, meal, cmp_from, cmp_to, unit, cmp, fail="매출 추이 조회 실패")
 
 
 @router.get("/breakdown")
@@ -22,8 +23,9 @@ def get_breakdown(dim: str = Query(...),
                   from_date: date_type = Query(..., alias="from"), to_date: date_type = Query(..., alias="to"),
                   meal: str = Query("all"),
                   cmp_from: date_type | None = Query(None), cmp_to: date_type | None = Query(None),
+                 unit: str | None = Query(None), cmp: str | None = Query(None),  # [P7-2c]
                   _: str = Depends(require_admin)):
-    return guard(svc.breakdown, from_date, to_date, dim, meal, cmp_from, cmp_to, fail="기준별 매출 조회 실패")
+    return guard(svc.breakdown, from_date, to_date, dim, meal, cmp_from, cmp_to, unit, cmp, fail="기준별 매출 조회 실패")
 
 
 @router.get("/refunds")

@@ -12,14 +12,14 @@ import ErrorBox from "@/components/ui/ErrorBox";
 import Spinner from "@/components/ui/Spinner";
 import BarChart, { ChartTip } from "@/components/ui/BarChart";
 import type { BarItem, TipRow } from "@/components/ui/BarChart";
-import PeriodPicker, { addDays, daysOf, thisMonth } from "@/components/ui/PeriodPicker";
+import PeriodPicker, { daysOf, thisMonth } from "@/components/ui/PeriodPicker";
 import type { Period } from "@/components/ui/PeriodPicker";
 import SalesImpact from "./SalesImpact";      // [P7-2b-4]
 import SalesRefunds from "./SalesRefunds";    // [P7-2b-6]
 import * as api from "@/api/sales";
 import type { Breakdown, DimRow, Overview, SalesBucket, SalesDim, SalesGran, SalesMeal } from "@/api/sales";
 import { errText } from "@/lib/form";
-import { monthRange, num, won } from "@/lib/format";
+import { num, won } from "@/lib/format";
 
 type Metric = "net" | "meals" | "refund";
 type Cmp = "none" | "prev" | "yoy";
@@ -36,9 +36,10 @@ const PAGE_ROWS = 20;
 type View = "impact" | "refunds";
 const VIEWS: Array<[View, string]> = [["impact", "매출 영향 · 상품별"], ["refunds", "환불 분석"]];   // [P7-2b-6]
 // [P7-2a-1] 기준 안내 (마우스 오버)
-const CMP_HELP = "날짜 기준 비교 (영업일 수가 다를 수 있어 영업일 평균으로 비교 권장)\n"
-  + "이전 기간 — 일: 전날 · 주: 지난주 · 월: 전월 같은 날짜 구간 · 직접 기간: 바로 앞 같은 길이 · 연: 1년 전\n"
-  + "전년 동기 — 1년 전 같은 날짜";
+// [P7-2c] 비교 기간은 서버 규칙 (sales_period)
+const CMP_HELP = "비교 기간 (영업일 수가 다르면 영업일 평균으로 비교 권장)\n"
+  + "이전 기간 — 일: 직전 같은 요일 영업일(휴무·판매 0원이면 그 전 같은 요일, 최대 4주) · 주: 지난주 같은 요일 범위 · 월: 진행 중이면 전월 1일~같은 날짜, 끝난 달이면 전월 전체 · 연·직접 기간: 없음\n"
+  + "전년 동기 — 일·주: 364일 전(같은 요일) · 월: 1년 전 같은 월(같은 규칙) · 연: 1년 전 1/1~같은 날짜(끝난 해는 전체) · 직접 기간: 1년 전 같은 날짜";
 const EST_HELP = "배송 기록(delivery)이 아직 없는 영업일 — 주문 기준 수치 (마감 전이면 앱 미전환 선택 포함).\n"
   + "지난 날짜에 표시되면 그날 배송 기록 누락 확인 필요";
 
@@ -49,25 +50,31 @@ const normQ = (s: string) => s.toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
 const moneyAxis = (v: number) => (v >= 1e8 ? `${Number((v / 1e8).toFixed(1))}억` : v >= 1e4 ? `${num(Math.round(v / 1e4))}만` : num(v));
 const autoGran = (n: number): SalesGran => (n <= 45 ? "day" : n <= 200 ? "week" : "month");
 
-function shiftYear(d: string, n: number): string {
-  const t = new Date(`${d}T00:00:00Z`);
-  t.setUTCFullYear(t.getUTCFullYear() + n);
-  return t.toISOString().slice(0, 10);
+// [P7-2c] 비교 기준 표시 — 예: "비교 11/23(월) · 11/30 휴무 건너뜀" / "전년 12/1(월) · 휴무" / "10/1~10/31 · 영업일 25 vs 26"
+const CMP_WD = ["일", "월", "화", "수", "목", "금", "토"];
+const cmpMd = (d: string, withYear = false) =>
+  `${withYear ? `'${d.slice(2, 4)} ` : ""}${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+const cmpMdw = (d: string) => `${cmpMd(d)}(${CMP_WD[new Date(`${d}T00:00:00Z`).getUTCDay()]})`;
+const offWord = (why: string) => (why === "판매 0원" ? "판매 0원" : "휴무");
+const NO_PREV = new Set(["year", "range"]);
+
+function cmpText(ov: Overview): string {
+  const b = ov.cmp_basis;
+  const c = ov.compare;
+  if (!b) return c ? `비교 ${c.from} ~ ${c.to}` : "";
+  const skip = b.skipped.length ? ` · ${b.skipped.map((x) => `${cmpMd(x.date)} ${offWord(x.why)}`).join(", ")} 건너뜀` : "";
+  if (!b.found || !c) return `${b.label} 없음 — 4주 안에 영업일 없음${skip}`;
+  if (b.unit === "day") return `${b.label} ${cmpMdw(c.from)}${b.closed ? ` · ${offWord(b.closed)}` : ""}${skip}`;
+  const y = c.from.slice(0, 4) !== ov.meta.from.slice(0, 4);
+  return `${cmpMd(c.from, y)}~${cmpMd(c.to, y)} · 영업일 ${ov.totals.open_days} vs ${c.totals.open_days}`;
 }
-/** 비교 기간 — 월: 전월 같은 날짜 구간, 주: 지난주, 연·전년 동기: 1년 전, 일·직접: 바로 앞 같은 길이 */
-function cmpRange(p: Period, c: Cmp): { from: string; to: string } | null {
-  if (c === "none") return null;
-  if (c === "yoy" || p.gran === "year") return { from: shiftYear(p.from, -1), to: shiftYear(p.to, -1) };
-  const len = daysOf(p);
-  if (p.gran === "month") {
-    const [y, m] = p.from.split("-").map(Number);
-    const pf = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 2, 1)).toISOString().slice(0, 10);
-    const pEnd = monthRange(pf.slice(0, 7))[1];
-    const pt = addDays(pf, len - 1);
-    return { from: pf, to: pt < pEnd ? pt : pEnd };
-  }
-  if (p.gran === "week") return { from: addDays(p.from, -7), to: addDays(p.to, -7) };
-  return { from: addDays(p.from, -len), to: addDays(p.from, -1) };
+
+function cmpWhy(ov: Overview): string {
+  const b = ov.cmp_basis;
+  if (!b) return "";
+  const r = b.skipped.map((x) => `${x.date} ${x.why}`);
+  if (b.closed && ov.compare) r.push(`${ov.compare.from} ${b.closed}`);
+  return r.length ? `\n\n${r.join("\n")}` : "";
 }
 
 function tickOf(b: SalesBucket, g: SalesGran): string {
@@ -131,13 +138,12 @@ export default function SalesPage() {
 
   const pkey = `${period.from}|${period.to}`;
   const gran = granSel && granSel.for === pkey ? granSel.g : autoGran(daysOf(period));
-  const cr = cmpRange(period, cmp);
-  const cmpFrom = cr?.from ?? "";
-  const cmpTo = cr?.to ?? "";
+  const cmpEff: Cmp = NO_PREV.has(period.gran) && cmp === "prev" ? "yoy" : cmp;   // [P7-2c] 연·직접 기간 = 전년 동기만
+  const unit = cmpEff === "none" ? undefined : period.gran;
   const base = useMemo(() => ({
-    from: period.from, to: period.to, meal, cmp_from: cmpFrom || undefined, cmp_to: cmpTo || undefined,
-  }), [period.from, period.to, meal, cmpFrom, cmpTo]);
-  const keyOf = (d: SalesDim) => `${base.from}|${base.to}|${base.meal}|${cmpFrom}|${cmpTo}|${d}`;
+    from: period.from, to: period.to, meal, unit, cmp: cmpEff === "none" ? undefined : cmpEff,
+  }), [period.from, period.to, meal, unit, cmpEff]);
+  const keyOf = (d: SalesDim) => `${base.from}|${base.to}|${base.meal}|${base.unit ?? ""}|${base.cmp ?? ""}|${d}`;
   const bdKey = useRef("");
   const dimRef = useRef(dim);
   dimRef.current = dim;
@@ -216,7 +222,7 @@ export default function SalesPage() {
   const maxShare = rows.reduce((m, r) => Math.max(m, r.share), 0);
 
   const t = ov?.totals;
-  const pv = ov?.compare?.totals;
+  const pv = (ov?.compare?.pending?.length ?? 0) > 0 ? undefined : ov?.compare?.totals;   // [P7-2c] 준비 중이면 증감 숨김
   const hasCmp = Boolean(bd?.compare);
   const isLu = bd?.dim === "lineup";
   const cmpCols: Col[] = hasCmp ? [{ label: "비교 기간", num: true }, { label: "증감", num: true }] : [];
@@ -247,21 +253,19 @@ export default function SalesPage() {
             ))}
           </div>
           <label className="sl-lbl" title={CMP_HELP}>비교
-            <select className="input" value={cmp} onChange={(e) => setCmp(e.target.value as Cmp)}>
-              {CMPS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            <select className="input" value={cmpEff} onChange={(e) => setCmp(e.target.value as Cmp)}>
+              {CMPS.filter(([k]) => !(NO_PREV.has(period.gran) && k === "prev")).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
             </select>
           </label>
         </div>
         {ov && (
           <div className="sl-meta">
             <span>금액 부가세 제외 · 배송일 기준</span>
-            {ov.compare && (
-              <span title={CMP_HELP}>비교({CMPS.find(([k]) => k === cmp)?.[1]}) {ov.compare.from} ~ {ov.compare.to}</span>
-            )}
+            {(ov.cmp_basis || ov.compare) && <span title={`${CMP_HELP}${cmpWhy(ov)}`}>{cmpText(ov)}</span>}
             {(ov.compare?.pending?.length ?? 0) > 0 && (
               <>
                 <Chip tone="caution" title={(ov.compare?.pending ?? []).join(", ")}>
-                  비교 기간 저장 안 된 {ov.compare?.pending?.length}일 제외됨 (비교값이 작게 보일 수 있음)
+                  비교 데이터 준비 중 — 저장 안 된 {ov.compare?.pending?.length}일 (채운 뒤 증감 표시)
                 </Chip>
                 {ov.meta.pending.length === 0 && <Button size="sm" onClick={again} disabled={busy}>이어서 채우기</Button>}
               </>

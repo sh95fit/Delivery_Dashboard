@@ -16,9 +16,15 @@ export interface SalesTotals {
   avg_net: number | null; avg_meals: number | null; net_per_day: number | null;
 }
 export interface SalesBucket extends SalesTotals { key: string; start: string; end: string }
+// [P7-2c] 비교 기간 근거 (서버 규칙 sales_period)
+export interface CmpBasis {
+  cmp: string; unit: string; label: string; found: boolean;
+  skipped: Array<{ date: string; why: string }>; closed: string | null;
+}
 export interface Overview {
   meta: SalesMeta; gran: SalesGran; meal: SalesMeal; totals: SalesTotals; series: SalesBucket[];
   compare?: { from: string; to: string; totals: SalesTotals; pending?: string[]; failed?: SalesMeta["failed"] }; // [P7-2a-1]
+  cmp_basis?: CmpBasis;
 }
 export interface DimRow extends Partial<SalesTotals> {
   key: string; label: string | null; share: number;
@@ -30,7 +36,7 @@ export interface Breakdown {
   meta: SalesMeta; dim: SalesDim; meal: SalesMeal; rows: DimRow[]; compare?: { from: string; to: string };
 }
 
-export type SalesQuery = { from: string; to: string; meal: SalesMeal; cmp_from?: string; cmp_to?: string };
+export type SalesQuery = { from: string; to: string; meal: SalesMeal; cmp_from?: string; cmp_to?: string; unit?: string; cmp?: string };
 const qs = (o: Record<string, string | undefined>) =>
   Object.entries(o).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v ?? "")}`).join("&");
 

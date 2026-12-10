@@ -22,6 +22,8 @@ from app.services import sales_calc as calc
 from app.services import revenue_facts_calc as rfc            # [P7-2b-5]
 from app.services import day_aggregate, price_kind            # [P7-2b-3]
 from app.services import sale_impact_calc as sic
+from app.services import sales_period as sp  # [P7-2c]
+from app.services.business_days import day_status
 from app.services.day_aggregate import KST
 
 logger = logging.getLogger("sales")
@@ -186,8 +188,50 @@ def _account_names(ids) -> dict[int, str]:
         return {}
 
 
+# [P7-2c] 비교 후보 날짜의 판매 (저장된 날만. 판매 = 환불 제외 상품 행 합, 부가세 포함)
+SQL_DAY_SALES = """SELECT d.work_date, COALESCE(SUM(l.amount_vat) FILTER (WHERE NOT l.is_refund), 0) AS sales
+    FROM fact_day d LEFT JOIN fact_sale_line l ON l.work_date = d.work_date
+    WHERE d.work_date BETWEEN :a AND :b GROUP BY d.work_date"""
+
+
+def _closed_fn(a: date, b: date):
+    """[P7-2c] 날짜 -> 휴무 사유(영업이면 None). 휴무 = 달력(일요일·공휴일·지정 휴무) 또는 저장된 날 판매 0원."""
+    try:
+        ov = calendar_service.overrides(a, b)
+    except Exception:  # noqa: BLE001 - 지정 휴무를 못 읽으면 규칙만
+        logger.exception("휴무 지정 조회 실패 %s~%s", a, b)
+        ov = {}
+    try:
+        sales = {calc.as_date(r["work_date"]): int(r["sales"] or 0)
+                 for r in dash_db.rows(SQL_DAY_SALES, {"a": a, "b": b})}
+    except Exception:  # noqa: BLE001 - 판매를 못 읽으면 달력만
+        logger.exception("비교 후보 판매 조회 실패 %s~%s", a, b)
+        sales = {}
+
+    def f(d: date):
+        ok, why, _ = day_status(d, ov)
+        if not ok:
+            return why or "휴무"
+        return "판매 0원" if sales.get(d) == 0 else None
+    return f
+
+
+def _cmp_range(frm: date, to: date, unit, cmp, cmp_from, cmp_to):
+    """[P7-2c] 비교 기간 = 서버 규칙(sales_period). cmp 없으면 예전 방식(cmp_from·cmp_to 직접 지정)."""
+    if not cmp or cmp == "none":
+        return (cmp_from, cmp_to, None) if cmp_from and cmp_to else (None, None, None)
+    unit = unit or "range"
+    sp.check(unit, cmp)
+    w = sp.probe_window(unit, cmp, frm)
+    r = sp.compare_range(unit, cmp, frm, to, _closed_fn(*w) if w else None)
+    basis = {"cmp": cmp, "unit": unit, "label": r["label"], "found": r["found"], "closed": r["closed"],
+             "skipped": [{"date": x["date"].isoformat(), "why": x["why"]} for x in r["skipped"]]}
+    return r["from"], r["to"], basis
+
+
 def overview(frm: date, to: date, gran: str = "day", meal: str = "all",
-             cmp_from: date | None = None, cmp_to: date | None = None) -> dict:
+             cmp_from: date | None = None, cmp_to: date | None = None,
+             unit: str | None = None, cmp: str | None = None) -> dict:
     calc.check(gran=gran, meal=meal)
     now = datetime.now(KST)
     cur = load(frm, to, now)
@@ -196,12 +240,15 @@ def overview(frm: date, to: date, gran: str = "day", meal: str = "all",
     out = {"meta": _meta(cur), "gran": gran, "meal": meal,
            "totals": calc.totals(stops, cur["frm"], cur["to"], is_open),
            "series": calc.series(stops, cur["frm"], cur["to"], gran, is_open)}
-    if cmp_from and cmp_to:
-        prev = load(cmp_from, cmp_to, now)
+    cf, ct, basis = _cmp_range(cur["frm"], cur["to"], unit, cmp, cmp_from, cmp_to)
+    if basis:
+        out["cmp_basis"] = basis
+    if cf and ct:
+        prev = load(cf, ct, now)
         p_open = calendar_service.open_checker(prev["frm"], prev["to"])
         out["compare"] = {"from": prev["frm"].isoformat(), "to": prev["to"].isoformat(),
                           "totals": calc.totals(calc.pick_meal(prev["stops"], meal), prev["frm"], prev["to"], p_open),
-                          "pending": prev["pending"], "failed": prev["failed"]}      # [P7-2a-1]
+                          "pending": prev["pending"], "failed": prev["failed"]}
     return out
 
 
@@ -217,17 +264,19 @@ def _dim_rows(cur: dict, dim: str, meal: str) -> list[dict]:
 
 
 def breakdown(frm: date, to: date, dim: str, meal: str = "all",
-              cmp_from: date | None = None, cmp_to: date | None = None) -> dict:
+              cmp_from: date | None = None, cmp_to: date | None = None,
+              unit: str | None = None, cmp: str | None = None) -> dict:
     calc.check(dim=dim, meal=meal)
     now = datetime.now(KST)
     cur = load(frm, to, now)
     rows = _dim_rows(cur, dim, meal)
     out = {"meta": _meta(cur), "dim": dim, "meal": meal}
-    if cmp_from and cmp_to:
-        prev = load(cmp_from, cmp_to, now)
+    cf, ct, basis = _cmp_range(cur["frm"], cur["to"], unit, cmp, cmp_from, cmp_to)   # [P7-2c]
+    if cf and ct:
+        prev = load(cf, ct, now)
         rows = calc.with_compare(rows, _dim_rows(prev, dim, meal))
         out["compare"] = {"from": prev["frm"].isoformat(), "to": prev["to"].isoformat(),
-                          "pending": prev["pending"], "failed": prev["failed"]}      # [P7-2a-1]
+                          "pending": prev["pending"], "failed": prev["failed"], "basis": basis}
     if dim == "account":
         names = _account_names(int(r["key"]) for r in rows if r["key"] != "none")
         for r in rows:
