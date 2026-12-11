@@ -13,6 +13,7 @@ export interface SalesTotals {
   gross_revenue: number; refund_amount: number; net_revenue: number; cancel_loss: number; internal_net: number;
   meals: number; lunch_meals: number; dinner_meals: number; stops: number; cancel_stops: number;
   addresses?: number; // [P7-2c-4] 서로 다른 배송지 수 (stops = 배송 건수)
+  internal_stops?: number; internal_meals?: number; unlinked_stops?: number; unlinked_net?: number; // [P7-2c-5]
   open_days: number; accounts: number; data_days: number;
   avg_net: number | null; avg_meals: number | null; net_per_day: number | null;
   other_qty?: number | null; total_meals?: number | null; // [P7-2c-3] 기타 상품 수량 · 총 식수(주력 + 기타)
@@ -29,6 +30,7 @@ export interface Overview {
   cmp_basis?: CmpBasis;
 }
 export interface DimRow extends Partial<SalesTotals> {
+  unlinked_stops?: number; // [P7-2c-5] 노선 미연결 행 건수
   key: string; label: string | null; share: number;
   qty?: number; internal_qty?: number; group?: string; meal?: "lunch" | "dinner" | "mix";   // 라인업
   cmp_net_revenue?: number; delta?: number; delta_rate?: number | null; cmp_avg_net?: number | null;

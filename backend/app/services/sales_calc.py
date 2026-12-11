@@ -60,20 +60,29 @@ def pick_meal(stops, meal: str | None) -> list[dict]:
 def _new() -> dict:
     b = {k: 0 for k in NUM}
     b.update(stops=0, cancel_stops=0, open_days=0, _acc=set(), _days=set(), _addr=set())  # [P7-2c-4] _addr
+    b.update(internal_stops=0, internal_meals=0, unlinked_stops=0, unlinked_net=0)        # [P7-2c-5]
     return b
 
 
 def _add(b: dict, s: dict) -> None:
+    """[P7-2c-5] 배송 건·배송지·고객사 수 = 노선 미연결 제외 (따로 unlinked_stops · unlinked_net). 금액(NUM)은 모두 더함.
+    직원식 배송 건은 수에 포함하고 따로 internal_stops · internal_meals."""
     for k in NUM:
         b[k] += int(s.get(k) or 0)
-    if not s.get("unlinked"):          # [P7-2b-5] 노선 미연결 = 배송지 수에서 제외
-        b["stops"] += 1                # stops = 배송 건수 (같은 배송지 여러 날 = 여러 건)
-        if s.get("address_id") is not None:              # [P7-2c-4] 서로 다른 배송지
-            b.setdefault("_addr", set()).add(s["address_id"])
+    if s.get("unlinked"):
+        b["unlinked_stops"] += 1
+        b["unlinked_net"] += int(s.get("net_revenue") or 0)
+    else:
+        b["stops"] += 1                # 배송 건수 (같은 배송지 여러 날 = 여러 건)
+        if s.get("address_id") is not None:
+            b["_addr"].add(s["address_id"])
+        if s.get("account_id") is not None:
+            b["_acc"].add(s["account_id"])
+        if s.get("is_internal"):
+            b["internal_stops"] += 1
+            b["internal_meals"] += int(s.get("meals") or 0)
     if s.get("cancelled"):
         b["cancel_stops"] += 1
-    if s.get("account_id") is not None:
-        b["_acc"].add(s["account_id"])
     b["_days"].add(as_date(s["work_date"]))
 
 
@@ -124,7 +133,7 @@ def by_weekday(stops, frm: date, to: date, is_open) -> list[dict]:
     for s in stops:
         _add(acc[as_date(s["work_date"]).weekday()], s)
     return [{"key": str(wd), "label": WEEKDAYS[wd], **_finish(b)}
-            for wd, b in acc.items() if b["open_days"] or b["stops"]]
+            for wd, b in acc.items() if b["open_days"] or b["stops"] or b["unlinked_stops"]]
 
 
 def region_label(s: dict) -> str:

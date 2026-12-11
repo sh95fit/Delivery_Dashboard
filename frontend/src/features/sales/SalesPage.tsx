@@ -17,7 +17,7 @@ import type { Period } from "@/components/ui/PeriodPicker";
 import SalesImpact from "./SalesImpact";      // [P7-2b-4]
 import SalesRefunds from "./SalesRefunds";    // [P7-2b-6]
 import * as api from "@/api/sales";
-import type { Breakdown, DimRow, Overview, SalesBucket, SalesDim, SalesGran, SalesMeal } from "@/api/sales";
+import type { Breakdown, DimRow, Overview, SalesBucket, SalesDim, SalesGran, SalesMeal, SalesTotals } from "@/api/sales";
 import { errText } from "@/lib/form";
 import { num, won } from "@/lib/format";
 
@@ -97,14 +97,15 @@ function Delta({ cur, prev, inverse }: { cur?: number | null; prev?: number | nu
   return <span className={`sv-delta ${up !== Boolean(inverse) ? "good" : "bad"}`}>{up ? "▲" : "▼"} {Math.abs(r * 100).toFixed(1)}%</span>;
 }
 
-function Kpi({ title, value, sub, cur, prev, prevText, inverse }: {
-  title: string; value: string; sub: string; cur?: number | null; prev?: number | null; prevText?: string; inverse?: boolean;
+function Kpi({ title, value, sub, extra, cur, prev, prevText, inverse }: {
+  title: string; value: string; sub: string; extra?: string; cur?: number | null; prev?: number | null; prevText?: string; inverse?: boolean;
 }) {
   return (
     <div className="stat">
       <div className="stat-title">{title}</div>
       <div className="stat-value">{value}</div>
       <div className="stat-sub">{sub}</div>
+      {extra && <div className="stat-sub">{extra}</div>}
       {prevText !== undefined && (
         <div className="sl-cmp"><Delta cur={cur} prev={prev} inverse={inverse} /><span>비교 {prevText}</span></div>
       )}
@@ -117,6 +118,14 @@ function DeltaCell({ r }: { r: DimRow }) {
   if (!d) return <span className="muted">-</span>;
   const rate = r.delta_rate == null ? "신규" : `${d > 0 ? "▲" : "▼"}${Math.abs(r.delta_rate * 100).toFixed(1)}%`;
   return <span className={`sv-delta ${d > 0 ? "good" : "bad"}`}>{d > 0 ? "+" : "−"}{num(Math.abs(d))} ({rate})</span>;
+}
+
+// [P7-2c-5] 배송 카드 보조 줄 — 직원식(수에 포함, 영향 확인용) · 노선 미연결(수에서 제외, 금액은 순매출 포함)
+function deliveryExtra(t: SalesTotals): string | undefined {
+  const parts: string[] = [];
+  if (t.internal_stops) parts.push(`직원식 ${num(t.internal_stops)}건 · ${num(t.internal_meals ?? 0)}식 (매출 제외 ${won(t.internal_net)})`);
+  if (t.unlinked_stops) parts.push(`노선 미연결 ${num(t.unlinked_stops)}건 (${won(t.unlinked_net ?? 0)})`);
+  return parts.length ? parts.join(" · ") : undefined;
 }
 
 export default function SalesPage() {
@@ -192,7 +201,7 @@ export default function SalesPage() {
     if (!ov) return [];
     const g = ov.gran;
     return ov.series
-      .filter((b) => !(g === "day" && b.open_days === 0 && b.stops === 0))   // 일별: 휴무일 제외
+      .filter((b) => !(g === "day" && b.open_days === 0 && b.stops === 0 && !b.unlinked_stops))   // 일별: 휴무일 제외
       .map((b) => {
         const segs = metric === "net" ? [{ key: "n", color: C.net, value: b.net_revenue }]
           : metric === "meals" ? [{ key: "l", color: C.lunch, value: b.lunch_meals }, { key: "d", color: C.dinner, value: b.dinner_meals }]
@@ -201,7 +210,7 @@ export default function SalesPage() {
           { key: "g", label: "총매출", value: won(b.gross_revenue) },
           { key: "r", color: C.refund, label: "환불", value: won(b.refund_amount), sub: pct(b.refund_amount, b.gross_revenue), em: metric === "refund" },
           { key: "m", label: "식수", value: `${num(b.meals)}식`, sub: `중 ${num(b.lunch_meals)} · 석 ${num(b.dinner_meals)}`, em: metric === "meals" },
-          { key: "s", label: "배송", value: `${num(b.stops)}건`, sub: `배송지 ${num(b.addresses ?? 0)}곳 · 고객사 ${num(b.accounts)}` },  // [P7-2c-4]
+          { key: "s", label: "배송 건", value: `${num(b.stops)}건`, sub: `배송지 ${num(b.addresses ?? 0)}곳 · 고객사 ${num(b.accounts)}` },  // [P7-2c-4]
           ...(g !== "day" ? [{ key: "a", label: "영업일 평균", value: b.avg_net == null ? "-" : won(b.avg_net), sub: `${b.open_days}일` }] : []),
         ];
         return {
@@ -313,11 +322,11 @@ export default function SalesPage() {
               cur={t.meals} prev={pv?.meals} prevText={pv ? `${num(pv.meals)}식` : undefined} />
             <Kpi title="환불" value={won(t.refund_amount)} sub={`총매출의 ${pct(t.refund_amount, t.gross_revenue)}`} inverse
               cur={t.refund_amount} prev={pv?.refund_amount} prevText={pv ? won(pv.refund_amount) : undefined} />
-            {/* [P7-2c-4] 배송지 = 서로 다른 배송지 수 (중복 제외) · 배송 건 = 날짜별 배송 횟수 합 */}
-            <Kpi title="배송지" value={`${num(t.addresses ?? t.stops)}곳`}
-              sub={`배송 ${num(t.stops)}건 · 고객사 ${num(t.accounts)} · 취소 ${num(t.cancel_stops)}건 (손실 ${won(t.cancel_loss)})`}
-              cur={t.addresses ?? t.stops} prev={pv ? (pv.addresses ?? pv.stops) : undefined}
-              prevText={pv ? `${num(pv.addresses ?? pv.stops)}곳` : undefined} />
+            {/* [P7-2c-5] 배송 건(중복 포함) 메인 · 배송지·고객사(중복 제외)·취소 보조 · 직원식·노선 미연결 따로 */}
+            <Kpi title="배송 건" value={`${num(t.stops)}건`}
+              sub={`배송지 ${num(t.addresses ?? 0)}곳 · 고객사 ${num(t.accounts)} · 취소 ${num(t.cancel_stops)}건${t.cancel_loss ? ` (손실 ${won(t.cancel_loss)})` : ""}`}
+              extra={deliveryExtra(t)}
+              cur={t.stops} prev={pv?.stops} prevText={pv ? `${num(pv.stops)}건` : undefined} />
           </div>
 
           <Panel
@@ -394,7 +403,9 @@ export default function SalesPage() {
                       {bd.dim === "weekday" && r.open_days ? <small className="muted"> · {r.open_days}일</small> : null}
                     </td>
                     <td className="num">{num(r.meals)}</td>
-                    <td className="num">{num(r.stops)}</td>
+                    <td className="num">{r.key === "unlinked"
+                      ? <span className="muted" title="노선 미연결 — 배송 건 수에서 제외 (금액은 순매출 포함)">{num(r.unlinked_stops ?? 0)}건 제외</span>
+                      : num(r.stops)}</td>
                     <td className="num">{won(r.refund_amount)}</td>
                     {cmpTds(r)}
                   </tr>
