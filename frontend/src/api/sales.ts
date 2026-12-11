@@ -14,6 +14,7 @@ export interface SalesTotals {
   meals: number; lunch_meals: number; dinner_meals: number; stops: number; cancel_stops: number;
   open_days: number; accounts: number; data_days: number;
   avg_net: number | null; avg_meals: number | null; net_per_day: number | null;
+  sold_qty?: number | null; lineup_qty?: number | null; other_qty?: number | null; // [P7-2c-2] 판매 수량 (전 상품)
 }
 export interface SalesBucket extends SalesTotals { key: string; start: string; end: string }
 // [P7-2c] 비교 기간 근거 (서버 규칙 sales_period)

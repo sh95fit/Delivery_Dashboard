@@ -130,6 +130,7 @@ export default function SalesImpact({ from, to, meal, gran, ready }: {
   }
 
   const w = data.waterfall;
+  const noPolicy = data.meta.to < POLICY_FROM;   // [P7-2c-2] 계약 단가 기록 전 기간 = 가격 유형·기준가 비교 숨김
   const oc = data.order_check;
   const kinds = data.kinds.filter((k) => k.key !== "no_base");
   const maxAbs = kinds.reduce((m, k) => Math.max(m, Math.abs(k.impact_ex)), 0);
@@ -175,12 +176,16 @@ export default function SalesImpact({ from, to, meal, gran, ready }: {
         </div>
         {error && <div className="mt"><ErrorBox message={error} /></div>}
         <div className="stat-grid mt">
-          <Stat title="기준가 매출" value={won(w.base_sales)} sub="모든 판매를 기준가로 팔았을 때" />
-          <Stat title="가격 영향" value={signed(w.impact)} sub={`기준가 매출의 ${pct(Math.abs(w.impact), w.base_sales)}`} />
+          {!noPolicy && <Stat title="기준가 매출" value={won(w.base_sales)} sub="모든 판매를 기준가로 팔았을 때" />}
+          {!noPolicy && <Stat title="가격 영향" value={signed(w.impact)} sub={`기준가 매출의 ${pct(Math.abs(w.impact), w.base_sales)}`} />}
           <Stat title="판매 총매출" value={won(w.gross)} sub={`환불 ${won(w.refund)} · 배송 취소 손실 ${won(w.cancel)}`} />
           <Stat title="순매출" value={won(w.net)} sub="판매 총매출 − 환불 − 배송 취소 손실" />
         </div>
-        <div className="mt">
+        {noPolicy ? (
+          <div className="muted small mt">
+            계약 단가 기록(2023-11-27~) 이전 기간이라 가격 유형을 구분하지 않습니다. 판매 총매출 · 순매출 · 상품별 매출은 정확합니다.
+          </div>
+        ) : <div className="mt">
           <DataTable columns={kindCols}>
             {kinds.map((k) => (
               <tr key={k.key}>
@@ -204,7 +209,7 @@ export default function SalesImpact({ from, to, meal, gran, ready }: {
               </tr>
             ))}
           </DataTable>
-        </div>
+        </div>}
       </Panel>
 
       {kind && (
@@ -241,7 +246,7 @@ export default function SalesImpact({ from, to, meal, gran, ready }: {
         </Panel>
       )}
 
-      <Panel title="매출 영향 추이" desc="할인·무상 등 기준가보다 낮게 판 금액 (막대) · 마우스를 올리면 유형별 금액 · 할증·특별 단가는 툴팁에 표시">
+      {!noPolicy && <Panel title="매출 영향 추이" desc="할인·무상 등 기준가보다 낮게 판 금액 (막대) · 마우스를 올리면 유형별 금액 · 할증·특별 단가는 툴팁에 표시">
         {items.every((it) => it.segs.length === 0)
           ? <div className="muted small">이 기간에 기준가보다 낮게 판 내역이 없습니다.</div>
           : <BarChart items={items} fmtAxis={moneyAxis} />}
@@ -250,7 +255,7 @@ export default function SalesImpact({ from, to, meal, gran, ready }: {
             {used.map((k) => <span key={k} className="rr-lg"><i style={{ background: colorOf(k) }} />{labelOf(k)}</span>)}
           </div>
         )}
-      </Panel>
+      </Panel>}
 
       <Panel title="상품별 매출 (판매된 모든 상품)"
         desc="주력 라인업 = 구·신 상품 ID 합산 · 기타 = 상품별 한 줄 (새 상품 자동 추가) · 직원식 제외 · 합계 = 순매출">
@@ -274,7 +279,7 @@ export default function SalesImpact({ from, to, meal, gran, ready }: {
         </DataTable>
       </Panel>
 
-      <Panel title="매출 영향 큰 고객사" desc={`기준가 대비 영향이 큰 순 상위 ${data.accounts.rows.length}곳 / 전체 ${num(data.accounts.count)}곳 · 직원식 제외`}>
+      {!noPolicy && <Panel title="매출 영향 큰 고객사" desc={`기준가 대비 영향이 큰 순 상위 ${data.accounts.rows.length}곳 / 전체 ${num(data.accounts.count)}곳 · 직원식 제외`}>
         {data.accounts.rows.length === 0 ? <div className="muted small">없습니다.</div> : (
           <DataTable columns={accCols}>
             {data.accounts.rows.map((a) => {
@@ -292,7 +297,7 @@ export default function SalesImpact({ from, to, meal, gran, ready }: {
             })}
           </DataTable>
         )}
-      </Panel>
+      </Panel>}
     </>
   );
 }

@@ -413,3 +413,23 @@ def lineup_rows(prod_lines, meal: str | None = "all") -> list[dict]:
     lu = sorted((r for r in rows if r["group"] != "other"),
                 key=lambda r: (_GROUP_ORDER.index(r["group"]) if r["group"] in _GROUP_ORDER else 99, r["key"]))
     return lu + sorted((r for r in rows if r["group"] == "other"), key=lambda r: -r["net_revenue"])
+
+
+# ---------------------------------------------------------------- [P7-2c-2] 판매 수량 (전 상품)
+ADJUST_PID = 0      # sale_line_calc 주문 합계 보정 행 (금액만, 수량 아님)
+
+
+def qty_totals(prod_lines, meal: str | None = "all") -> dict:
+    """판매 수량 = 판매 − 환불, 직원식 포함, 배송 취소·주문 합계 보정 제외 (lineup_rows qty와 같은 규칙).
+    식사 = 상품 행 식사(라인업 = 상품 식사, 기타 = 배송 건 식사)."""
+    whole = meal in (None, "all")
+    lu = other = 0
+    for ln in prod_lines:
+        if ln["cancelled"] or int(ln["product_id"]) == ADJUST_PID or (not whole and ln.get("meal") != meal):
+            continue
+        q = (-1 if ln["is_refund"] else 1) * int(ln.get("qty") or 0)
+        if ln.get("lineup"):
+            lu += q
+        else:
+            other += q
+    return {"sold_qty": lu + other, "lineup_qty": lu, "other_qty": other}
