@@ -52,6 +52,10 @@ def _finish(x: dict) -> dict:
             "route_min": round(int(x.get("route_ms") or 0) / 60000)}
 
 
+def _hm(v) -> str | None:   # [P8-0b-2a] TIME -> HH:MM (없으면 None)
+    return None if v is None else str(v)[:5]
+
+
 def _timed(timing: dict, key: str, fn):
     s = time.perf_counter()
     try:
@@ -132,6 +136,7 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
                                  WHERE deleted_at IS NULL AND mode = 'replace' AND work_date BETWEEN :a AND :b ORDER BY id""", p):
             owned.setdefault((o["worker_id"], o["work_date"]), int(o["manager_id"]))
         missing: dict[str, list[str]] = {}
+        wdetail: dict[tuple[date, int | None], list[dict]] = {}   # [P8-0b-2a] 계정×일 인력별 내역 (cells_out 전용)
         no_acc: dict[str, int] = {}
         no_acc_days: dict[str, list[date]] = {}        
         nocontract: set[str] = set()
@@ -157,6 +162,13 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
                 mid = owned.get((wid, d)) or (lg or {}).get("manager_id") or (a["manager_id"] if a else None)
                 c = cell(d, mid)
                 c["labor" if res["kind"] in ("actual", "monthly") else "labor_est"] += res["cost"]
+                if cells_out:   # [P8-0b-2a] 비용 배분용 내역 — 금액 계산에는 영향 없음
+                    rt = effective_on(rs, d, "effective_from") or {}
+                    wdetail.setdefault((d, mid), []).append({
+                        "worker_id": wid, "kind": res["kind"], "labor": int(res["cost"]), "ot": int(res["ot_pay"]),
+                        "ride_along": bool((lg or {}).get("ride_along")), "vat_applied": bool(rt.get("vat_applied")),
+                        "clock_in": _hm((lg or {}).get("clock_in")), "clock_out": _hm((lg or {}).get("clock_out")),
+                        "end_mode": (lg or {}).get("end_mode") or rt.get("end_mode") or "return"})
                 c["ot_expected"] += res["ot_pay"]
                 if (effective_on(rs, d, "effective_from") or {}).get("vat_applied"):
                     add_vat_base(wid, d, mid, res["cost"])     # [S3-P2i] 연장 예상은 근무표처럼 제외                
@@ -360,6 +372,6 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
     if cells_out:   # [P8-0a] 날짜 × 계정 (스냅샷 저장용 · 화면 응답에는 넣지 않음)
         def _nm(mid):
             return NO_ACCOUNT if mid is None else ((mgrs.get(mid) or {}).get("name") or names.get(mid) or f"계정 {mid}")
-        out["cells"] = [{"date": d.isoformat(), "manager_id": mid, "manager_name": _nm(mid), **_finish(c)}
+        out["cells"] = [{"date": d.isoformat(), "manager_id": mid, "manager_name": _nm(mid), "workers": wdetail.get((d, mid), []), **_finish(c)}
                         for (d, mid), c in sorted(cells.items(), key=lambda kv: (kv[0][0], kv[0][1] is None, kv[0][1] or 0))]
     return out
