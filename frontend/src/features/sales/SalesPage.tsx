@@ -201,7 +201,7 @@ export default function SalesPage() {
           { key: "g", label: "총매출", value: won(b.gross_revenue) },
           { key: "r", color: C.refund, label: "환불", value: won(b.refund_amount), sub: pct(b.refund_amount, b.gross_revenue), em: metric === "refund" },
           { key: "m", label: "식수", value: `${num(b.meals)}식`, sub: `중 ${num(b.lunch_meals)} · 석 ${num(b.dinner_meals)}`, em: metric === "meals" },
-          { key: "s", label: "배송지", value: `${num(b.stops)}곳`, sub: `고객사 ${num(b.accounts)}` },
+          { key: "s", label: "배송", value: `${num(b.stops)}건`, sub: `배송지 ${num(b.addresses ?? 0)}곳 · 고객사 ${num(b.accounts)}` },  // [P7-2c-4]
           ...(g !== "day" ? [{ key: "a", label: "영업일 평균", value: b.avg_net == null ? "-" : won(b.avg_net), sub: `${b.open_days}일` }] : []),
         ];
         return {
@@ -230,7 +230,7 @@ export default function SalesPage() {
     ? ["라인업", "구분", { label: "판매 수량", num: true }, { label: "직원식", num: true }, { label: "순매출", num: true }, { label: "비중", num: true }, ...cmpCols]
     : [DIM_COL[bd?.dim ?? "weekday"], { label: "순매출", num: true }, { label: "비중", num: true },
        { label: bd?.dim === "weekday" ? "영업일 평균" : "배송일 평균", num: true },
-       { label: "식수", num: true }, { label: "배송지", num: true }, { label: "환불", num: true }, ...cmpCols];
+       { label: "식수", num: true }, { label: "배송 건", num: true }, { label: "환불", num: true }, ...cmpCols];
   const labelOf = (r: DimRow) => (bd?.dim === "weekday" ? `${r.label ?? r.key}요일` : r.label ?? r.key);
   const share = (r: DimRow) => (
     <td className="num">
@@ -313,9 +313,11 @@ export default function SalesPage() {
               cur={t.meals} prev={pv?.meals} prevText={pv ? `${num(pv.meals)}식` : undefined} />
             <Kpi title="환불" value={won(t.refund_amount)} sub={`총매출의 ${pct(t.refund_amount, t.gross_revenue)}`} inverse
               cur={t.refund_amount} prev={pv?.refund_amount} prevText={pv ? won(pv.refund_amount) : undefined} />
-            <Kpi title="배송지" value={`${num(t.stops)}곳`}
-              sub={`고객사 ${num(t.accounts)} · 취소 ${num(t.cancel_stops)}건 (손실 ${won(t.cancel_loss)})`}
-              cur={t.stops} prev={pv?.stops} prevText={pv ? `${num(pv.stops)}곳` : undefined} />
+            {/* [P7-2c-4] 배송지 = 서로 다른 배송지 수 (중복 제외) · 배송 건 = 날짜별 배송 횟수 합 */}
+            <Kpi title="배송지" value={`${num(t.addresses ?? t.stops)}곳`}
+              sub={`배송 ${num(t.stops)}건 · 고객사 ${num(t.accounts)} · 취소 ${num(t.cancel_stops)}건 (손실 ${won(t.cancel_loss)})`}
+              cur={t.addresses ?? t.stops} prev={pv ? (pv.addresses ?? pv.stops) : undefined}
+              prevText={pv ? `${num(pv.addresses ?? pv.stops)}곳` : undefined} />
           </div>
 
           <Panel

@@ -59,7 +59,7 @@ def pick_meal(stops, meal: str | None) -> list[dict]:
 # ---------------------------------------------------------------- 합계 묶음
 def _new() -> dict:
     b = {k: 0 for k in NUM}
-    b.update(stops=0, cancel_stops=0, open_days=0, _acc=set(), _days=set())
+    b.update(stops=0, cancel_stops=0, open_days=0, _acc=set(), _days=set(), _addr=set())  # [P7-2c-4] _addr
     return b
 
 
@@ -67,7 +67,9 @@ def _add(b: dict, s: dict) -> None:
     for k in NUM:
         b[k] += int(s.get(k) or 0)
     if not s.get("unlinked"):          # [P7-2b-5] 노선 미연결 = 배송지 수에서 제외
-        b["stops"] += 1
+        b["stops"] += 1                # stops = 배송 건수 (같은 배송지 여러 날 = 여러 건)
+        if s.get("address_id") is not None:              # [P7-2c-4] 서로 다른 배송지
+            b.setdefault("_addr", set()).add(s["address_id"])
     if s.get("cancelled"):
         b["cancel_stops"] += 1
     if s.get("account_id") is not None:
@@ -78,6 +80,7 @@ def _add(b: dict, s: dict) -> None:
 def _finish(b: dict) -> dict:
     out = {k: v for k, v in b.items() if not k.startswith("_")}
     out["accounts"] = len(b["_acc"])
+    out["addresses"] = len(b.get("_addr") or ())      # [P7-2c-4] 중복 제외
     out["data_days"] = len(b["_days"])
     od, dd = out["open_days"], out["data_days"]
     out["avg_net"] = round(out["net_revenue"] / od) if od else None          # 영업일 평균
