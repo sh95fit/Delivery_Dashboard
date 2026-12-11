@@ -240,8 +240,7 @@ def overview(frm: date, to: date, gran: str = "day", meal: str = "all",
     out = {"meta": _meta(cur), "gran": gran, "meal": meal,
            "totals": calc.totals(stops, cur["frm"], cur["to"], is_open),
            "series": calc.series(stops, cur["frm"], cur["to"], gran, is_open)}
-    if cur.get("prod"):                                     # [P7-2c-2] 판매 수량 (전 상품)
-        out["totals"].update(calc.qty_totals(cur["prod"], meal))
+    calc.add_total_meals(out["totals"], cur.get("prod"), meal)   # [P7-2c-3] 총 식수
     cf, ct, basis = _cmp_range(cur["frm"], cur["to"], unit, cmp, cmp_from, cmp_to)
     if basis:
         out["cmp_basis"] = basis
@@ -249,8 +248,7 @@ def overview(frm: date, to: date, gran: str = "day", meal: str = "all",
         prev = load(cf, ct, now)
         p_open = calendar_service.open_checker(prev["frm"], prev["to"])
         ptot = calc.totals(calc.pick_meal(prev["stops"], meal), prev["frm"], prev["to"], p_open)
-        if prev.get("prod"):                                # [P7-2c-2]
-            ptot.update(calc.qty_totals(prev["prod"], meal))
+        calc.add_total_meals(ptot, prev.get("prod"), meal)       # [P7-2c-3]
         out["compare"] = {"from": prev["frm"].isoformat(), "to": prev["to"].isoformat(),
                           "totals": ptot, "pending": prev["pending"], "failed": prev["failed"]}
     return out

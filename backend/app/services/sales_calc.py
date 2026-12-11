@@ -415,21 +415,26 @@ def lineup_rows(prod_lines, meal: str | None = "all") -> list[dict]:
     return lu + sorted((r for r in rows if r["group"] == "other"), key=lambda r: -r["net_revenue"])
 
 
-# ---------------------------------------------------------------- [P7-2c-2] 판매 수량 (전 상품)
+# ---------------------------------------------------------------- [P7-2c-3] 총 식수 = 주력 식수 + 기타 상품 수량
 ADJUST_PID = 0      # sale_line_calc 주문 합계 보정 행 (금액만, 수량 아님)
 
 
-def qty_totals(prod_lines, meal: str | None = "all") -> dict:
-    """판매 수량 = 판매 − 환불, 직원식 포함, 배송 취소·주문 합계 보정 제외 (lineup_rows qty와 같은 규칙).
-    식사 = 상품 행 식사(라인업 = 상품 식사, 기타 = 배송 건 식사)."""
+def other_totals(prod_lines, meal: str | None = "all") -> dict:
+    """라인업 외 상품 수량 = 식수와 같은 규칙 (판매 수량 그대로, 환불 빼지 않음, 직원식 포함).
+    주문 합계 보정 행 제외. 식사 = 상품 행 식사(기타 = 배송 건 식사)."""
     whole = meal in (None, "all")
-    lu = other = 0
+    n = 0
     for ln in prod_lines:
-        if ln["cancelled"] or int(ln["product_id"]) == ADJUST_PID or (not whole and ln.get("meal") != meal):
+        if ln["is_refund"] or ln.get("lineup") or int(ln["product_id"]) == ADJUST_PID:
             continue
-        q = (-1 if ln["is_refund"] else 1) * int(ln.get("qty") or 0)
-        if ln.get("lineup"):
-            lu += q
-        else:
-            other += q
-    return {"sold_qty": lu + other, "lineup_qty": lu, "other_qty": other}
+        if not whole and ln.get("meal") != meal:
+            continue
+        n += int(ln.get("qty") or 0)
+    return {"other_qty": n}
+
+
+def add_total_meals(tot: dict, prod_lines, meal: str | None = "all") -> dict:
+    """totals에 other_qty · total_meals(= meals + other_qty) 추가."""
+    tot.update(other_totals(prod_lines or [], meal))
+    tot["total_meals"] = int(tot.get("meals") or 0) + tot["other_qty"]
+    return tot

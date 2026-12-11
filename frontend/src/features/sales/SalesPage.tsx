@@ -304,14 +304,13 @@ export default function SalesPage() {
             <Kpi title="영업일 평균 순매출" value={t.avg_net == null ? "-" : won(t.avg_net)}
               sub={`영업일 ${t.open_days}일 · 일평균 ${t.avg_meals ?? "-"}식`}
               cur={t.avg_net} prev={pv?.avg_net} prevText={pv ? (pv.avg_net == null ? "-" : won(pv.avg_net)) : undefined} />
+            {/* [P7-2c-3] 총 식수 = 주력 라인업 + 기타 상품 (같은 규칙: 판매 수량 그대로) */}
+            <Kpi title="총 식수" value={`${num(t.total_meals ?? t.meals)}식`}
+              sub={`주력 ${num(t.meals)} · 기타 ${num(t.other_qty ?? 0)}`}
+              cur={t.total_meals ?? t.meals} prev={pv ? (pv.total_meals ?? pv.meals) : undefined}
+              prevText={pv ? `${num(pv.total_meals ?? pv.meals)}식` : undefined} />
             <Kpi title="식수 (주력 라인업)" value={`${num(t.meals)}식`} sub={`중식 ${num(t.lunch_meals)} · 석식 ${num(t.dinner_meals)}`}
               cur={t.meals} prev={pv?.meals} prevText={pv ? `${num(pv.meals)}식` : undefined} />
-            {t.sold_qty != null && (   /* [P7-2c-2] 기타 상품 포함 — 라인업 외 상품이 많던 과거와 비교용 */
-              <Kpi title="판매 수량 (전 상품)" value={`${num(t.sold_qty)}개`}
-                sub={`주력 ${num(t.lineup_qty ?? 0)} · 기타 ${num(t.other_qty ?? 0)} · 직원식 포함`}
-                cur={t.sold_qty} prev={pv?.sold_qty}
-                prevText={pv ? (pv.sold_qty == null ? "-" : `${num(pv.sold_qty)}개`) : undefined} />
-            )}
             <Kpi title="환불" value={won(t.refund_amount)} sub={`총매출의 ${pct(t.refund_amount, t.gross_revenue)}`} inverse
               cur={t.refund_amount} prev={pv?.refund_amount} prevText={pv ? won(pv.refund_amount) : undefined} />
             <Kpi title="배송지" value={`${num(t.stops)}곳`}
