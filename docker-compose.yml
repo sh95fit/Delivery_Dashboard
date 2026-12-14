@@ -52,5 +52,16 @@ services:
       - db
       - redis
 
+  # [P8-0b-2e] 매일 스냅샷 채우기 (매출 → 복귀 구간 → 물류비 → 비용 배분), route_worker와 분리
+  facts_worker:
+    build: ./backend
+    container_name: dash_facts_worker
+    restart: unless-stopped
+    env_file:
+      - .env
+    command: ["python", "-m", "app.facts_worker"]
+    depends_on:
+      - db
+
 volumes:
   dash_db_data:
