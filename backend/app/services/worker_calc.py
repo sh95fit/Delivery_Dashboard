@@ -16,6 +16,8 @@ from __future__ import annotations
 from datetime import time
 
 DEFAULT_WORK_DAYS = 31   # 월~금 (월=1 화=2 … 토=32 일=64)
+END_MODES = ("return", "last_stop")   # [P8-0b-1b] 복귀 후 퇴근 / 마지막 배송지에서 퇴근
+
 
 def _min(t: time | None) -> int | None:
     return None if t is None else t.hour * 60 + t.minute
@@ -117,6 +119,10 @@ def check_rate(income_type: str, r: dict) -> dict:
            "ot_unit_min": int(r.get("ot_unit_min") or 0), "ot_unit_amount": int(r.get("ot_unit_amount") or 0)}
     wd = r.get("work_days")
     out["work_days"] = DEFAULT_WORK_DAYS if wd is None else int(wd)
+    em = r.get("end_mode") or "return"
+    if em not in END_MODES:
+        raise ValueError("퇴근 방식은 '복귀 후 퇴근' 또는 '마지막 배송지에서 퇴근'만 선택할 수 있습니다")
+    out["end_mode"] = em
     if pt == "none":
         return {**out, "amount": 0, "vat_applied": False, "work_start": None, "work_end": None,
                 "break_min": 0, "ot_unit_min": 0, "ot_unit_amount": 0}

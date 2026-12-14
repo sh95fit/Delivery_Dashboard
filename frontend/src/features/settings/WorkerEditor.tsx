@@ -8,8 +8,8 @@ import Spinner from "@/components/ui/Spinner";
 import SaveNote, { nowHms } from "@/components/ui/SaveNote";
 import type { SaveNoteState } from "@/components/ui/SaveNote";
 import * as api from "@/api/workers";
-import { DAY_BITS, DAY_REASON_LABEL, INCOME_LABEL, INCOME_PAY, VEHICLE_MODE_LABEL, needsName, otText, rateText, workText } from "@/api/workers";
-import type { DayReason, IncomeType, VehicleMode, WorkerAccount, WorkerDetail, WorkerRate, WorkerRateInput, WorkerRow,
+import { DAY_BITS, DAY_REASON_LABEL, INCOME_LABEL, INCOME_PAY, END_MODE_LABEL, VEHICLE_MODE_LABEL, needsName, otText, rateText, workText } from "@/api/workers";
+import type { DayReason, EndMode, IncomeType, VehicleMode, WorkerAccount, WorkerDetail, WorkerRate, WorkerRateInput, WorkerRow,
   WorkerVehicle, WorkerVehicleDay, WorkerVehicles } from "@/api/workers";
 import { FUEL_LABEL, listVehicles } from "@/api/masters";
 import type { ManagerRow, Vehicle } from "@/api/masters";
@@ -20,7 +20,7 @@ type Tab = "basic" | "rate" | "account" | "vehicle";
 type Mode = { kind: "add" } | { kind: "edit"; id: number } | null;
 type RateForm = {
   amount: string; from: string; vat: boolean; ws: string; we: string;
-  brk: string; brkPaid: boolean; otMin: string; otAmt: string; memo: string; days: number;
+  brk: string; brkPaid: boolean; otMin: string; otAmt: string; memo: string; days: number; end: EndMode;
 };
 type AccForm = { mgr: string; from: string };
 type VehForm = { from: string; mode: VehicleMode; vid: string; memo: string };   // [S3-P2h-2b] 차량 이용 이력
@@ -78,7 +78,7 @@ const toForm = (r: WorkerRate | null, from: string, defVat: boolean, memo = ""):
   ws: r?.work_start ?? "07:00", we: r?.work_end ?? "13:00",
   brk: String(r?.break_min ?? 0), brkPaid: r?.break_paid ?? true,
   otMin: r?.ot_unit_min ? String(r.ot_unit_min) : "", otAmt: r?.ot_unit_amount ? String(r.ot_unit_amount) : "",
-  memo, days: r?.work_days ?? 31,
+  memo, days: r?.work_days ?? 31, end: r?.end_mode ?? "return",
 });
 
 export default function WorkerEditor({ row, workers, managers, canEdit, canAdd, canDel, justCreated, initialTab, onChanged, onClose }: Props) {
@@ -265,7 +265,7 @@ export default function WorkerEditor({ row, workers, managers, canEdit, canAdd, 
       if (rf.days === 0) return setError("근무 요일을 하나 이상 선택하세요");
     }
     const body: WorkerRateInput = {
-      effective_from: rf.from, pay_type: payType, amount: amt, vat_applied: rf.vat, memo: rf.memo.trim() || null,
+      effective_from: rf.from, pay_type: payType, amount: amt, vat_applied: rf.vat, memo: rf.memo.trim() || null, end_mode: rf.end,
       ...(hourly ? { work_start: rf.ws, work_end: rf.we, break_min: brkMin, break_paid: rf.brkPaid, work_days: rf.days,
         ot_unit_min: um, ot_unit_amount: ua } : {}),
     };
@@ -534,7 +534,7 @@ export default function WorkerEditor({ row, workers, managers, canEdit, canAdd, 
               <div className="muted small">입력된 계약 조건이 없습니다. [+ 새 계약 추가]로 입력하세요.</div>
             ) : (
               <DataTable columns={["상태", "적용 기간", "급여", "지정 근무", "초과수당", "부가세",
-                { label: "계약 일 기본급", num: true }, "메모 · 입력자", ...(canEdit || canDel ? ["관리"] : [])]}>
+                { label: "계약 일 기본급", num: true }, "퇴근 방식", "메모 · 입력자", ...(canEdit || canDel ? ["관리"] : [])]}>
                 {rates.map((r, i) => {
                   const p = ratePeriods[i];
                   const cls = [r.id === editRateId ? "ed-editing" : "", r.id === hl ? "row-new" : "",
@@ -548,6 +548,7 @@ export default function WorkerEditor({ row, workers, managers, canEdit, canAdd, 
                       <td>{r.pay_type === "hourly" ? otText(r) : "-"}</td>
                       <td>{r.vat_applied ? "포함" : "-"}</td>
                       <td className="num">{r.daily_base != null ? won(r.daily_base) : "-"}</td>
+                      <td>{END_MODE_LABEL[r.end_mode ?? "return"]}</td>
                       <td className="small">{r.memo ?? ""}<div className="muted">{r.created_by ?? ""}</div></td>
                       {(canEdit || canDel) && (
                         <td className="ed-nowrap">
@@ -591,6 +592,17 @@ export default function WorkerEditor({ row, workers, managers, canEdit, canAdd, 
                 <label className="field">메모
                   <input className="input" value={rf.memo} maxLength={200} onChange={(e) => setR({ memo: e.target.value })} />
                 </label>
+                <label className="field">퇴근 방식
+                  <select className="input" value={rf.end} onChange={(e) => setR({ end: e.target.value as EndMode })}>
+                    <option value="return">{END_MODE_LABEL.return}</option>
+                    <option value="last_stop">{END_MODE_LABEL.last_stop}</option>
+                  </select>
+                </label>
+                {rf.end === "last_stop" && (
+                  <span className="muted small field-full">
+                    그날 마지막 회차에만 적용 — 마지막 배송지 완료 시각을 퇴근으로 보고 복귀 구간을 비용에 넣지 않음 (근무 기록의 퇴근 시각은 그대로)
+                  </span>
+                )}
                 {hourly && (
                   <>
                     <label className="field">지정 출근

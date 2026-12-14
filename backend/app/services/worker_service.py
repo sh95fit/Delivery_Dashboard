@@ -64,6 +64,7 @@ def rate_out(r: dict) -> dict:
         "paid_min": d["paid"],
         "daily_base": (amount * d["paid"] + 30) // 60 if pt == "hourly" else None,
         "memo": r.get("memo"), "created_by": r.get("created_by"),
+        "end_mode": r.get("end_mode") or "return",   # [P8-0b-1b]
     }
 
 
@@ -179,12 +180,13 @@ def insert_rate(conn, wid: int, r: dict, email: str) -> int:
     return int(conn.execute(text("""
         INSERT INTO worker_pay_rates
             (worker_id, effective_from, pay_type, amount, vat_applied, work_start, work_end,
-             break_min, break_paid, ot_unit_min, ot_unit_amount, work_days, memo, created_by)
-        VALUES (:w, :f, :t, :a, :v, :ws, :we, :bm, :bp, :um, :ua, :wd, :memo, :e) RETURNING id
+             break_min, break_paid, ot_unit_min, ot_unit_amount, work_days, memo, created_by, end_mode)
+        VALUES (:w, :f, :t, :a, :v, :ws, :we, :bm, :bp, :um, :ua, :wd, :memo, :e, :em) RETURNING id
     """), {"w": wid, "f": r["effective_from"], "t": r["pay_type"], "a": r["amount"],
            "v": r["vat_applied"], "ws": r.get("work_start"), "we": r.get("work_end"),
            "bm": r["break_min"], "bp": r["break_paid"], "um": r["ot_unit_min"],
-           "ua": r["ot_unit_amount"], "wd": r.get("work_days", 31), "memo": r.get("memo"), "e": email}).scalar_one())
+           "ua": r["ot_unit_amount"], "wd": r.get("work_days", 31), "memo": r.get("memo"), "e": email,
+           "em": r.get("end_mode") or "return"}).scalar_one())
 
 
 def add_rate(wid: int, body: dict, email: str) -> int:

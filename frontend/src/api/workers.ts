@@ -16,6 +16,7 @@ export interface WorkerRate {
   work_start: string | null; work_end: string | null; break_min: number; break_paid: boolean;
   work_days: number; ot_unit_min: number; ot_unit_amount: number; paid_min: number; daily_base: number | null;
   memo?: string | null; created_by?: string | null;
+  end_mode?: EndMode;   // [P8-0b-1b]
 }
 export interface WorkerAccount {
   id: number; manager_id: number | null; start_date: string;
@@ -40,6 +41,7 @@ export type WorkerRateInput = {
   effective_from: string; pay_type: PayType; amount: number; vat_applied: boolean; memo: string | null;
   work_start?: string; work_end?: string; break_min?: number; break_paid?: boolean;
   work_days?: number; ot_unit_min?: number; ot_unit_amount?: number;
+  end_mode?: EndMode;
 };
 type Ok = { ok: boolean; id?: number };
 
@@ -132,3 +134,7 @@ export const previewImportExcel = (body: { file_name: string; content_b64: strin
 export const importAccountCandidates = () => http<{ items: AccountCandidate[] }>("/api/workers/import/accounts");
 export const commitImport = (rows: ImportCommitRow[]) =>
   post<{ ok: boolean; created: number; ids: number[] }>("/api/workers/import/commit", { rows });
+
+// [P8-0b-1b] 퇴근 방식 — 그날 마지막 회차에만 적용 (비용 배분의 복귀 구간 판단)
+export type EndMode = "return" | "last_stop";
+export const END_MODE_LABEL: Record<EndMode, string> = { return: "복귀 후 퇴근", last_stop: "마지막 배송지에서 퇴근" };

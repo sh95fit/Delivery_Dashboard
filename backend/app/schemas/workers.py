@@ -30,6 +30,7 @@ class WorkerRateIn(BaseModel):
     ot_unit_amount: int = Field(default=0, ge=0, le=1_000_000)
     work_days: int = Field(default=31, ge=0, le=127)   # 근무 요일 비트, 기본 월~금 (0은 check_rate가 안내 문구로 거절)    
     memo: str | None = Field(default=None, max_length=200)
+    end_mode: Literal["return", "last_stop"] = "return"   # [P8-0b-1b] 퇴근 방식 (기본 복귀 후 퇴근)
 
 
 class WorkerAccountIn(BaseModel):
