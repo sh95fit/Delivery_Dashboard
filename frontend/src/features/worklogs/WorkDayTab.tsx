@@ -8,7 +8,7 @@ import Spinner from "@/components/ui/Spinner";
 import { nowHms } from "@/components/ui/SaveNote";
 import type { ManagerRow } from "@/api/masters";
 import { INCOME_LABEL } from "@/api/workers";
-import { OFF_LABEL, deleteWorkLog, getWorkDay, hmm, saveWorkDay } from "@/api/worklogs";
+import { END_MODE_LABEL, OFF_LABEL, deleteWorkLog, getWorkDay, hmm, saveWorkDay } from "@/api/worklogs";
 import type { WorkDayItem, WorkDayView, WorkLogInput } from "@/api/worklogs";
 import { errText } from "@/lib/form";
 import { num, todayKst } from "@/lib/format";
@@ -167,7 +167,7 @@ export default function WorkDayTab({ date, onDate, managers, canEdit, canDel, re
       ) : rows.length === 0 ? (
         <div className="muted small">이 날짜에 근무 대상(입사일~퇴사일 안 · 시급 계약)이 없습니다.</div>
       ) : (
-        <DataTable columns={["이름", "지정", "출근(지문)", "퇴근(지문)", "휴게(분)", "그날 계정", "메모",
+        <DataTable columns={["이름", "지정", "출근(지문)", "퇴근(지문)", "휴게(분)", "그날 계정", "퇴근 방식", "메모",
           { label: "유급", num: true }, "상태", ""]}>
           {rows.map(({ it, f, dirty, pv, cleared }, i) => {
             const c = it.contract;
@@ -215,6 +215,14 @@ export default function WorkDayTab({ date, onDate, managers, canEdit, canDel, re
                         onChange={(e) => set(it.worker_id, { ride: e.target.checked })} /> 동승
                     </label>
                   </div>
+                </td>
+                <td>
+                  <select className="input input-sm" value={f.end ?? ""} disabled={dis} title="그날만 다르게 (기본 = 인력 › 계약 조건의 퇴근 방식)"
+                    onChange={(e) => set(it.worker_id, { end: e.target.value })}>
+                    <option value="">계약 · {END_MODE_LABEL[c?.end_mode ?? "return"]}</option>
+                    <option value="return">{END_MODE_LABEL.return}</option>
+                    <option value="last_stop">{END_MODE_LABEL.last_stop}</option>
+                  </select>
                 </td>
                 <td>
                   <input className="input input-sm wl-memo" value={f.memo} maxLength={200} disabled={dis}

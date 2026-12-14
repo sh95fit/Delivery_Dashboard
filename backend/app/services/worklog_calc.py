@@ -140,3 +140,10 @@ def month_summary(logs: list[dict], rates: list[dict], extras: int = 0) -> dict:
     m = month_pay(days)
     return {**m, "days": len(days), "nocontract": nocontract, "weekend_days": wk_days, "weekend_min": wk_min,
             "pay": pay_summary(m["base"], m["ot_allow"], extras, vat, has_rule)}
+
+
+def end_mode_of(given, old):
+    """[P8-0b-1b-2] 그날 퇴근 방식 저장값. None = 기존 유지 (칸 없는 화면), contract = 계약 따름 (NULL)"""
+    if given is None:
+        return old
+    return None if given == "contract" else given

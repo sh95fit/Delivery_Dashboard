@@ -18,7 +18,7 @@ from app.services.manager_service import _hm, _iso, today
 from app.services.worker_service import _managers
 from app.services.timesheet_export import SHEET_TITLE, build_timesheet, schedule_note, verify_timesheet
 from app.services.worker_calc import pay_total
-from app.services.worklog_calc import (check_log, day_result, employed, in_term, is_workday, month_summary,
+from app.services.worklog_calc import (end_mode_of, check_log, day_result, employed, in_term, is_workday, month_summary,
                                        sheet_break, work_term)
 
 
@@ -56,7 +56,7 @@ def contract_out(r: dict | None) -> dict | None:
     return {"amount": int(r["amount"]), "work_start": _hm(r.get("work_start")), "work_end": _hm(r.get("work_end")),
             "break_min": int(r.get("break_min") or 0), "break_paid": bool(r.get("break_paid")),
             "has_ot_rule": int(r.get("ot_unit_min") or 0) > 0 and int(r.get("ot_unit_amount") or 0) > 0,
-            "vat_applied": bool(r.get("vat_applied")),
+            "vat_applied": bool(r.get("vat_applied")), "end_mode": r.get("end_mode") or "return",
             "work_days": 31 if r.get("work_days") is None else int(r["work_days"])}
 
 
@@ -70,7 +70,7 @@ def log_out(lg: dict, rate: dict | None) -> dict:
             "clock_in": _hm(lg["clock_in"]), "clock_out": _hm(lg["clock_out"]),
             "break_min": lg.get("break_min"), "manager_id": lg.get("manager_id"),
             "memo": lg.get("memo"), "source": lg.get("source"), "early_ok": bool(lg.get("early_ok")),
-            "ride_along": bool(lg.get("ride_along")),
+            "ride_along": bool(lg.get("ride_along")), "end_mode": lg.get("end_mode"),
             "paid_min": d["paid"] if d else None, "ot_min": d["ot"] if d else None,
             "ot_pay": d["ot_pay"] if d else None, "sheet_break": d["break"] if d else None,
             "no_contract": d is None}
@@ -221,12 +221,13 @@ def _write(conn, wid: int, d: date, it: dict, rs: list[dict], email: str, t: dat
         if fa and fa["manager_id"] is not None and int(fa["manager_id"]) == int(mid):
             raise ValueError("본인 고정 계정에는 동승으로 넣을 수 없습니다 (동승 체크 해제)")
     old = conn.execute(text("""
-        SELECT id, punch_in, clock_in, clock_out, break_min, manager_id, memo, early_ok, ride_along FROM work_logs
+        SELECT id, punch_in, clock_in, clock_out, break_min, manager_id, memo, early_ok, ride_along, end_mode FROM work_logs
         WHERE worker_id = :w AND work_date = :d AND deleted_at IS NULL
     """), {"w": wid, "d": d}).mappings().fetchone()
+    em = end_mode_of(it.get("end_mode"), old["end_mode"] if old else None)   # [P8-0b-1b-2]
     if old and (old["punch_in"], old["clock_in"], old["clock_out"], old["break_min"], old["manager_id"],
-                old["memo"], bool(old["early_ok"]), bool(old["ride_along"])) == (
-                    v["punch_in"], v["clock_in"], v["clock_out"], v["break_min"], mid, memo, v["early_ok"], ride):
+                old["memo"], bool(old["early_ok"]), bool(old["ride_along"]), old["end_mode"]) == (
+                    v["punch_in"], v["clock_in"], v["clock_out"], v["break_min"], mid, memo, v["early_ok"], ride, em):
         return False, v["warns"]
     if old:
         conn.execute(text("UPDATE work_logs SET deleted_at = NOW(), deleted_by = :e WHERE id = :i"),
@@ -234,10 +235,10 @@ def _write(conn, wid: int, d: date, it: dict, rs: list[dict], email: str, t: dat
     conn.execute(text("""
         INSERT INTO work_logs
             (worker_id, work_date, punch_in, clock_in, clock_out, break_min, manager_id, source, memo, early_ok,
-             ride_along, created_by)
-        VALUES (:w, :d, :p, :i, :o, :b, :m, 'manual', :memo, :eo, :ra, :e)
+             ride_along, end_mode, created_by)
+        VALUES (:w, :d, :p, :i, :o, :b, :m, 'manual', :memo, :eo, :ra, :em, :e)
     """), {"w": wid, "d": d, "p": v["punch_in"], "i": v["clock_in"], "o": v["clock_out"],
-           "b": v["break_min"], "m": mid, "memo": memo, "eo": v["early_ok"], "ra": ride, "e": email})
+           "b": v["break_min"], "m": mid, "memo": memo, "eo": v["early_ok"], "ra": ride, "em": em, "e": email})
     return True, v["warns"]
 
 

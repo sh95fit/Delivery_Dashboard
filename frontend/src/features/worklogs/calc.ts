@@ -5,8 +5,8 @@ import { workDaysText } from "@/api/workers";
 /** 화면 입력값. 출근·휴게는 그날 계약 기본값을 채워 보여주고,
  *  저장 시 기본값과 같으면 NULL(= 계약 따름)로 보냄 → 계약 수정 시 그날도 따라감
  *  off = 휴무 사유 코드 ("" = 근무일) */
-export type LogForm = { punch: string; out: string; brk: string; mid: string; memo: string; off: string; early: boolean; ride: boolean };
-export const EMPTY_FORM: LogForm = { punch: "", out: "", brk: "", mid: "", memo: "", off: "", early: false, ride: false };
+export type LogForm = { punch: string; out: string; brk: string; mid: string; memo: string; off: string; early: boolean; ride: boolean; end?: string };
+export const EMPTY_FORM: LogForm = { punch: "", out: "", brk: "", mid: "", memo: "", off: "", early: false, ride: false, end: "" };
 
 /** 휴게 칸 기본값 = 인력 계약의 휴게 시간 (유급·무급 모두 실제 휴게 분) */
 export const defaultBreak = (c: WorkContract | null) => (c ? c.break_min : 0);
@@ -33,13 +33,13 @@ export function logToForm(l: WorkLog | null, c: WorkContract | null, o: WorkOff 
     memo: l?.memo ?? o?.memo ?? "",
     off: o?.reason ?? "",
     early: !!l?.early_ok,
-    ride: !!l?.ride_along,    
+    ride: !!l?.ride_along, end: l?.end_mode ?? "",    
   };
 }
 
 export const sameForm = (a: LogForm, b: LogForm) =>
   a.punch === b.punch && a.out === b.out && a.brk === b.brk && a.mid === b.mid &&
-  a.memo.trim() === b.memo.trim() && a.off === b.off && a.early === b.early && a.ride === b.ride;
+  a.memo.trim() === b.memo.trim() && a.off === b.off && a.early === b.early && a.ride === b.ride && (a.end ?? "") === (b.end ?? "");
 
 /** 저장 요청 값: 기본값과 같은 칸은 NULL */
 export function toInput(c: WorkContract | null, f: LogForm): Omit<WorkLogInput, "worker_id"> {
@@ -50,7 +50,7 @@ export function toInput(c: WorkContract | null, f: LogForm): Omit<WorkLogInput, 
     manager_id: f.mid === "" ? null : Number(f.mid),
     memo: f.memo.trim() || null,
     early_ok: f.early && earlyAble(c, f.punch),
-    ride_along: f.ride && f.mid !== "",   // [S2-P4e] 동승 (계정 없으면 화면에서 저장 차단)    
+    ride_along: f.ride && f.mid !== "", end_mode: f.end === undefined ? null : f.end === "" ? "contract" : (f.end as "return" | "last_stop"),   // [S2-P4e] 동승 (계정 없으면 화면에서 저장 차단)    
   };
 }
 

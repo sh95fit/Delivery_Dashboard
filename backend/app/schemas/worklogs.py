@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, model_validator
 
 # 휴무 사유 (관리용, 근무표 엑셀에는 넣지 않음). 화면 표시는 frontend/src/api/worklogs.ts OFF_REASONS
 OffReason = Literal["annual", "sick", "personal", "factory", "holiday", "other"]
+EndModeIn = Literal["return", "last_stop", "contract"]   # [P8-0b-1b-2] contract = 계약 따름
 
 
 class WorkLogItem(BaseModel):
@@ -15,6 +16,7 @@ class WorkLogItem(BaseModel):
     manager_id: int | None = None         # 그날만 다른 계정을 쓴 경우 (NULL = 고정 계정)
     ride_along: bool = False              # [S2-P4e] 동승 (인건비는 manager_id 계정, 담당·차량 판정 제외)    
     early_ok: bool = False                # [S2-P4d-1b] 조기 출근 인정 (그날만 지문 시각 그대로)    
+    end_mode: EndModeIn | None = None   # [P8-0b-1b-2] 그날 퇴근 방식 (None = 기존 유지)
     memo: str | None = Field(default=None, max_length=200)
 
 
@@ -31,6 +33,7 @@ class WorkLogDay(BaseModel):
     manager_id: int | None = None
     ride_along: bool = False              # [S2-P4e] 동승 (인건비는 manager_id 계정, 담당·차량 판정 제외)    
     early_ok: bool = False                # [S2-P4d-1b] 조기 출근 인정 (그날만 지문 시각 그대로)    
+    end_mode: EndModeIn | None = None   # [P8-0b-1b-2] 그날 퇴근 방식 (None = 기존 유지)
     memo: str | None = Field(default=None, max_length=200)
 
 

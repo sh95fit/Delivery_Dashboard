@@ -3,13 +3,13 @@ import type { IncomeType } from "./workers";
 
 export interface WorkContract {
   amount: number; work_start: string | null; work_end: string | null;
-  break_min: number; break_paid: boolean; has_ot_rule: boolean; vat_applied: boolean; work_days: number;
+  break_min: number; break_paid: boolean; has_ot_rule: boolean; vat_applied: boolean; work_days: number; end_mode?: EndMode;
 }
 export interface WorkLog {
   id: number; work_date: string; punch_in: string | null; clock_in: string; clock_out: string;
   break_min: number | null; manager_id: number | null; memo: string | null; source: string | null;
   paid_min: number | null; ot_min: number | null; ot_pay: number | null; sheet_break: number | null;
-  no_contract: boolean; early_ok: boolean; ride_along: boolean;
+  no_contract: boolean; early_ok: boolean; ride_along: boolean; end_mode?: EndMode | null;
 }
 export type OffReason = "annual" | "sick" | "personal" | "factory" | "holiday" | "other";
 export const OFF_REASONS: Array<[OffReason, string]> = [
@@ -42,7 +42,7 @@ export interface WorkMonthView {
 }
 export type WorkLogInput = {
   worker_id: number; punch_in: string | null; clock_out: string; break_min: number | null;
-  manager_id: number | null; memo: string | null; early_ok: boolean; ride_along: boolean;
+  manager_id: number | null; memo: string | null; early_ok: boolean; ride_along: boolean; end_mode?: EndMode | "contract" | null;
 };
 export interface SaveDayResult { ok: boolean; saved: number; unchanged: number; warns: Record<string, string[]> }
 
@@ -181,3 +181,7 @@ export async function downloadTimesheet(q: ExportQuery): Promise<string> {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return name;
 }
+
+/** [P8-0b-1b-2] 퇴근 방식 (마지막 회차에만 적용) */
+export type EndMode = "return" | "last_stop";
+export const END_MODE_LABEL: Record<EndMode, string> = { return: "복귀 후 퇴근", last_stop: "현장 퇴근" };
