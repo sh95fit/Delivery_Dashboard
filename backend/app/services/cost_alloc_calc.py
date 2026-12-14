@@ -13,15 +13,15 @@ from datetime import date, datetime, timedelta, timezone
 from statistics import median
 
 from app.services.cost_facts_calc import COST_KEYS, NO_MANAGER
-from app.services.route_return_calc import at_origin, point_key
+from app.services.route_return_calc import at_origin, new_block, point_key
 
 KST = timezone(timedelta(hours=9))
-VERSION = "p8-0b-1"
+VERSION = "p8-0b-2"
 TIME_KEYS = ("labor", "labor_est", "ot_expected", "extras", "vat")
 VEH_KEYS = ("vehicle",)
 DIST_KEYS = ("fuel", "fuel_est")
 COUNT_KEYS = ("incentive",)
-TIME_EXTRAS = ("prep", "wait", "return", "after_return", "long_gap")
+TIME_EXTRAS = ("prep", "wait", "return", "after_return", "long_gap", "off_route")
 VEH_EXTRAS = ("return", "long_gap")
 EXTRA_KINDS = TIME_EXTRAS + ("after_off", "ride_along", "no_delivery", "unassigned")
 
@@ -36,6 +36,7 @@ DEFAULT_MS = int(DEFAULT_DWELL_MIN * 60_000)
 DEFAULT_DETOUR = 1.3
 MEAL_BUCKETS = ((10, "01-09"), (20, "10-19"), (30, "20-29"), (50, "30-49"))
 VAT_RATE = 0.1
+MONTHLY_DAY_MS = 8 * 60 * 60_000   # [P8-0b-2d] 월급제(출퇴근 기록 없음) 기준 근무 8시간
 
 
 # ---------------------------------------------------------------- 기본 도구
@@ -113,14 +114,27 @@ def dwell_est_ms(meals, stat, bucket_med: dict) -> int:
 
 
 # ---------------------------------------------------------------- 회차 · 묶음 · 출발 구간
-def split_blocks(legs: list[dict], origin: dict) -> list[list[dict]]:
-    """회차 = 출발지에서 시작하는 구간마다 새로 (중식·석식)."""
+def split_blocks(legs: list[dict], origin: dict, d=None) -> list[list[dict]]:
+    """회차 = 출발지에서 시작하는 구간마다 새로 (중식·석식). 2026-11-29 이전은 석식 추정 분리 포함."""
     blocks: list[list[dict]] = []
+    prev = None
     for lg in sorted(legs, key=lambda x: int(x["seq"])):
-        if not blocks or at_origin(lg["from_lat"], lg["from_lng"], origin):
+        if not blocks or new_block(prev, lg, origin, d):
             blocks.append([])
         blocks[-1].append(lg)
+        prev = lg
     return blocks
+
+
+def legacy_entry(block: list[dict], origin: dict, returns: dict) -> list[dict]:
+    """석식 추정 분리 회차 첫 구간 = 출발지 → 첫 지점 (그 지점 복귀 경로 역방향 근사, 없으면 원래 구간)."""
+    b0 = dict(block[0])
+    b0["_legacy"] = True
+    rt = returns.get(point_key(b0["to_lat"], b0["to_lng"]))
+    if rt and rt.get("status") != "unreachable":
+        b0.update(from_lat=origin["lat"], from_lng=origin["lng"],
+                  duration_ms=int(rt.get("duration_ms") or 0), distance_m=int(rt.get("distance_m") or 0))
+    return [b0] + list(block[1:])
 
 
 def clusters_of(block: list[dict]) -> list[int]:
@@ -247,7 +261,10 @@ def allocate(d: date, mk: int, cell: dict, stops: list[dict], legs: list[dict], 
     end_mode = "last_stop" if w0 and all(w.get("end_mode") == "last_stop" for w in w0) else "return"
     ins = [m for m in (_clock_ms(d, w.get("clock_in")) for w in w0) if m is not None]
     outs = [m for m in (_clock_ms(d, w.get("clock_out")) for w in w0) if m is not None]
-    blocks = split_blocks(legs, origin) if legs else []
+    blocks = split_blocks(legs, origin, d) if legs else []
+    blocks = [legacy_entry(b, origin, returns)
+              if bi > 0 and not at_origin(b[0]["from_lat"], b[0]["from_lng"], origin) else b
+              for bi, b in enumerate(blocks)]
 
     spans, last_keys, cno = [], [], 0
     for bi, block in enumerate(blocks):
@@ -255,6 +272,10 @@ def allocate(d: date, mk: int, cell: dict, stops: list[dict], legs: list[dict], 
         keys_of = [[str(k) for k in (lg.get("to_stop_ids") or []) if str(k) in rows] for lg in block]
         for ks in keys_of:
             seen.update(ks)
+        if block[0].get("_legacy"):
+            for ks in keys_of:
+                for k in ks:
+                    rows[k]["flags"].add("dinner_split")
         sm, sd, sur = surrogate(block, cl)
         dur0, dist0 = int(block[0].get("duration_ms") or 0), int(block[0].get("distance_m") or 0)
         # 묶음: 들어오는 운전·거리 + 묶음 안 이동 = 구성원 균등
@@ -381,11 +402,24 @@ def allocate(d: date, mk: int, cell: dict, stops: list[dict], legs: list[dict], 
             rows[k]["dwell_ms"] = med
             rows[k]["flags"].add("no_route" if no_route else "estimated")
 
+    # [P8-0b-2d] 월급제 · 출퇴근 기록 없음 = 기준 근무 중 운행으로 설명 안 되는 시간 → 배송 외 근무
+    if not ins and not outs and any(w.get("kind") == "monthly" for w in w0):
+        if spans and spans[0][0] is not None and spans[-1][2] is not None:
+            busy = spans[-1][2] - spans[0][0]
+        else:
+            busy = (sum(rows[k]["drive_ms"] + rows[k]["dwell_ms"] + rows[k]["extra_ms"] for k in order)
+                    + sum(r["extra_ms"] for r in extras))
+        if MONTHLY_DAY_MS > busy:
+            extras.append(_row(d, mk, "extra", "off_route", extra_ms=MONTHLY_DAY_MS - busy))
+
     srows = [rows[k] for k in order]
     allr = srows + extras
     eq = [1] * len(srows) + [0] * len(extras)
     if no_route:
         tw = vw = dw = eq
+        if extras:
+            tw = [r["dwell_ms"] for r in srows] + [r["extra_ms"] if r["extra_kind"] in TIME_EXTRAS else 0
+                                                   for r in extras]
     else:
         sw = [r["drive_ms"] + r["dwell_ms"] + r["extra_ms"] + r["entry_ms"] for r in srows]
         tw = sw + [r["extra_ms"] if r["extra_kind"] in TIME_EXTRAS else 0 for r in extras]

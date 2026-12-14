@@ -32,3 +32,25 @@ def test_continued_dinner_is_one_block():
     o = (O["lat"], O["lng"])
     legs = [leg(1, 1, o, (37.51, 127.01)), leg(1, 2, (37.51, 127.01), (37.52, 127.02))]
     assert [e["seq"] for e in calc.block_ends(legs, O)] == [2]
+
+
+def test_legacy_split_before_cutoff_only():
+    from datetime import datetime, timedelta, timezone
+    k = timezone(timedelta(hours=9))
+    o = (O["lat"], O["lng"])
+
+    def lg(seq, frm, to, h, d):
+        x = leg(1, seq, frm, to, d=d)
+        x["delivered_at"] = datetime(d.year, d.month, d.day, h, 0, tzinfo=k)
+        return x
+
+    def day(d):
+        return [lg(1, o, (37.51, 127.01), 11, d), lg(2, (37.51, 127.01), (37.52, 127.02), 12, d),
+                lg(3, (37.52, 127.02), (37.53, 127.03), 16, d), lg(4, (37.53, 127.03), (37.54, 127.04), 17, d)]
+
+    nov = day(date(2026, 11, 20))
+    assert [e["seq"] for e in calc.block_ends(nov, O)] == [2, 4]
+    assert [e["key"] for e in calc.legacy_starts(nov, O)] == ["37.5300,127.0300"]
+    dec = day(date(2026, 12, 1))
+    assert [e["seq"] for e in calc.block_ends(dec, O)] == [4]
+    assert calc.legacy_starts(dec, O) == []

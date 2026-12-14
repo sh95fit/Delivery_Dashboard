@@ -22,7 +22,7 @@ from app.services.day_aggregate import KST
 
 logger = logging.getLogger("route_returns")
 
-SQL_LEGS = """SELECT route_date, manager_id, seq, from_lat, from_lng, to_lat, to_lng
+SQL_LEGS = """SELECT route_date, manager_id, seq, from_lat, from_lng, to_lat, to_lng, delivered_at
 FROM route_legs WHERE route_date BETWEEN :a AND :b ORDER BY route_date, manager_id, seq"""
 SQL_HAVE = "SELECT from_key FROM route_returns WHERE origin_key = :o"
 _INS = text("""INSERT INTO route_returns (from_key, origin_key, from_lat, from_lng, status, error_code, distance_m, duration_ms)
@@ -37,14 +37,18 @@ def _room() -> bool:
 def fill(a: date, b: date) -> dict:
     origin = rls._origin()
     okey = calc.point_key(origin["lat"], origin["lng"])
-    ends = calc.block_ends(dash_db.rows(SQL_LEGS, {"a": a, "b": b}), origin)
+    legs = list(dash_db.rows(SQL_LEGS, {"a": a, "b": b}))
+    ends = calc.block_ends(legs, origin)
+    starts = calc.legacy_starts(legs, origin)       # [P8-0b-2d] 석식 추정 분리 회차 첫 지점
+    pts = ends + starts
     have = {r["from_key"] for r in dash_db.rows(SQL_HAVE, {"o": okey})}
     todo: dict[str, dict] = {}
-    for e in ends:
+    for e in pts:
         if e["key"] not in have:
             todo.setdefault(e["key"], e)
-    out = {"from": a.isoformat(), "to": b.isoformat(), "routes": len(ends), "points": len({e["key"] for e in ends}),
-           "saved_before": len({e["key"] for e in ends} & have), "todo": len(todo),
+    out = {"from": a.isoformat(), "to": b.isoformat(), "routes": len(ends), "legacy_starts": len(starts),
+           "points": len({e["key"] for e in pts}),
+           "saved_before": len({e["key"] for e in pts} & have), "todo": len(todo),
            "ok": 0, "same": 0, "unreachable": 0, "retry": 0}
     for key, e in todo.items():
         if not _room():

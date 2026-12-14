@@ -153,3 +153,45 @@ def test_no_delivery_and_unassigned():
     assert ca.check(rows, cell()) == {} and set(ex(rows)) == {"no_delivery"}
     rows = run(mk=NO_MANAGER)
     assert ca.check(rows, cell()) == {} and set(ex(rows)) == {"unassigned"}
+
+
+def test_legacy_dinner_split():
+    legs = LEGS + [leg(4, C, DD, ["d"], t(16, 0), 3000, 8)]
+    ret = {**RET, point_key(*DD): {"status": "ok", "distance_m": 3500, "duration_ms": 9 * MIN}}
+    c = cell(workers=[worker(clock_out="19:00")])
+    rows = run(c=c, stops=STOPS + [stop("d")], legs=legs, returns=ret)
+    assert ca.check(rows, c) == {}
+    s, e = st(rows), ex(rows)
+    kinds = [r["extra_kind"] for r in rows if r["row_kind"] == "extra"]
+    assert kinds.count("return") == 2 and "long_gap" not in kinds
+    assert "dinner_split" in s["d"]["flags"]
+    assert e["wait"]["extra_ms"] == (15 * 60 + 51 - (10 * 60 + 32)) * MIN
+    assert e["wait"]["vehicle"] == 0
+
+
+def test_after_cutoff_no_split():
+    legs = LEGS + [leg(4, C, DD, ["d"], t(16, 0), 3000, 8)]
+    rows = ca.allocate(date(2026, 12, 2), 7, cell(), STOPS + [stop("d")], legs, O, RET, ESTS)
+    assert ca.check(rows, cell()) == {}
+    kinds = [r["extra_kind"] for r in rows if r["row_kind"] == "extra"]
+    assert "wait" not in kinds and "long_gap" in kinds
+
+
+def test_monthly_off_route():
+    c = cell(workers=[worker(kind="monthly", clock_in=None, clock_out=None, vat_applied=False)], vat=0)
+    rows = run(c=c)
+    assert ca.check(rows, c) == {}
+    s, e = st(rows), ex(rows)
+    assert "off_route" in e and "prep" not in e
+    assert e["off_route"]["extra_ms"] == 8 * 60 * MIN - 42 * MIN
+    assert e["off_route"]["vehicle"] == 0
+    assert e["off_route"]["labor"] > sum(r["labor"] for r in s.values())
+
+
+def test_monthly_no_route_off_route():
+    c = cell(workers=[worker(kind="monthly", clock_in=None, clock_out=None)])
+    rows = run(c=c, legs=[])
+    assert ca.check(rows, c) == {}
+    s, e = st(rows), ex(rows)
+    assert e["off_route"]["extra_ms"] == 8 * 60 * MIN - 3 * EST
+    assert sorted(s[k]["vehicle"] for k in "abc") == [6666, 6667, 6667]
