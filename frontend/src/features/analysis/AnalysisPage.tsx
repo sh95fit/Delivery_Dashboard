@@ -9,7 +9,7 @@ import ErrorBox from "@/components/ui/ErrorBox";
 import Spinner from "@/components/ui/Spinner";
 import { useCan } from "@/layouts/perm";
 import * as api from "@/api/analysis";
-import type { DayPoint, Meal, Overview, RankRow } from "@/api/analysis";
+import type { AnalysisCards, DayPoint, Meal, Overview, RankRow, Special, SpecialCell } from "@/api/analysis";
 import { daysIncl, errText } from "@/lib/form";
 import { monthRange, num, todayKst, won } from "@/lib/format";
 import AccountDetail from "./AccountDetail";
@@ -222,6 +222,116 @@ function CostPanel({ ov }: { ov: Overview }) {
   );
 }
 
+/* [P8-a-7] 비교 기간 — 한 달 전체 = 전월, 월 중간까지 = 전월 같은 날까지, 그 외 = 직전 같은 일수 */
+function monthEnd(iso: string): string {
+  const d = new Date(`${iso.slice(0, 7)}-01T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + 1);
+  d.setUTCDate(0);
+  return d.toISOString().slice(0, 10);
+}
+
+function prevRange(from: string, to: string): [string, string, string] {
+  if (from.endsWith("-01") && from.slice(0, 7) === to.slice(0, 7)) {
+    const d = new Date(`${from}T00:00:00Z`);
+    d.setUTCMonth(d.getUTCMonth() - 1);
+    const pf = d.toISOString().slice(0, 10);
+    const pe = monthEnd(pf);
+    if (to === monthEnd(to)) return [pf, pe, "전월"];
+    const cand = `${pf.slice(0, 7)}-${to.slice(8)}`;
+    return [pf, cand < pe ? cand : pe, "전월 같은 기간"];
+  }
+  const n = daysIncl(from, to);
+  return [addDays(from, -n), addDays(from, -1), "직전 같은 일수"];
+}
+
+type CmpFmt = "won" | "pct" | "num" | "km";
+const CMP_ROWS: Array<[string, (c: AnalysisCards) => number | null, CmpFmt]> = [
+  ["순매출", (c) => c.net_revenue, "won"], ["물류비", (c) => c.cost, "won"], ["물류비율", (c) => c.cost_rate, "pct"],
+  ["공헌이익", (c) => c.contribution, "won"], ["배송 건", (c) => c.stops, "num"],
+  ["총 단가", (c) => c.unit_total, "won"], ["정상 단가", (c) => c.unit_normal, "won"], ["배송 단가", (c) => c.unit_direct, "won"],
+  ["이동 거리", (c) => c.dist_km, "km"], ["유류비(주유)", (c) => c.oil, "won"], ["충전비(전기차)", (c) => c.charge, "won"],
+];
+const fmtV = (v: number | null, f: CmpFmt) =>
+  v == null ? "-" : f === "pct" ? `${v}%` : f === "km" ? `${v.toFixed(1)}km` : f === "won" ? won(v) : num(v);
+
+function fmtD(a: number | null, b: number | null, f: CmpFmt): string {
+  if (a == null || b == null) return "-";
+  const d = f === "km" || f === "pct" ? Math.round((a - b) * 10) / 10 : a - b;
+  const s = d > 0 ? "+" : "";
+  return f === "pct" ? `${s}${d}%p` : f === "km" ? `${s}${d.toFixed(1)}km` : `${s}${num(d)}`;
+}
+
+function fmtR(a: number | null, b: number | null, f: CmpFmt): string {
+  if (a == null || b == null || !b || f === "pct") return "-";
+  const r = Math.round(((a - b) / Math.abs(b)) * 1000) / 10;
+  return `${r > 0 ? "+" : ""}${r}%`;
+}
+
+function ComparePanel({ cur, from, to, meal }: { cur: Overview; from: string; to: string; meal: Meal }) {
+  const [pf, pt, label] = useMemo(() => prevRange(from, to), [from, to]);
+  const [prev, setPrev] = useState<Overview | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let alive = true;
+    setPrev(null);
+    setErr("");
+    api.getOverview(pf, pt, meal)
+      .then((o) => { if (alive) setPrev(o); })
+      .catch((e) => { if (alive) setErr(errText(e)); });
+    return () => { alive = false; };
+  }, [pf, pt, meal]);
+  const desc = prev ? `${label} ${prev.meta.from} ~ ${prev.meta.to}과 비교 · 같은 식사 탭 기준` : `${label} ${pf} ~ ${pt}과 비교`;
+  return (
+    <Panel title="비교 기간" desc={desc}>
+      {err ? <p className="muted">비교 불가: {err}</p> : !prev ? <p className="muted">비교 기간 계산 중…</p> : (
+        <>
+          <DataTable columns={[{ label: "지표" }, { label: "이번 기간", num: true }, { label: "비교 기간", num: true },
+            { label: "증감", num: true }, { label: "증감률", num: true }]}>
+            {CMP_ROWS.map(([name, get, f]) => {
+              const a = get(cur.cards);
+              const b = get(prev.cards);
+              return (
+                <tr key={name}><td>{name}</td><td className="num">{fmtV(a, f)}</td><td className="num">{fmtV(b, f)}</td>
+                  <td className="num">{fmtD(a, b, f)}</td><td className="num">{fmtR(a, b, f)}</td></tr>
+              );
+            })}
+          </DataTable>
+          {prev.meta.notes.length > 0 && <p className="small muted mt">비교 기간 확인 사항: {prev.meta.notes.join(" · ")}</p>}
+        </>
+      )}
+    </Panel>
+  );
+}
+
+/* [P8-a-7] 영업 유형별 — 식사 탭과 무관하게 전체 기준 */
+function SpecialCells({ c }: { c: SpecialCell }) {
+  return (
+    <>
+      <td className="num">{num(c.n)}</td><td className="num">{num(c.net)}</td><td className="num">{numOr(c.avg_net)}</td>
+      <td className="num">{num(c.cost)}</td><td className="num">{numOr(c.avg_cost)}</td>
+      <td className="num">{signed(c.contribution)}</td><td className="num">{pct(c.rate)}</td>
+    </>
+  );
+}
+
+function SpecialPanel({ sp }: { sp?: Special }) {
+  if (!sp || sp.rows.length === 0) return null;
+  return (
+    <Panel title="영업 유형별" desc="평일·토요일·대체공휴일·지정 영업일 × 그날 배송된 식사 조합. 식사 탭과 관계없이 전체 기준(순매출·물류비 모두). 일평균 = 그 유형 날짜 수로 나눔.">
+      <DataTable columns={[{ label: "구분" }, { label: "일수", num: true }, { label: "순매출", num: true }, { label: "일평균 순매출", num: true },
+        { label: "물류비", num: true }, { label: "일평균 물류비", num: true }, { label: "공헌이익", num: true }, { label: "물류비율", num: true }]}>
+        {sp.rows.map((r) => (
+          <Fragment key={r.kind}>
+            <tr className="group-row"><td>{r.label}</td><SpecialCells c={r.total} /></tr>
+            {r.cells.map((c) => <tr key={c.col} className="sub-row"><td>{c.label}</td><SpecialCells c={c} /></tr>)}
+          </Fragment>
+        ))}
+        <tr className="sum"><td>합계</td><SpecialCells c={sp.total} /></tr>
+      </DataTable>
+    </Panel>
+  );
+}
+
 function DayPanels({ series }: { series: DayPoint[] }) {
   const [open, setOpen] = useState(false);
   const byWd = useMemo(() => WD.map((label, i) => {
@@ -302,6 +412,7 @@ function Body({ d, meal }: { d: Data; meal: Meal }) {
         <Card title="직원식 비용" sub={<Lines items={[["배송 건", `${num(c.internal_n)}건`], ["포함", "직접비 + 공통비 몫"], ["고객사 순위", "제외"]]} />}>{won(c.internal_cost)}</Card>
         <Card title="조회 기간" sub={<Lines items={[["물류비 적용", ANALYSIS_FROM_LABEL(analysis_from)]]} />}>{`${from} ~ ${to}`}</Card>
       </section>
+      <ComparePanel cur={d.ov} from={from} to={to} meal={meal} />
       <CostPanel ov={d.ov} />
       <RankPanel
         title="노선 순위" nameLabel="노선(계정)" rows={d.mgr} exc
@@ -317,6 +428,7 @@ function Body({ d, meal }: { d: Data; meal: Meal }) {
         detail={(r) => <AccountDetail accountId={r.key} from={from} to={to} meal={meal} />}
         check={(s) => `검산: 고객사 ${won(costOf(s, "normal"))} + 직원식 ${won(c.internal_cost)} + 예외 비용 ${won(c.exc)} + 배분 불가 공통비 ${won(c.ops_unalloc)} = ${won(costOf(s, "normal") + c.internal_cost + c.exc + c.ops_unalloc)} (물류비 ${won(c.cost)})`}
       />
+      <SpecialPanel sp={d.ov.special} />
       <DayPanels series={d.ov.series} />
     </>
   );

@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 
 from app.services import analysis_calc as ac
+from app.services import business_days as bdays
 from app.services import calendar_service, dash_db
 from app.services import sales_calc as calc
 from app.services import sales_service as ss
@@ -66,7 +67,10 @@ def overview(frm: date, to: date, meal: str = "all") -> dict:
         by_day.setdefault(calc.as_date(s["work_date"]), []).append(s)
     rev_by_day = {d: int(calc.totals(v, d, d, is_open).get("net_revenue") or 0) for d, v in by_day.items()}
     dates = [a + timedelta(days=i) for i in range((b - a).days + 1)]
-    return {"meta": _meta(x, meal), "cards": ac.cards(rev, day_total, cs, meal), "kinds": cs["kinds"],
+    ovr = calendar_service.overrides(a, b)   # [P8-a-7] 영업 유형별 = 식사 탭과 무관하게 전체 기준
+    special = ac.special_table(dates, x["cur"]["stops"], ac.cost_by_day(x["cost_day"], x["alloc"], "all"),
+                               lambda d: ac.day_kind(d, ovr.get(d), bdays.holiday_name(d)))
+    return {"meta": _meta(x, meal), "cards": ac.cards(rev, day_total, cs, meal), "kinds": cs["kinds"], "special": special,
             "series": ac.series(dates, rev_by_day, ac.cost_by_day(x["cost_day"], x["alloc"], meal, x["shares"]),
                                 is_open)}
 

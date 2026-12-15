@@ -54,3 +54,9 @@ def split_over(amount: int, days: list[date]) -> dict[date, int]:
         return {}
     base, rem = divmod(amount, len(days))
     return {d: base + (1 if i < rem else 0) for i, d in enumerate(days)}
+
+
+def holiday_name(d: date) -> str | None:
+    """[P8-a-7] 그날 공휴일 이름 (없으면 None). 대체공휴일 = 이름에 '대체' 포함."""
+    n = _kr(d.year).get(d)
+    return str(n) if n else None

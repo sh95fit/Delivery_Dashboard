@@ -395,3 +395,57 @@ def account_detail(rows: list[dict], gaps: list[dict], bases: list[dict], gshare
                        key=lambda e: (-e["cost"], e["flag"]))
     out.sort(key=lambda x: (-x["cost"], x["work_date"]))
     return {"summary": s, "flags": flags_out, "rows": out[:limit], "total_rows": len(out)}
+
+
+# ---------------------------------------------------------------- [P8-a-7] 영업 유형별 (특수영업 표)
+SPECIAL_KINDS = (("weekday", "평일"), ("saturday", "토요일"), ("subst", "대체공휴일"),
+                 ("forced", "지정 영업일"), ("closed", "휴무일(배송 있음)"))
+SPECIAL_COLS = (("lunch", "중식만"), ("dinner", "석식만"), ("both", "중식+석식"), ("none", "배송 없음"))
+
+
+def day_kind(d: date, override: dict | None, holiday: str | None) -> str:
+    """business_days.day_status와 같은 판정. 날짜별 지정이 규칙보다 우선."""
+    if override is not None:
+        return "forced" if override.get("is_open") else "closed"
+    if d.weekday() == 6:
+        return "closed"
+    if holiday:
+        real = [n for n in holiday.split(";") if n.strip() and "대체" not in n]
+        return "closed" if real else "subst"
+    return "saturday" if d.weekday() == 5 else "weekday"
+
+
+def _scell(n: int, net: int, cost: int) -> dict:
+    return {"n": n, "net": net, "cost": cost, "avg_net": round(net / n) if n else None,
+            "avg_cost": round(cost / n) if n else None, "contribution": net - cost, "rate": ratio(cost, net)}
+
+
+def special_table(dates: list, stops: list[dict], cost_by: dict, kind_of) -> dict:
+    """행 = 영업 유형, 하위 = 그날 배송된 식사 조합(취소 제외). 전체 기준 — 합계 = 전체 탭 카드."""
+    net: dict = {}
+    has: dict = {}
+    for s in stops:
+        d = s["work_date"] if isinstance(s["work_date"], date) else date.fromisoformat(str(s["work_date"])[:10])
+        net[d] = net.get(d, 0) + _i(s.get("net_revenue"))
+        if not s.get("cancelled"):
+            has.setdefault(d, set()).add("dinner" if s.get("meal") == "dinner" else "lunch")
+    acc: dict = {}
+    for d in dates:
+        m, c, r = has.get(d, set()), _i(cost_by.get(d)), net.get(d, 0)
+        if not m and not c and not r:
+            continue
+        col = "both" if len(m) == 2 else (next(iter(m)) if m else "none")
+        a = acc.setdefault(kind_of(d), {}).setdefault(col, [0, 0, 0])
+        a[0] += 1
+        a[1] += r
+        a[2] += c
+    rows, tot = [], [0, 0, 0]
+    for k, label in SPECIAL_KINDS:
+        cols = acc.get(k)
+        if not cols:
+            continue
+        t = [sum(v[i] for v in cols.values()) for i in range(3)]
+        tot = [tot[i] + t[i] for i in range(3)]
+        rows.append({"kind": k, "label": label, "total": _scell(*t),
+                     "cells": [{"col": c, "label": cl, **_scell(*cols[c])} for c, cl in SPECIAL_COLS if c in cols]})
+    return {"rows": rows, "total": _scell(*tot)}

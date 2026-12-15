@@ -22,7 +22,10 @@ export interface DayPoint {
   date: string; weekday: number; open: boolean;   // weekday: 월=0 … 일=6 (Python)
   net_revenue: number; cost: number; contribution: number; cost_rate: number | null;
 }
-export interface Overview { meta: AnalysisMeta; cards: AnalysisCards; kinds: Kind[]; series: DayPoint[] }
+export interface SpecialCell { n: number; net: number; cost: number; avg_net: number | null; avg_cost: number | null; contribution: number; rate: number | null }
+export interface SpecialRow { kind: string; label: string; total: SpecialCell; cells: Array<SpecialCell & { col: string; label: string }> }
+export interface Special { rows: SpecialRow[]; total: SpecialCell }
+export interface Overview { meta: AnalysisMeta; cards: AnalysisCards; kinds: Kind[]; series: DayPoint[]; special: Special }
 export interface RankRow {
   key: number; name: string | null; net_revenue: number; stops: number;
   direct: number; ops: number; exc: number; internal_cost: number; dist_m: number; drive_ms: number; fuel: number; charge: number;

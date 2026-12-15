@@ -90,3 +90,17 @@ def test_charge_split_p8a6():
     assert m["fuel"] == 300 and m["charge"] == 120
     a = {r["key"]: r for r in ac.rank_accounts(STOPS, rows, "all")}
     assert a[10]["charge"] == 120
+
+
+def test_day_kind_and_special_p8a7():
+    sat, sun = date(2026, 11, 7), date(2026, 11, 8)
+    assert ac.day_kind(D, None, None) == "weekday" and ac.day_kind(sat, None, None) == "saturday"
+    assert ac.day_kind(D, None, "대체 공휴일(추석)") == "subst" and ac.day_kind(D, None, "추석") == "closed"
+    assert ac.day_kind(sun, {"is_open": True}, None) == "forced" and ac.day_kind(sun, None, None) == "closed"
+    stops = [{"work_date": D, "meal": "lunch", "net_revenue": 1000}, {"work_date": D, "meal": "dinner", "net_revenue": 500},
+             {"work_date": sat, "meal": "lunch", "net_revenue": 300}]
+    t = ac.special_table([D, sat, sun], stops, {D: 400, sat: 100}, lambda d: ac.day_kind(d, None, None))
+    assert (t["total"]["n"], t["total"]["net"], t["total"]["cost"]) == (2, 1800, 500)
+    assert t["rows"][0]["kind"] == "weekday" and t["rows"][0]["cells"][0]["col"] == "both"
+    c = t["rows"][1]["cells"][0]
+    assert (c["col"], c["n"], c["rate"], c["contribution"]) == ("lunch", 1, 33.3, 200)
