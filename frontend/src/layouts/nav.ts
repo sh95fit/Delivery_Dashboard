@@ -23,7 +23,7 @@ export const NAV: NavSection[] = [
       { to: "/finance/revenue", label: "매출 관리", hint: "매출 추이 · 기준별 영향도 · 환불 분석", icon: "won", ready: true, page: "sales" },
       { to: "/finance/cost", label: "물류비", hint: "매출 대비 인건비·인센티브·차량비·유류비", icon: "wallet", ready: true, page: "logistics" },
       { to: "/finance/incentive", label: "인센티브·수당", hint: "고객사 수 입력 · 배송지 제외 · 미지급 · 특수 수당", icon: "gift", ready: true, page: "incentive" },
-      { to: "/finance/grid", label: "매출·비용 분석", icon: "grid", ready: false, step: "P8", page: "analysis" },
+      { to: "/finance/grid", label: "매출·비용 분석", hint: "물류비율·공헌이익 · 노선/고객사 순위 · 부가 포인트", icon: "grid", ready: true, page: "analysis" },
     ],
   },
   {

@@ -78,6 +78,11 @@ def cost_summary(alloc: list[dict], meal: str) -> dict:
     return out
 
 
+def extra_no_meal(alloc: list[dict]) -> int:
+    """[P8-a-2] 식사 없는 부가 포인트 합 — 식사 탭 물류비에서 빠지는 금액 (전체 탭에만 포함)."""
+    return sum(int(r.get("cost_total") or 0) for r in alloc if r["row_kind"] != "stop" and not r.get("meal"))
+
+
 def cards(rev: dict, day_total: int, cs: dict, meal: str) -> dict:
     """rev = sales_calc.totals 결과. 전체 탭 물류비 = fact_cost_day 합 (물류비 화면과 같은 숫자)."""
     cost = day_total if meal == "all" else cs["alloc_total"]

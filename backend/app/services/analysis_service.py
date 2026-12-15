@@ -56,7 +56,9 @@ def overview(frm: date, to: date, meal: str = "all") -> dict:
         by_day.setdefault(calc.as_date(s["work_date"]), []).append(s)
     rev_by_day = {d: int(calc.totals(v, d, d, is_open).get("net_revenue") or 0) for d, v in by_day.items()}
     dates = [a + timedelta(days=i) for i in range((b - a).days + 1)]
-    return {"meta": _meta(x, meal), "cards": ac.cards(rev, day_total, cs, meal), "extras": cs["extras"],
+    cards = ac.cards(rev, day_total, cs, meal)
+    cards["extra_no_meal"] = ac.extra_no_meal(x["alloc"]) if meal != "all" else None
+    return {"meta": _meta(x, meal), "cards": cards, "extras": cs["extras"],
             "series": ac.series(dates, rev_by_day, ac.cost_by_day(x["cost_day"], x["alloc"], meal), is_open)}
 
 

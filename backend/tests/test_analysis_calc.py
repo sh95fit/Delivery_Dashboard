@@ -47,3 +47,15 @@ def test_rank_accounts_excludes_internal_and_extras():
 def test_rank_managers_with_extras():
     r = ac.rank_managers(STOPS, ALLOC, "all", {7: "A"})[0]
     assert r["stop_cost"] == 15000 and r["extra_cost"] == 1000 and r["cost"] == 16000 and r["internal_cost"] == 2000
+
+
+def test_extra_no_meal_p8a2():
+    from app.services.analysis_calc import extra_no_meal
+    alloc = [
+        {"row_kind": "stop", "meal": None, "cost_total": 100},
+        {"row_kind": "extra", "meal": None, "cost_total": 30},
+        {"row_kind": "extra", "meal": "", "cost_total": 5},
+        {"row_kind": "extra", "meal": "lunch", "cost_total": 7},
+    ]
+    assert extra_no_meal(alloc) == 35
+    assert extra_no_meal([]) == 0
