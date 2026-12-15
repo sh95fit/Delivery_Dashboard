@@ -6,7 +6,7 @@ from datetime import date, timedelta
 
 VERSION = "p8-0a-1"
 COST_KEYS = ("labor", "labor_est", "ot_expected", "incentive", "extras", "vat", "vehicle", "fuel", "fuel_est")
-REF_KEYS = ("ncp_fuel", "calc_fuel", "route_m", "route_ms", "cancel_loss")
+REF_KEYS = ("ncp_fuel", "calc_fuel", "route_m", "route_ms", "cancel_loss", "fuel_ev")
 NO_MANAGER = -1          # PK에 NULL 불가 → 계정 미지정 = -1
 
 

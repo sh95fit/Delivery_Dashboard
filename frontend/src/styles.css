@@ -964,3 +964,9 @@ tr.wl-dirty td { background: #fffbeb; }
 .basis-note { margin: -4px 0 10px; padding: 6px 10px; background: #f8fafc; border-radius: var(--r-sm); }
 .terms h3 { font-size: 13px; margin: 18px 0 6px; }
 .terms .tbl td { vertical-align: top; font-size: var(--fs-sm); }
+
+/* ---------- [P8-a-6] 정렬 기준 열 강조 ---------- */
+.tbl th.col-sort { background: #fef3c7; color: #92400e; }
+.tbl td.col-sort { background: #fffbeb; font-weight: 700; }
+.tbl tr.sum td.col-sort { background: #fef3c7; }
+.col-sort-tag { background: #fef3c7; color: #92400e; padding: 0 4px; border-radius: 3px; }

@@ -4,7 +4,7 @@ import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
 import Chip from "@/components/ui/Chip";
-import DataTable from "@/components/ui/DataTable";
+import DataTable, { type Col } from "@/components/ui/DataTable";
 import ErrorBox from "@/components/ui/ErrorBox";
 import Spinner from "@/components/ui/Spinner";
 import { useCan } from "@/layouts/perm";
@@ -19,8 +19,8 @@ import TermsPanel, { ANALYSIS_FROM_LABEL, KIND_INFO } from "./terms";
 type Mode = "month" | "range";
 type Dir = "desc" | "asc";
 type Basis = "all" | "normal" | "direct";   // [P8-a-5] 전체=총 단가 · 예외 제외=정상 단가 · 직접비만=배송 단가
-type Row = Pick<RankRow, "net_revenue" | "stops" | "direct" | "ops" | "exc" | "dist_km" | "drive_min" | "fuel">;
-type SortKey = "net_revenue" | "cost" | "cost_rate" | "contribution" | "stops" | "unit" | "dist_km" | "fuel";
+type Row = Pick<RankRow, "net_revenue" | "stops" | "direct" | "ops" | "exc" | "dist_km" | "drive_min" | "fuel" | "charge">;
+type SortKey = "net_revenue" | "cost" | "cost_rate" | "contribution" | "stops" | "unit" | "dist_km" | "oil" | "charge";
 
 const MAX_DAYS = 366;
 const TOP_N = 30;
@@ -30,7 +30,7 @@ const WD = ["월", "화", "수", "목", "금", "토", "일"];
 const MEALS: Array<[Meal, string]> = [["all", "전체"], ["lunch", "중식"], ["dinner", "석식"]];
 const SORTS: Array<[SortKey, string]> = [
   ["net_revenue", "순매출"], ["cost", "비용(기준)"], ["cost_rate", "비용률"], ["contribution", "공헌이익"],
-  ["stops", "배송 건"], ["unit", "단가(기준)"], ["dist_km", "이동 km"], ["fuel", "유류비"],
+  ["stops", "배송 건"], ["unit", "단가(기준)"], ["dist_km", "이동 km"], ["oil", "유류비(주유)"], ["charge", "충전비(전기차)"],
 ];
 const BASIS: Record<Basis, { cost: string; unit: string; desc: string }> = {
   all: { cost: "물류비(전체)", unit: "총 단가", desc: "직접비 + 공통 운영비 + 예외 비용" },
@@ -62,6 +62,7 @@ function metric(r: Row, k: SortKey, b: Basis): number | null {
     case "cost_rate": return rate(c, r.net_revenue);
     case "contribution": return r.net_revenue - c;
     case "unit": return r.stops ? Math.round(c / r.stops) : null;
+    case "oil": return r.fuel - r.charge;
     default: return r[k];
   }
 }
@@ -70,26 +71,30 @@ function sumRows(rows: RankRow[]): Row {
   const s = rows.reduce((a, r) => ({
     net_revenue: a.net_revenue + r.net_revenue, stops: a.stops + r.stops, direct: a.direct + r.direct, ops: a.ops + r.ops,
     exc: a.exc + r.exc, dist_m: a.dist_m + r.dist_m, drive_ms: a.drive_ms + r.drive_ms, fuel: a.fuel + r.fuel,
-  }), { net_revenue: 0, stops: 0, direct: 0, ops: 0, exc: 0, dist_m: 0, drive_ms: 0, fuel: 0 });
-  return { net_revenue: s.net_revenue, stops: s.stops, direct: s.direct, ops: s.ops, exc: s.exc, fuel: s.fuel,
+    charge: a.charge + r.charge,
+  }), { net_revenue: 0, stops: 0, direct: 0, ops: 0, exc: 0, dist_m: 0, drive_ms: 0, fuel: 0, charge: 0 });
+  return { net_revenue: s.net_revenue, stops: s.stops, direct: s.direct, ops: s.ops, exc: s.exc, fuel: s.fuel, charge: s.charge,
     dist_km: Math.round(s.dist_m / 100) / 10, drive_min: Math.round(s.drive_ms / 60000) };
 }
 
-function Cells({ r, exc, basis }: { r: Row; exc: boolean; basis: Basis }) {
+/* [P8-a-6] 정렬 기준 열 = col-sort 강조 */
+function Cells({ r, exc, basis, sort }: { r: Row; exc: boolean; basis: Basis; sort: SortKey }) {
+  const k = (key: SortKey, base = "num") => (key === sort ? `${base} col-sort` : base);
   return (
     <>
-      <td className="num">{num(r.net_revenue)}</td>
-      <td className="num">{num(r.stops)}</td>
-      <td className="num">{r.dist_km.toFixed(1)}</td>
+      <td className={k("net_revenue")}>{num(r.net_revenue)}</td>
+      <td className={k("stops")}>{num(r.stops)}</td>
+      <td className={k("dist_km")}>{r.dist_km.toFixed(1)}</td>
       <td className="num">{hours(r.drive_min)}</td>
-      <td className="num">{num(r.fuel)}</td>
+      <td className={k("oil")}>{num(r.fuel - r.charge)}</td>
+      <td className={k("charge")}>{num(r.charge)}</td>
       <td className="num">{num(r.direct)}</td>
       <td className={basis === "direct" ? "num col-off" : "num"}>{num(r.ops)}</td>
       {exc && <td className={basis === "all" ? "num" : "num col-off"}>{num(r.exc)}</td>}
-      <td className="num col-key"><b>{num(costOf(r, basis))}</b></td>
-      <td className="num">{pct(metric(r, "cost_rate", basis))}</td>
-      <td className="num">{signed(metric(r, "contribution", basis) ?? 0)}</td>
-      <td className="num col-key"><b>{numOr(metric(r, "unit", basis))}</b></td>
+      <td className={k("cost", "num col-key")}><b>{num(costOf(r, basis))}</b></td>
+      <td className={k("cost_rate")}>{pct(metric(r, "cost_rate", basis))}</td>
+      <td className={k("contribution")}>{signed(metric(r, "contribution", basis) ?? 0)}</td>
+      <td className={k("unit", "num col-key")}><b>{numOr(metric(r, "unit", basis))}</b></td>
     </>
   );
 }
@@ -130,11 +135,13 @@ function RankPanel({ title, desc, nameLabel, rows, exc, modes, detail, check }: 
   const shown = all ? sorted : sorted.slice(0, TOP_N);
   const sum = useMemo(() => sumRows(rows), [rows]);
   const L = BASIS[basis];
-  const cols = [
-    { label: nameLabel }, { label: "순매출", num: true }, { label: "배송 건", num: true }, { label: "이동 km", num: true },
-    { label: "운전", num: true }, { label: "유류비", num: true }, { label: "직접비", num: true },
-    { label: exc ? "공통 운영비" : "공통비 몫", num: true }, ...(exc ? [{ label: "예외 비용", num: true }] : []),
-    { label: L.cost, num: true }, { label: "비용률", num: true }, { label: "공헌이익", num: true }, { label: L.unit, num: true },
+  const arrow = dir === "desc" ? " ↓" : " ↑";
+  const h = (label: string, key?: SortKey) => (key === sort ? { label: label + arrow, num: true, cls: "col-sort" } : { label, num: true });
+  const cols: Col[] = [
+    { label: nameLabel }, h("순매출", "net_revenue"), h("배송 건", "stops"), h("이동 km", "dist_km"),
+    h("운전"), h("유류비", "oil"), h("충전비", "charge"), h("직접비"),
+    h(exc ? "공통 운영비" : "공통비 몫"), ...(exc ? [h("예외 비용")] : []),
+    h(L.cost, "cost"), h("비용률", "cost_rate"), h("공헌이익", "contribution"), h(L.unit, "unit"),
   ];
   return (
     <Panel
@@ -155,7 +162,7 @@ function RankPanel({ title, desc, nameLabel, rows, exc, modes, detail, check }: 
         </div>
       }
     >
-      <p className="small basis-note">현재 기준: <b>{L.cost}</b> = {L.desc} · <b>{L.unit}</b> = {L.cost} ÷ 배송 건 · 비용률·공헌이익도 이 기준. 회색 열은 이 기준에 들어가지 않는 참고값.</p>
+      <p className="small basis-note">현재 기준: <b>{L.cost}</b> = {L.desc} · <b>{L.unit}</b> = {L.cost} ÷ 배송 건 · 비용률·공헌이익도 이 기준. 회색 열은 이 기준에 들어가지 않는 참고값 · <span className="col-sort-tag">노란 열</span> = 정렬 기준.</p>
       {rows.length === 0 ? <p className="muted">이 기간에 데이터가 없습니다.</p> : (
         <>
           <DataTable columns={cols}>
@@ -163,14 +170,14 @@ function RankPanel({ title, desc, nameLabel, rows, exc, modes, detail, check }: 
               <Fragment key={r.key}>
                 <tr className={open === r.key ? "click open" : "click"} onClick={() => setOpen(open === r.key ? null : r.key)}>
                   <td>{open === r.key ? "▾ " : "▸ "}{r.name ?? "-"}</td>
-                  <Cells r={r} exc={exc} basis={basis} />
+                  <Cells r={r} exc={exc} basis={basis} sort={sort} />
                 </tr>
                 {open === r.key && <tr className="detail-row"><td colSpan={cols.length}>{detail(r)}</td></tr>}
               </Fragment>
             ))}
             <tr className="sum">
               <td>합계{!all && rows.length > TOP_N ? ` (전체 ${num(rows.length)})` : ""}</td>
-              <Cells r={sum} exc={exc} basis={basis} />
+              <Cells r={sum} exc={exc} basis={basis} sort={sort} />
             </tr>
           </DataTable>
           <p className="small muted mt">{check(sum)}</p>
@@ -291,7 +298,7 @@ function Body({ d, meal }: { d: Data; meal: Meal }) {
       <section className="stat-grid stat-grid-wide">
         <Card title="배송 건당 단가" sub={<Lines items={[["총 단가 (전체)", wonOr(c.unit_total)], ["정상 단가 (예외 제외)", wonOr(c.unit_normal)], ["배송 단가 (직접비만)", wonOr(c.unit_direct)], ["1식당 물류비", wonOr(c.cost_per_meal)]]} />}>{wonOr(c.unit_total)}</Card>
         <Card title="이동 거리" sub={<Lines items={[["운전 시간", hours(c.drive_min)], ["km당 물류비", wonOr(c.cost_per_km)], ["포함 구간", "배송·노선 진입·복귀"]]} />}>{`${num(Math.round(c.dist_km))}km`}</Card>
-        <Card title="유류비" sub={<Lines items={[["km당 유류비", c.dist_km ? won(Math.round(c.fuel / c.dist_km)) : "-"], ["물류비 중 비중", pct(rate(c.fuel, c.cost))]]} />}>{won(c.fuel)}</Card>
+        <Card title="유류비·충전비" sub={<Lines items={[["유류비 (주유)", won(c.oil)], ["충전비 (전기차)", won(c.charge)], ["물류비 중 비중", pct(rate(c.fuel, c.cost))], ["km당 (합계)", c.dist_km ? won(Math.round(c.fuel / c.dist_km)) : "-"]]} />}>{won(c.fuel)}</Card>
         <Card title="직원식 비용" sub={<Lines items={[["배송 건", `${num(c.internal_n)}건`], ["포함", "직접비 + 공통비 몫"], ["고객사 순위", "제외"]]} />}>{won(c.internal_cost)}</Card>
         <Card title="조회 기간" sub={<Lines items={[["물류비 적용", ANALYSIS_FROM_LABEL(analysis_from)]]} />}>{`${from} ~ ${to}`}</Card>
       </section>

@@ -24,7 +24,7 @@ MAX_DAYS = 366   # 1년(윤년 포함). 느리면 줄인다
 logger = logging.getLogger("logistics")
 
 COST_KEYS = ("labor", "labor_est", "ot_expected", "incentive", "extras", "vat", "vehicle", "fuel", "fuel_est")
-REF_KEYS = ("ncp_fuel", "calc_fuel", "route_m", "route_ms", "cancel_loss")   # 참고 칸 — cost_total에 넣지 않음 (route_ms = 주행 시간, cancel_loss = S3-P2f 배송 취소로 받지 못한 매출, 순매출에서 이미 뺌)
+REF_KEYS = ("ncp_fuel", "calc_fuel", "route_m", "route_ms", "cancel_loss", "fuel_ev")   # 참고 칸 — cost_total에 넣지 않음 (route_ms = 주행 시간, cancel_loss = S3-P2f 배송 취소로 받지 못한 매출, 순매출에서 이미 뺌)
 NO_ACCOUNT = "계정 미지정"
 
 
@@ -212,6 +212,7 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
         expenses = dash_db.rows("""SELECT vehicle_id, category, expense_date, amount FROM vehicle_expenses
             WHERE deleted_at IS NULL AND expense_date BETWEEN :a AND :b""", p)
         deductible = {r["id"] for r in dash_db.rows("SELECT id FROM vehicles WHERE vat_deductible")}
+        evs = {r["id"] for r in dash_db.rows("SELECT id FROM vehicles WHERE fuel_type = 'ev'")}   # [P8-a-6] 충전비 = fuel·fuel_est 중 전기차 몫 (참고 칸 fuel_ev)
         asg = Assign(frm, to)   # [S3-P2h-1b] 날짜별 계정 → 인력 → 차량 (인센티브 담당 판정과 같은 결과)
         vcost = vehicle_costs(periods, expenses, deductible, is_open, frm, to)
         loose = 0
@@ -244,16 +245,22 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
                     continue
                 for mid, share in split_even(amt, users[vid]).items():
                     cell(d, mid)[key] += share
+                    if vid in evs:
+                        cell(d, mid)["fuel_ev"] += share
         moved = 0
         for (vid, y, m, k), items in hold.items():
             used = [(x, u) for x in days if (x.year, x.month) == (y, m) for u in (asg.users(x).get(vid) or [])]
             if used:
                 for (x, u), share in split_even(sum(a for _, a in items), used).items():
                     cell(x, u)[k] += share
+                    if k != "vehicle" and vid in evs:
+                        cell(x, u)["fuel_ev"] += share
                 moved += sum(a for _, a in items)
                 continue
             for x, a in items:
                 cell(x, None)[k] += a
+                if k != "vehicle" and vid in evs:
+                    cell(x, None)["fuel_ev"] += a
                 loose += a
                 loose_by.setdefault(vid, {})[x] = loose_by.get(vid, {}).get(x, 0) + a
         if moved:

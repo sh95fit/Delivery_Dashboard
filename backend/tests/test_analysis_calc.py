@@ -78,3 +78,15 @@ def test_account_detail_basis():
     s = x["summary"]
     assert s["cost"] == 5100 and s["ops"] == 510 and s["full"] == 5610 and s["cancelled"] == 1
     assert ac.group_of("return") == "ops" and ac.group_of("no_delivery") == "exc" and ac.group_of("??") == "exc"
+
+
+def test_charge_split_p8a6():
+    rows = [dict(ALLOC[0], charge=120), *ALLOC[1:]]
+    s = ac.cost_summary(rows, "all")
+    assert s["fuel"] == 300 and s["charge"] == 120
+    c = ac.cards({"net_revenue": 50000, "stops": 4, "meals": 10}, 16500, s, "all")
+    assert c["oil"] == 180 and c["charge"] == 120
+    m = ac.rank_managers(STOPS, rows, "all", {7: "A"})[0]
+    assert m["fuel"] == 300 and m["charge"] == 120
+    a = {r["key"]: r for r in ac.rank_accounts(STOPS, rows, "all")}
+    assert a[10]["charge"] == 120

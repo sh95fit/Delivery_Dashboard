@@ -16,12 +16,18 @@ from app.services.day_aggregate import KST
 SQL_COST_DAY = ("SELECT work_date, manager_key, manager_name, cost_total FROM fact_cost_day "
                 "WHERE work_date BETWEEN :a AND :b")
 SQL_ALLOC = """
-SELECT work_date, manager_key, row_kind, extra_kind, account_id, meal, is_internal,
-       COUNT(*) AS n, SUM(cost_total) AS cost_total, SUM(extra_ms) AS extra_ms,
-       SUM(drive_ms) AS drive_ms, SUM(entry_ms) AS entry_ms, SUM(dist_m) AS dist_m, SUM(entry_m) AS entry_m,
-       SUM(fuel + fuel_est) AS fuel
-FROM fact_cost_stop WHERE work_date BETWEEN :a AND :b
-GROUP BY work_date, manager_key, row_kind, extra_kind, account_id, meal, is_internal
+SELECT c.work_date, c.manager_key, c.row_kind, c.extra_kind, c.account_id, c.meal, c.is_internal,
+       COUNT(*) AS n, SUM(c.cost_total) AS cost_total, SUM(c.extra_ms) AS extra_ms,
+       SUM(c.drive_ms) AS drive_ms, SUM(c.entry_ms) AS entry_ms, SUM(c.dist_m) AS dist_m, SUM(c.entry_m) AS entry_m,
+       SUM(c.fuel + c.fuel_est) AS fuel,
+       ROUND(SUM((c.fuel + c.fuel_est) * COALESCE(d.ev_ratio, 0)))::BIGINT AS charge
+FROM fact_cost_stop c
+LEFT JOIN (SELECT work_date, manager_key,
+                  CASE WHEN fuel + fuel_est > 0 THEN fuel_ev::numeric / (fuel + fuel_est) ELSE 0 END AS ev_ratio
+           FROM fact_cost_day WHERE work_date BETWEEN :a AND :b) d
+  ON d.work_date = c.work_date AND d.manager_key = c.manager_key
+WHERE c.work_date BETWEEN :a AND :b
+GROUP BY c.work_date, c.manager_key, c.row_kind, c.extra_kind, c.account_id, c.meal, c.is_internal
 """
 SQL_MONTHS = ("SELECT month, alloc_version, alloc_saved_at FROM fact_cost_month "
               "WHERE month BETWEEN :a AND :b ORDER BY month")

@@ -14,7 +14,7 @@ export interface AnalysisCards {
   direct: number; ops: number; exc: number; direct_rate: number | null; contribution_direct: number;
   stops: number; meals: number; unit_total: number | null; unit_normal: number | null; unit_direct: number | null;
   cost_per_meal: number | null; internal_cost: number; internal_n: number;
-  dist_km: number; drive_min: number; fuel: number; cost_per_km: number | null;
+  dist_km: number; drive_min: number; fuel: number; charge: number; oil: number; cost_per_km: number | null;
   no_meal: number | null; ops_unalloc: number; alloc_gap: number | null;
 }
 export interface Kind { kind: string; label: string; group: "ops" | "exc"; cost: number; n?: number; ms?: number }
@@ -25,7 +25,7 @@ export interface DayPoint {
 export interface Overview { meta: AnalysisMeta; cards: AnalysisCards; kinds: Kind[]; series: DayPoint[] }
 export interface RankRow {
   key: number; name: string | null; net_revenue: number; stops: number;
-  direct: number; ops: number; exc: number; internal_cost: number; dist_m: number; drive_ms: number; fuel: number;
+  direct: number; ops: number; exc: number; internal_cost: number; dist_m: number; drive_ms: number; fuel: number; charge: number;
   kinds: Kind[]; cost: number; contribution: number; cost_rate: number | null;
   contribution_direct: number; cost_rate_direct: number | null;
   unit_total: number | null; unit_direct: number | null; dist_km: number; drive_min: number;

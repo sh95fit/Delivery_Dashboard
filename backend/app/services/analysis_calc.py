@@ -132,7 +132,7 @@ def cost_summary(alloc: list[dict], meal: str, shares=None, unalloc=None) -> dic
         shares, unalloc = common_shares(alloc)
     unalloc = unalloc or {}
     out = dict.fromkeys(("direct", "stop_n", "ops", "exc", "ops_unalloc", "no_meal", "internal_direct",
-                         "internal_common", "internal_n", "dist_m", "drive_ms", "fuel"), 0)
+                         "internal_common", "internal_n", "dist_m", "drive_ms", "fuel", "charge"), 0)
     kinds: dict = {}
     for r, sh in zip(alloc, shares):
         c, rm = _i(r.get("cost_total")), r.get("meal")
@@ -172,6 +172,7 @@ def cost_summary(alloc: list[dict], meal: str, shares=None, unalloc=None) -> dic
         out["dist_m"] += dm
         out["drive_ms"] += drv
         out["fuel"] += fu
+        out["charge"] += _i(r.get("charge"))
     lost = sum(sum(v.values()) for v in unalloc.values())
     if meal == "all":
         for per in unalloc.values():
@@ -200,7 +201,7 @@ def cards(rev: dict, day_total: int, cs: dict, meal: str) -> dict:
         "cost_per_meal": round(total / meals) if meals else None,
         "internal_cost": cs["internal_direct"] + cs["internal_common"], "internal_n": cs["internal_n"],
         "dist_km": round(cs["dist_m"] / 1000, 1), "drive_min": round(cs["drive_ms"] / 60000),
-        "fuel": cs["fuel"], "cost_per_km": round(total / (cs["dist_m"] / 1000)) if cs["dist_m"] else None,
+        "fuel": cs["fuel"], "charge": cs["charge"], "oil": cs["fuel"] - cs["charge"], "cost_per_km": round(total / (cs["dist_m"] / 1000)) if cs["dist_m"] else None,
         "no_meal": cs["no_meal"] if meal != "all" else None, "ops_unalloc": cs["ops_unalloc"],
         "alloc_gap": (day_total - cs["total"]) if meal == "all" else None,
     }
@@ -238,7 +239,7 @@ def series(dates: list, rev_by_day: dict, cost_by: dict, is_open) -> list[dict]:
 
 def _rrow(acc: dict, k: int, name) -> dict:
     return acc.setdefault(k, {"key": k, "name": name, "net_revenue": 0, "stops": 0, "direct": 0, "ops": 0,
-                              "exc": 0, "internal_cost": 0, "dist_m": 0, "drive_ms": 0, "fuel": 0, "kinds": {}})
+                              "exc": 0, "internal_cost": 0, "dist_m": 0, "drive_ms": 0, "fuel": 0, "charge": 0, "kinds": {}})
 
 
 def _add_move(r: dict, x: dict) -> None:
@@ -246,6 +247,7 @@ def _add_move(r: dict, x: dict) -> None:
     r["dist_m"] += dm
     r["drive_ms"] += dr
     r["fuel"] += fu
+    r["charge"] += _i(x.get("charge"))
 
 
 def _finish(rows) -> list[dict]:
