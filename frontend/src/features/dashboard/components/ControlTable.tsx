@@ -5,6 +5,7 @@ import type { ChipTone } from "@/components/ui/Chip";
 import DataTable from "@/components/ui/DataTable";
 import ErrorBox from "@/components/ui/ErrorBox";
 import Panel from "@/components/ui/Panel";
+import { DepartCell } from "./DepartCell";
 import { addControlExclude, deleteControlExclude } from "@/api/routes";
 import type { ControlExclude, ControlStop, ManagerLegs, RouteControl, RouteLegsResp } from "@/api/types";
 
@@ -165,7 +166,7 @@ export default function ControlTable({ data, names, selected, onSelect, live, ca
       >
         <DataTable
           columns={[
-            "노선", "상태", { label: "완료", num: true }, "마지막 완료", "다음 곳", { label: "남은 전체", num: true },
+            "노선", "상태", "첫 출발", { label: "완료", num: true }, "마지막 완료", "다음 곳", { label: "남은 전체", num: true },
             "예상 완료", { label: "지연 예상", num: true }, { label: "미지정", num: true }, { label: "늦게 완료", num: true }, "계산",
           ]}
         >
@@ -184,6 +185,7 @@ export default function ControlTable({ data, names, selected, onSelect, live, ca
                     <span className="muted small"> 예정보다 {c.behind_min}분</span>
                   )}
                 </td>
+                <td><DepartCell d={m.depart} /></td>
                 <td className="num">
                   {c.done}/{c.done + c.remaining}
                   {c.excluded?.length ? <span className="muted small"> +제외 {c.excluded.length}</span> : null}

@@ -20,7 +20,7 @@ import { buildStopOrder, phaseOf } from "@/features/map/stopOrder";
 import { getStatus } from "@/api/status";
 import { getDeliveries } from "@/api/deliveries";
 import { getPreviewAll, getRouteLegs, previewRoute, startPreviewAll } from "@/api/routes";
-import type { LineupMeta, LineupSummary, LngLat, PreviewAllStatus, RouteLegsResp, RouteSummary, StopPoint } from "@/api/types";
+import type { Depart, LineupMeta, LineupSummary, LngLat, PreviewAllStatus, RouteLegsResp, RouteSummary, StopPoint } from "@/api/types";
 import { useAsync } from "@/hooks/useAsync";
 import { usePolling } from "@/hooks/usePolling";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
@@ -111,6 +111,7 @@ const DWELL_KEY = "ll.dash.dwell";   // [S3-P2d-5c] 정차 시간 임의 설정(
          origin_latitude: d.origin.lat,
          origin_longitude: d.origin.lng,
          source: "cache",
+         depart_at: m.depart?.at ?? null,   // [P8-0b-3]
        } as RouteSummary;
      });
    }   
@@ -280,6 +281,9 @@ export default function DashboardPage() {
   // [S3-P2d-2b-2] 남은 경로 미리보기 (버튼으로만 NAVER 호출, 저장·물류비 반영 안 함)
   const viewData = useMemo(() => pickMeal(routesData, meal), [routesData, meal]);   // [D2-c4]
   const routes = useMemo(() => toRoutes(routesData, stops, meal), [routesData, stops, meal]);
+  // [P8-0b-3] 매니저별 현황 = 그 표의 식사 탭 기준 첫 출발 (전체 = 가장 이른 회차)
+  const mgrDeparts = useMemo(() => new Map<number, Depart | null>(
+    (pickMeal(routesData, mgrMeal)?.managers ?? []).map((m) => [m.manager_id, m.depart ?? null])), [routesData, mgrMeal]);
   // [S3-P2k] 지도 마커와 같은 계산 → 노선 상세·지연 목록의 '번호'
   const stopOrder = useMemo(
     () => buildStopOrder(viewStops, phaseOf(st?.state), routesData?.origin ?? null),
@@ -434,7 +438,7 @@ export default function DashboardPage() {
             </div>
           }
         >
-          <ManagerTable rows={mgrRows} stops={mgrStops} showProgress={showProgress} meta={lineupMeta} />
+          <ManagerTable rows={mgrRows} stops={mgrStops} showProgress={showProgress} meta={lineupMeta} departs={mgrDeparts} />
         </Panel>
       )}
 

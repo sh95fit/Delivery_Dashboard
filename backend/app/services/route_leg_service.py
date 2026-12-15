@@ -18,7 +18,7 @@ import requests
 from sqlalchemy import text
 
 from app.database import get_dash_engine
-from app.services import control_exclude_service, dash_db, day_cache, routes_service
+from app.services import control_exclude_service, dash_db, day_cache, depart_calc, routes_service
 from app.services.day_aggregate import KST, to_kst
 from app.services.route_leg_calc import (MEALS, alloc, chunks, control_summary, coord_key, d5_code, delay_min,
                                          dwell_ms, eta_plan, focus_meal, leg_meal, meal_map, meal_progress,
@@ -276,10 +276,13 @@ def legs_view(d: date, dwell_min: int | None = None) -> dict:
     [S3-P2d-5c] dwell_min = 화면에서 고른 곳당 정차(분). 없으면 노선별 중앙값.
     [D2-b] meals = 식사별 독립 블록, legs[].meal = 구간 식사. 기존 칸(preview·control 등) = focus_meal 기준 (화면 호환)."""
     rows = dash_db.rows("""SELECT manager_id, seq, status, distance_m, duration_ms, fuel_price_naver, to_stop_ids,
-            delivered_at, path FROM route_legs WHERE route_date = :d ORDER BY manager_id, seq""", {"d": d})
+            delivered_at, path, from_lat, from_lng FROM route_legs WHERE route_date = :d ORDER BY manager_id, seq""", {"d": d})
     stops = day_cache.get_day(d).get("stops") or []
     origin = _origin()
     meal_by_id = meal_map(stops)
+    firsts: dict = {}     # [P8-0b-3] (계정, 식사) 첫 구간 -> 출발 시각 역산
+    for r in rows:
+        firsts.setdefault((int(r["manager_id"]), leg_meal(r["to_stop_ids"], meal_by_id)), r)
     mids = {int(r["manager_id"]) for r in rows} | {int(s["manager_id"]) for s in stops if s.get("manager_id") is not None}
     out = {m: {"manager_id": m, "legs": [], "distance_m": 0, "duration_ms": 0, "fuel_price_naver": 0,
                "stops": 0, "unreachable": 0} for m in mids}
@@ -310,6 +313,9 @@ def legs_view(d: date, dwell_min: int | None = None) -> dict:
         fm = focus_meal(meal_progress(stops, mid))
         top = next((b for b in blocks if b["meal"] == fm), blocks[0])
         m["meals"] = blocks
+        for b in blocks:
+            b["depart"] = depart_calc.depart(firsts.get((mid, b["meal"])), origin)
+        m["depart"] = depart_calc.earliest([b["depart"] for b in blocks])
         m["focus_meal"] = top["meal"]
         m.update({k: top[k] for k in ("remaining_stops", "preview_sig", "preview", "control", "preview_stale")})
     today = now.date()

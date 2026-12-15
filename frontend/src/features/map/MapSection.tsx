@@ -757,7 +757,7 @@ export default function MapSection({
                     </div>
                     {phase !== "preview" && <div className="rl-bar"><i style={{ width: `${pct}%` }} /></div>}
                     <div className="rl-meta">
-                      {num(r.meals)}식
+                      {num(r.meals)}식{(() => { const d = effectiveRoutes.find((x) => x.manager_id === r.id)?.depart_at; return d ? ` · 출발 ${hhmm(d)}` : ""; })()}
                       {r.hasLine && r.km > 0 ? ` · ${r.km.toFixed(1)}km` : ""}
                       {r.hasLine && r.min > 0 ? ` · ${fmtMin(r.min)}` : ""}
                       {!r.hasLine ? " · 경로선 없음" : ""}
@@ -786,6 +786,7 @@ export default function MapSection({
             </Chip>
             {sr && sr.distance_m > 0 && <Chip>총 {(sr.distance_m / 1000).toFixed(1)}km</Chip>}
             {sr && sr.duration_ms > 0 && <Chip>예상 {fmtMin(sr.duration_ms / 60000)}</Chip>}
+            {sr?.depart_at && <Chip>첫 출발 {hhmm(sr.depart_at)}</Chip>}
             {phase !== "preview" && selRow && <Chip tone="ok">완료 {num(selRow.done)}</Chip>}
             {phase !== "preview" && selRow && (
               <Chip tone="danger">미완료 {num(selRow.stops - selRow.done)}</Chip>

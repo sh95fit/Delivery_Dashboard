@@ -211,6 +211,7 @@ export interface RouteSummary {
   remaining_stop_ids?: Array<string | number>;
   payload?: Record<string, unknown>;
   status?: string;
+  depart_at?: string | null;   // [P8-0b-3]
 }
 
 export interface AllRoutesResp {
@@ -267,7 +268,8 @@ export interface ManagerLegs {
   preview_sig: string | null;
   preview: RoutePreview | null;
   preview_stale: boolean;
-  control?: RouteControl;  
+  control?: RouteControl;
+  depart?: Depart | null;   // [P8-0b-3] 첫 출발 (식사 탭이면 그 회차)  
 }
 
 export interface RouteLegsResp {
@@ -341,4 +343,12 @@ export interface ControlExclude {
   memo: string | null;
   created_by: string | null;
   created_at: string | null;
+}
+
+/* [P8-0b-3] 첫 출발 = 첫 배송지 완료 - 출발지->첫 배송지 NAVER 운전 시간 */
+export interface Depart {
+  at: string | null;
+  first_done: string | null;
+  drive_min: number;
+  basis: "ok" | "same" | "not_origin" | "unreachable";
 }

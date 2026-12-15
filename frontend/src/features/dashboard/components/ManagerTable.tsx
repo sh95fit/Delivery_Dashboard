@@ -1,9 +1,10 @@
 import { Fragment, useMemo, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import type { LineupMeta, ManagerRow, StopLineup, StopPoint } from "@/api/types";
+import type { Depart, LineupMeta, ManagerRow, StopLineup, StopPoint } from "@/api/types";
+import { DepartCell } from "./DepartCell";
 import { num, won } from "@/lib/format";
 
-type Props = { rows: ManagerRow[]; stops: StopPoint[]; showProgress: boolean; meta: LineupMeta[] };
+type Props = { rows: ManagerRow[]; stops: StopPoint[]; showProgress: boolean; meta: LineupMeta[]; departs?: Map<number, Depart | null> };
 type Item = { id: string; label: string };
 
 const TOTAL = "__total";
@@ -76,7 +77,7 @@ function LineupDetail({ lineups, meta }: { lineups: Record<string, StopLineup>; 
   return blocks.length ? <div className="ld">{blocks}</div> : <div className="muted small">라인업 주문이 없습니다.</div>;
 }
 
-export default function ManagerTable({ rows, stops, showProgress, meta }: Props) {
+export default function ManagerTable({ rows, stops, showProgress, meta, departs }: Props) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
 
   const done = useMemo(() => {
@@ -94,7 +95,7 @@ export default function ManagerTable({ rows, stops, showProgress, meta }: Props)
   const sum = (f: (m: ManagerRow) => number) => rows.reduce((a, m) => a + f(m), 0);
   const allKeys = [...rows.map(keyOf), TOTAL];
   const allOpen = allKeys.every((k) => open.has(k));
-  const colCount = showProgress ? 10 : 9;
+  const colCount = showProgress ? 11 : 10;
 
   const toggle = (k: string) =>
     setOpen((prev) => {
@@ -137,6 +138,7 @@ export default function ManagerTable({ rows, stops, showProgress, meta }: Props)
                 {allOpen ? "전체 접기" : "전체 펼치기"}
               </button>
             </th>
+            <th>첫 출발</th>
             <th className="num">배송지</th>
             {showProgress && <th className="num">완료</th>}
             <th className="num">식수</th>
@@ -162,6 +164,7 @@ export default function ManagerTable({ rows, stops, showProgress, meta }: Props)
                       </>
                     ))}
                   </td>
+                  <td><DepartCell d={m.manager_id == null ? null : departs?.get(m.manager_id)} /></td>
                   <td className="num">
                     {num(m.stops)}
                     {m.internal_stops > 0 && <span className="text-internal tag-inline">직원식 {m.internal_stops}</span>}
@@ -186,6 +189,7 @@ export default function ManagerTable({ rows, stops, showProgress, meta }: Props)
           })}
           <tr {...rowProps(TOTAL, " sum")}>
             <td>{nameBtn(TOTAL, "합계")}</td>
+            <td>-</td>
             <td className="num">{num(sum((m) => m.stops))}</td>
             {showProgress && <td className="num">{num(sum(doneOf))} / {num(sum((m) => m.stops - (m.cancel_stops ?? 0)))}</td>}
             <td className="num">{num(sum((m) => m.meals))}</td>
