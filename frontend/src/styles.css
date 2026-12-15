@@ -970,3 +970,7 @@ tr.wl-dirty td { background: #fffbeb; }
 .tbl td.col-sort { background: #fffbeb; font-weight: 700; }
 .tbl tr.sum td.col-sort { background: #fef3c7; }
 .col-sort-tag { background: #fef3c7; color: #92400e; padding: 0 4px; border-radius: 3px; }
+
+/* ---------- [P8-a-8] 추가 소요 강조 (10분 이상 / 30분 초과) ---------- */
+.tbl td.over-mid { color: var(--warn); font-weight: 600; }
+.tbl td.over-hi { color: var(--danger, #dc2626); font-weight: 700; }

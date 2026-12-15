@@ -98,9 +98,10 @@ SELECT c.work_date, c.manager_key, c.stop_key, c.meal, c.cluster_size, c.flags,
        c.drive_ms, c.dwell_ms, c.extra_ms, c.entry_ms, c.dist_m, c.entry_m,
        c.labor + c.labor_est + c.ot_expected + c.extras + c.vat AS time_cost,
        c.vehicle AS veh_cost, c.fuel + c.fuel_est AS fuel_cost, c.incentive AS inc_cost, c.cost_total,
-       s.address_name, s.manager_name, s.meals
+       s.address_name, s.manager_name, s.meals, c.prev_stop_key, p.address_name AS prev_name
 FROM fact_cost_stop c
 LEFT JOIN fact_stop_day s ON s.work_date = c.work_date AND s.stop_key = c.stop_key
+LEFT JOIN fact_stop_day p ON p.work_date = c.work_date AND p.stop_key = c.prev_stop_key
 WHERE c.row_kind = 'stop' AND NOT c.is_internal AND c.work_date BETWEEN :a AND :b AND {acc}{meal}
 """
 SQL_ACC_GAPS = """

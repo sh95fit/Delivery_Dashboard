@@ -206,7 +206,7 @@ function CostPanel({ ov }: { ov: Overview }) {
       <DataTable columns={[{ label: "구분" }, { label: "건수", num: true }, { label: "시간", num: true }, { label: "비용", num: true },
         { label: "비중", num: true }, { label: "측정 구간" }]}>
         <tr className="group-row"><td>배송 직접비</td><td className="num">{num(c.stops)}</td><td className="num">-</td>
-          <td className="num">{num(c.direct)}</td><td className="num">{share(c.direct)}</td><td className="small">배송 건별 운전 + 처리 + 지연(30분까지) + 노선 진입 몫 (직원식 포함)</td></tr>
+          <td className="num">{num(c.direct)}</td><td className="num">{share(c.direct)}</td><td className="small">배송 건별 운전 + 처리 + 추가 소요(30분까지) + 노선 진입 몫 (직원식 포함)</td></tr>
         <tr className="group-row"><td>운영 공통비</td><td className="num">-</td><td className="num">-</td>
           <td className="num">{num(c.ops)}</td><td className="num">{share(c.ops)}</td><td className="small">배송은 아니지만 매일 생기는 근무·운행 시간</td></tr>
         {kindRows("ops")}

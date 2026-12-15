@@ -14,7 +14,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from statistics import median
 
-from app.services.cost_alloc_calc import split_int
+from app.services.cost_alloc_calc import DETOUR_FLAG_MS, LONG_GAP_MS, split_int
 
 ANALYSIS_FROM = date(2026, 9, 1)     # 물류비 적용 시작일 (고정값, 과거 입력 보정 P8-0c 후 앞당김)
 COST_LAG_DAYS = 2                    # 오늘·어제는 배송 스냅샷·배분 없음
@@ -23,12 +23,12 @@ NO_KEY = -1                          # 계정·고객사 없음 (fact_cost_stop 
 DETAIL_LIMIT = 300
 EXTRA_LABEL = {   # [P8-a-5] 측정 구간이 이름에서 드러나게 (화면 terms.tsx KIND_INFO와 같게)
     "prep": "출근 후 출발 준비", "wait": "회차 사이 대기", "return": "복귀 운전", "after_return": "복귀 후 퇴근까지",
-    "long_gap": "30분 초과 지연", "after_off": "현장 퇴근 후", "ride_along": "동승 인건비", "no_delivery": "배송 없는 날",
+    "long_gap": "추가 소요 30분 초과분", "after_off": "현장 퇴근 후", "ride_along": "동승 인건비", "no_delivery": "배송 없는 날",
     "unassigned": "노선 미지정", "off_route": "월급제 운행 외 시간",
 }
 OPS_KINDS = ("prep", "return", "after_return", "wait", "off_route", "ride_along", "after_off")
 EXC_KINDS = ("long_gap", "no_delivery", "unassigned")
-TIME_PARTS = (("drive_ms", "운전"), ("dwell_ms", "처리"), ("extra_ms", "지연"), ("entry_ms", "노선 진입"))
+TIME_PARTS = (("drive_ms", "운전"), ("dwell_ms", "처리"), ("extra_ms", "추가 소요"), ("entry_ms", "노선 진입"))
 SUM_KEYS = ("time_cost", "veh_cost", "fuel_cost", "inc_cost",
             "drive_ms", "dwell_ms", "extra_ms", "entry_ms", "dist_m", "entry_m")
 
@@ -344,6 +344,24 @@ def day_basis(b: dict | None) -> dict | None:
             "inc_cost": ic, "live_n": n, "inc_per_stop": round(ic / n) if n else None}
 
 
+def no_measure(r: dict, flags) -> str | None:
+    """[P8-a-8] 실제 완료 간격을 이 배송 건 하나로 볼 수 없는 사유. None = 비교 가능
+    (실제 간격 = 운전 + 처리 + 추가 소요 + 30분 초과분 — 묶음 아닌 일반 배송 건에서만 성립)."""
+    if "cancelled" in flags:
+        return "cancelled"
+    if "no_route" in flags:
+        return "no_route"
+    if not r.get("prev_stop_key"):
+        return "first"
+    if "estimated" in flags:
+        return "estimated"
+    if "completion_doubt" in flags:
+        return "doubt"
+    if _i(r.get("cluster_size")) > 1:
+        return "cluster"
+    return None
+
+
 def account_detail(rows: list[dict], gaps: list[dict], bases: list[dict], gshare: dict,
                    limit: int = DETAIL_LIMIT) -> dict:
     """rows = 고객사 배송 건 줄, gaps = 연결된 장시간 공백(예외 비용), bases = 그날 노선 기준,
@@ -355,7 +373,7 @@ def account_detail(rows: list[dict], gaps: list[dict], bases: list[dict], gshare
         a[1] += _i(g.get("cost_total"))
     base_by = {(_iso(b["work_date"]), int(b["manager_key"])): day_basis(b) for b in bases}
     s = {k: 0 for k in SUM_KEYS}
-    s.update(n=0, cancelled=0, cost=0, gap_n=0, gap_ms=0, gap_cost=0)
+    s.update(n=0, cancelled=0, cost=0, gap_n=0, gap_ms=0, gap_cost=0, over10_n=0, over30_n=0, measured_n=0)
     s["ops"] = sum(v[0] for v in gshare.values())
     fl: dict = {}
     out = []
@@ -371,6 +389,12 @@ def account_detail(rows: list[dict], gaps: list[dict], bases: list[dict], gshare
                  meal=r.get("meal"), meals=_i(r.get("meals")), cluster_size=r.get("cluster_size"), cost=cost,
                  ops_share=ops, cost_full=cost + ops, flags=flags, gap_ms=gm, gap_cost=gc,
                  main=main_factor(x, flags), basis=base_by.get((d, mk)))
+        over, why = x["extra_ms"] + gm, no_measure(r, flags)
+        x.update(stop_key=r.get("stop_key"), prev_name=r.get("prev_name"), plan_ms=x["drive_ms"] + x["dwell_ms"],
+                 over_ms=over, no_measure=why, actual_ms=None if why else x["drive_ms"] + x["dwell_ms"] + over)
+        s["measured_n"] += 0 if why else 1
+        s["over10_n"] += 1 if over >= DETOUR_FLAG_MS else 0
+        s["over30_n"] += 1 if over > LONG_GAP_MS else 0
         out.append(x)
         for k in SUM_KEYS:
             s[k] += x[k]

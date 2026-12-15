@@ -73,7 +73,7 @@ def test_account_detail_basis():
               "fuel_cost": 200, "inc_cost": 300, "live_n": 3}]
     x = ac.account_detail(rows, gaps, bases, {(D.isoformat(), 7, "lunch"): [510, 5100]})
     top = x["rows"][0]
-    assert top["main"] == "지연" and top["gap_cost"] == 900 and top["ops_share"] == 510
+    assert top["main"] == "추가 소요" and top["gap_cost"] == 900 and top["ops_share"] == 510
     assert top["basis"]["time_per_min"] == 100 and top["basis"]["fuel_per_km"] == 200 and top["basis"]["inc_per_stop"] == 100
     s = x["summary"]
     assert s["cost"] == 5100 and s["ops"] == 510 and s["full"] == 5610 and s["cancelled"] == 1
@@ -104,3 +104,18 @@ def test_day_kind_and_special_p8a7():
     assert t["rows"][0]["kind"] == "weekday" and t["rows"][0]["cells"][0]["col"] == "both"
     c = t["rows"][1]["cells"][0]
     assert (c["col"], c["n"], c["rate"], c["contribution"]) == ("lunch", 1, 33.3, 200)
+
+
+def test_account_detail_over_p8a8():
+    rows = [{"work_date": D, "manager_key": 7, "stop_key": "s2", "prev_stop_key": "s1", "prev_name": "A", "meal": "lunch",
+             "flags": ["long_gap"], "cluster_size": 1, "drive_ms": 600000, "dwell_ms": 360000, "extra_ms": 1800000,
+             "cost_total": 100},
+            {"work_date": D, "manager_key": 7, "stop_key": "s3", "prev_stop_key": None, "meal": "lunch", "flags": [],
+             "cluster_size": 1, "drive_ms": 60000, "cost_total": 50}]
+    gaps = [{"work_date": D, "manager_key": 7, "ref_stop_key": "s2", "extra_ms": 900000, "cost_total": 10}]
+    x = ac.account_detail(rows, gaps, [], {})
+    a, b = x["rows"]
+    assert (a["plan_ms"], a["over_ms"], a["actual_ms"], a["no_measure"]) == (960000, 2700000, 3660000, None)
+    assert b["actual_ms"] is None and b["no_measure"] == "first"
+    s = x["summary"]
+    assert (s["over10_n"], s["over30_n"], s["measured_n"]) == (1, 1, 1)

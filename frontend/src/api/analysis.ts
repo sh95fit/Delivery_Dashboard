@@ -50,10 +50,12 @@ export interface DetailRow extends TimeCost {
   work_date: string; manager_key: number; manager_name: string | null; address_name: string | null;
   meal: string | null; meals: number; cluster_size: number | null; cost: number; ops_share: number; cost_full: number;
   flags: string[]; gap_ms: number; gap_cost: number; main: string | null; basis: DayBasis | null;
+  stop_key: string | null; prev_name: string | null; plan_ms: number; over_ms: number; actual_ms: number | null; no_measure: string | null;
 }
 export interface DetailSummary extends TimeCost {
   n: number; cancelled: number; cost: number; ops: number; full: number;
   avg: number | null; median: number | null; avg_full: number | null; gap_n: number; gap_ms: number; gap_cost: number;
+  over10_n: number; over30_n: number; measured_n: number;
 }
 export interface DetailFlag { flag: string; n: number; cost: number; share: number | null }
 export interface AccountDetail {
