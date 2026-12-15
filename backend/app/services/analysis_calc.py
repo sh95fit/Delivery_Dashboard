@@ -1,22 +1,41 @@
-"""[P8-a-1] 매출·비용 분석 — 순수 함수 (DB 없음, 단위 테스트 대상). ROADMAP.md 3장.
+"""[P8-a-1 · P8-a-4] 매출·비용 분석 — 순수 함수 (DB 없음, 단위 테스트 대상). ROADMAP.md 3장.
 
-- 비용 원천: fact_cost_day(계정×일 물류비) · fact_cost_stop(배송 건 + 부가 포인트 배분)
-- 고객사 순위 = 배송 건 비용만 (부가 포인트는 담당자 판단용으로 노선 순위에만 따로) — 2026-12-15 결정 A
-- 직원식: 비용은 부담(카드 internal_cost로 따로), 고객사 순위에서는 제외
+용어 (P8-a-4 확정, 화면 terms.tsx와 같은 정의)
+- 물류비 = 노선(계정)×일 비용 전체 (fact_cost_day, 물류비 화면과 같은 숫자) = 배송 직접비 + 운영 공통비 + 예외 비용
+- 배송 직접비 = 배송 건 하나에 귀속: 들어오는 운전 + 처리 + 추가 소요(30분까지) + 노선 진입 몫 (fact_cost_stop stop 줄)
+- 운영 공통비 = 정상 운영이지만 특정 배송 건에 귀속할 수 없음 (OPS_KINDS). '공통비 포함' 기준에서
+  그날 그 노선 배송 건에 직접비 비중대로 나눔 (식사 있는 줄은 같은 식사 배송 건에, 없으면 그날 전체)
+- 예외 비용 = 특이 케이스 (EXC_KINDS) — 고객사에 나누지 않고 따로 표시
+- 단가: 총 = 물류비 / 배송 건, 정상 = (물류비 - 예외 비용) / 배송 건, 배송 = 직접비 / 배송 건
+- 직원식: 비용은 부담(따로 합계), 고객사 순위에서는 제외
 """
 from __future__ import annotations
 
 from datetime import date, timedelta
+from statistics import median
 
-ANALYSIS_FROM = date(2026, 9, 1)     # 비용 신뢰 시작일 (ROADMAP 1장)
+from app.services.cost_alloc_calc import split_int
+
+ANALYSIS_FROM = date(2026, 9, 1)     # 물류비 적용 시작일 (고정값, 과거 입력 보정 P8-0c 후 앞당김)
 COST_LAG_DAYS = 2                    # 오늘·어제는 배송 스냅샷·배분 없음
 DIMS = ("manager", "account")
 NO_KEY = -1                          # 계정·고객사 없음 (fact_cost_stop manager_key와 같은 규칙)
+DETAIL_LIMIT = 300
 EXTRA_LABEL = {
     "prep": "출발 전", "wait": "대기", "return": "복귀", "after_return": "복귀 후", "long_gap": "장시간 공백",
     "after_off": "퇴근 후", "ride_along": "동승", "no_delivery": "배송 없음", "unassigned": "계정 미지정",
     "off_route": "배송 외 근무",
 }
+OPS_KINDS = ("prep", "return", "after_return", "wait", "off_route", "ride_along", "after_off")
+EXC_KINDS = ("long_gap", "no_delivery", "unassigned")
+TIME_PARTS = (("drive_ms", "운전"), ("dwell_ms", "처리"), ("extra_ms", "추가 소요"), ("entry_ms", "노선 진입"))
+SUM_KEYS = ("time_cost", "veh_cost", "fuel_cost", "inc_cost",
+            "drive_ms", "dwell_ms", "extra_ms", "entry_ms", "dist_m", "entry_m")
+
+
+def group_of(kind) -> str:
+    """ops = 운영 공통비 / exc = 예외 비용. 모르는 종류는 예외 (고객사에 나누지 않는 쪽이 안전)."""
+    return "ops" if kind in OPS_KINDS else "exc"
 
 
 def check_dim(dim: str) -> None:
@@ -34,7 +53,7 @@ def clip(frm: date, to: date, today: date) -> tuple[date, date, list[str]]:
         raise ValueError(f"비용 확정 기간({ANALYSIS_FROM.isoformat()} ~ {last.isoformat()})과 겹치지 않습니다")
     notes = []
     if frm < ANALYSIS_FROM:
-        notes.append(f"{ANALYSIS_FROM.isoformat()} 이전은 비용 미확정이라 제외")
+        notes.append(f"{ANALYSIS_FROM.isoformat()} 이전은 물류비 미적용이라 제외")
     if to > last:
         notes.append(f"{(last + timedelta(days=1)).isoformat()} 이후는 비용 배분 전이라 제외")
     return a, b, notes
@@ -42,6 +61,10 @@ def clip(frm: date, to: date, today: date) -> tuple[date, date, list[str]]:
 
 def ratio(a, b):
     return round(a / b * 100, 1) if b else None
+
+
+def _i(v) -> int:
+    return int(v or 0)
 
 
 def _meal_ok(row_meal, meal: str) -> bool:
@@ -52,63 +75,156 @@ def _key(v) -> int:
     return NO_KEY if v is None else int(v)
 
 
-def cost_summary(alloc: list[dict], meal: str) -> dict:
-    """alloc = fact_cost_stop 그룹 행 {row_kind, extra_kind, meal, is_internal, n, cost_total, ...}.
-    식사 탭: 배송 건은 그 식사, 부가 포인트는 meal이 같은 줄만 (식사 없는 줄은 전체 탭에만)."""
-    out = {"stop_cost": 0, "stop_n": 0, "internal_cost": 0, "internal_n": 0, "extra_cost": 0}
-    extras: dict = {}
-    for r in alloc:
-        if not _meal_ok(r.get("meal"), meal):
-            continue
-        c, n = int(r.get("cost_total") or 0), int(r.get("n") or 0)
+def _iso(v) -> str:
+    return v.isoformat() if hasattr(v, "isoformat") else str(v)
+
+
+def _move(r: dict) -> tuple[int, int, int]:
+    """(이동 거리 m, 운전 ms, 유류비). 배송 건 = 구간 + 노선 진입, 복귀 = 복귀 경로, 그 외 = 유류비만."""
+    fuel = _i(r.get("fuel"))
+    if r["row_kind"] == "stop":
+        return _i(r.get("dist_m")) + _i(r.get("entry_m")), _i(r.get("drive_ms")) + _i(r.get("entry_ms")), fuel
+    if r.get("extra_kind") == "return":
+        return _i(r.get("dist_m")), _i(r.get("extra_ms")), fuel
+    return 0, 0, fuel
+
+
+def common_shares(alloc: list[dict]) -> tuple[list[dict], dict]:
+    """운영 공통비 -> 같은 날·같은 노선 배송 건(그룹 줄)에 직접비 비중대로 (정수, 합 보존).
+    반환 (줄별 {종류: 몫}, 나눌 배송 건이 없는 몫 {manager_key: {종류: 금액}})."""
+    shares: list[dict] = [{} for _ in alloc]
+    unalloc: dict = {}
+    by_rd: dict = {}
+    for i, r in enumerate(alloc):
+        by_rd.setdefault((r["work_date"], _key(r.get("manager_key"))), []).append(i)
+    for (_, mk), idx in by_rd.items():
+        stops = [i for i in idx if alloc[i]["row_kind"] == "stop"]
+        for i in idx:
+            r = alloc[i]
+            k = r.get("extra_kind") or "etc"
+            c = _i(r.get("cost_total"))
+            if r["row_kind"] == "stop" or group_of(k) != "ops" or not c:
+                continue
+            m = r.get("meal")
+            tgt = [j for j in stops if m and alloc[j].get("meal") == m] or stops
+            if not tgt:
+                per = unalloc.setdefault(mk, {})
+                per[k] = per.get(k, 0) + c
+                continue
+            w = [max(_i(alloc[j].get("cost_total")), 0) for j in tgt]
+            if not sum(w):
+                w = [_i(alloc[j].get("n")) for j in tgt]
+            for j, v in zip(tgt, split_int(c, w)):
+                if v:
+                    shares[j][k] = shares[j].get(k, 0) + v
+    return shares, unalloc
+
+
+def _kind(acc: dict, k: str) -> dict:
+    return acc.setdefault(k, {"kind": k, "label": EXTRA_LABEL.get(k, k), "group": group_of(k),
+                              "n": 0, "ms": 0, "cost": 0})
+
+
+def cost_summary(alloc: list[dict], meal: str, shares=None, unalloc=None) -> dict:
+    """전체 탭: 모든 줄. 식사 탭: 그 식사 배송 건 + 그 배송 건에 나눈 운영 공통비 몫 + 그 식사 예외 비용.
+    식사를 가를 수 없는 비용(식사 없는 예외·배분 불가 공통비)은 no_meal (전체 탭에만 포함)."""
+    if shares is None:
+        shares, unalloc = common_shares(alloc)
+    unalloc = unalloc or {}
+    out = dict.fromkeys(("direct", "stop_n", "ops", "exc", "ops_unalloc", "no_meal", "internal_direct",
+                         "internal_common", "internal_n", "dist_m", "drive_ms", "fuel"), 0)
+    kinds: dict = {}
+    for r, sh in zip(alloc, shares):
+        c, rm = _i(r.get("cost_total")), r.get("meal")
         if r["row_kind"] == "stop":
-            out["stop_cost"] += c
+            if not _meal_ok(rm, meal):
+                continue
+            n, com = _i(r.get("n")), sum(sh.values())
+            out["direct"] += c
             out["stop_n"] += n
+            out["ops"] += com
+            for k, v in sh.items():
+                _kind(kinds, k)["cost"] += v
             if r.get("is_internal"):
-                out["internal_cost"] += c
+                out["internal_direct"] += c
+                out["internal_common"] += com
                 out["internal_n"] += n
         else:
             k = r.get("extra_kind") or "etc"
-            e = extras.setdefault(k, {"kind": k, "label": EXTRA_LABEL.get(k, k), "n": 0, "cost": 0})
-            e["n"] += n
-            e["cost"] += c
-            out["extra_cost"] += c
-    out["alloc_total"] = out["stop_cost"] + out["extra_cost"]
-    out["extras"] = sorted(extras.values(), key=lambda x: -x["cost"])
+            if group_of(k) == "ops":
+                if meal == "all":
+                    e = _kind(kinds, k)
+                    e["n"] += _i(r.get("n"))
+                    e["ms"] += _i(r.get("extra_ms"))
+                if not _meal_ok(rm, meal):
+                    continue
+            elif _meal_ok(rm, meal):
+                e = _kind(kinds, k)
+                e["n"] += _i(r.get("n"))
+                e["ms"] += _i(r.get("extra_ms"))
+                e["cost"] += c
+                out["exc"] += c
+            else:
+                if not rm:
+                    out["no_meal"] += c
+                continue
+        dm, drv, fu = _move(r)
+        out["dist_m"] += dm
+        out["drive_ms"] += drv
+        out["fuel"] += fu
+    lost = sum(sum(v.values()) for v in unalloc.values())
+    if meal == "all":
+        for per in unallo
+c.values():
+            for k, v in per.items():
+                _kind(kinds, k)["cost"] += v
+        out["ops_unalloc"] = lost
+        out["ops"] += lost
+    else:
+        out["no_meal"] += lost
+    out["total"] = out["direct"] + out["ops"] + out["exc"]
+    out["kinds"] = sorted(kinds.values(), key=lambda x: (x["group"] != "ops", -x["cost"]))
     return out
 
 
-def extra_no_meal(alloc: list[dict]) -> int:
-    """[P8-a-2] 식사 없는 부가 포인트 합 — 식사 탭 물류비에서 빠지는 금액 (전체 탭에만 포함)."""
-    return sum(int(r.get("cost_total") or 0) for r in alloc if r["row_kind"] != "stop" and not r.get("meal"))
-
-
 def cards(rev: dict, day_total: int, cs: dict, meal: str) -> dict:
-    """rev = sales_calc.totals 결과. 전체 탭 물류비 = fact_cost_day 합 (물류비 화면과 같은 숫자)."""
-    cost = day_total if meal == "all" else cs["alloc_total"]
-    net = int(rev.get("net_revenue") or 0)
-    stops = int(rev.get("stops") or 0)
-    meals = int(rev.get("meals") or 0)
+    """전체 탭 물류비 = fact_cost_day 합 (물류비 화면과 같은 숫자). 식사 탭 = cost_summary total."""
+    total = day_total if meal == "all" else cs["total"]
+    net, stops, meals = _i(rev.get("net_revenue")), _i(rev.get("stops")), _i(rev.get("meals"))
+    per = lambda v: round(v / stops) if stops else None  # noqa: E731
     return {
-        "net_revenue": net, "cost": cost, "cost_rate": ratio(cost, net), "contribution": net - cost,
+        "net_revenue": net, "cost": total, "cost_rate": ratio(total, net), "contribution": net - total,
+        "direct": cs["direct"], "ops": cs["ops"], "exc": cs["exc"],
+        "direct_rate": ratio(cs["direct"], net), "contribution_direct": net - cs["direct"],
         "stops": stops, "meals": meals,
-        "cost_per_stop": round(cost / stops) if stops else None,
-        "cost_per_meal": round(cost / meals) if meals else None,
-        "stop_cost": cs["stop_cost"], "extra_cost": cs["extra_cost"],
-        "internal_cost": cs["internal_cost"], "internal_n": cs["internal_n"],
-        "alloc_gap": (day_total - cs["alloc_total"]) if meal == "all" else None,
+        "unit_total": per(total), "unit_normal": per(total - cs["exc"]), "unit_direct": per(cs["direct"]),
+        "cost_per_meal": round(total / meals) if meals else None,
+        "internal_cost": cs["internal_direct"] + cs["internal_common"], "internal_n": cs["internal_n"],
+        "dist_km": round(cs["dist_m"] / 1000, 1), "drive_min": round(cs["drive_ms"] / 60000),
+        "fuel": cs["fuel"], "cost_per_km": round(total / (cs["dist_m"] / 1000)) if cs["dist_m"] else None,
+        "no_meal": cs["no_meal"] if meal != "all" else None, "ops_unalloc": cs["ops_unalloc"],
+        "alloc_gap": (day_total - cs["total"]) if meal == "all" else None,
     }
 
 
-def cost_by_day(cost_day: list[dict], alloc: list[dict], meal: str) -> dict:
+def cost_by_day(cost_day: list[dict], alloc: list[dict], meal: str, shares=None) -> dict:
     out: dict = {}
     if meal == "all":
         for r in cost_day:
-            out[r["work_date"]] = out.get(r["work_date"], 0) + int(r.get("cost_total") or 0)
+            out[r["work_date"]] = out.get(r["work_date"], 0) + _i(r.get("cost_total"))
         return out
-    for r in alloc:
-        if r.get("meal") == meal:
-            out[r["work_date"]] = out.get(r["work_date"], 0) + int(r.get("cost_total") or 0)
+    if shares is None:
+        shares, _ = common_shares(alloc)
+    for r, sh in zip(alloc, shares):
+        if r.get("meal") != meal:
+            continue
+        if r["row_kind"] == "stop":
+            v = _i(r.get("cost_total")) + sum(sh.values())
+        elif group_of(r.get("extra_kind")) == "exc":
+            v = _i(r.get("cost_total"))
+        else:
+            continue
+        out[r["work_date"]] = out.get(r["work_date"], 0) + v
     return out
 
 
@@ -121,72 +237,91 @@ def series(dates: list, rev_by_day: dict, cost_by: dict, is_open) -> list[dict]:
     return out
 
 
-def _row(acc: dict, k: int, name) -> dict:
-    return acc.setdefault(k, {"key": k, "name": name, "net_revenue": 0, "stops": 0,
-                              "stop_cost": 0, "extra_cost": 0, "internal_cost": 0})
+def _rrow(acc: dict, k: int, name) -> dict:
+    return acc.setdefault(k, {"key": k, "name": name, "net_revenue": 0, "stops": 0, "direct": 0, "ops": 0,
+                              "exc": 0, "internal_cost": 0, "dist_m": 0, "drive_ms": 0, "fuel": 0, "kinds": {}})
 
 
-def _finish(rows, with_extras: bool) -> list[dict]:
+def _add_move(r: dict, x: dict) -> None:
+    dm, dr, fu = _move(x)
+    r["dist_m"] += dm
+    r["drive_ms"] += dr
+    r["fuel"] += fu
+
+
+def _finish(rows) -> list[dict]:
     out = []
     for r in rows:
-        cost = r["stop_cost"] + (r["extra_cost"] if with_extras else 0)
-        out.append({**r, "cost": cost, "contribution": r["net_revenue"] - cost,
-                    "cost_rate": ratio(cost, r["net_revenue"]),
-                    "cost_per_stop": round(r["stop_cost"] / r["stops"]) if r["stops"] else None})
+        cost, n, net = r["direct"] + r["ops"] + r["exc"], r["stops"], r["net_revenue"]
+        kinds = sorted(({"kind": k, "label": EXTRA_LABEL.get(k, k), "group": group_of(k), "cost": v}
+                        for k, v in r["kinds"].items()), key=lambda e: -e["cost"])
+        out.append({**r, "kinds": kinds, "cost": cost, "contribution": net - cost, "cost_rate": ratio(cost, net),
+                    "contribution_direct": net - r["direct"], "cost_rate_direct": ratio(r["direct"], net),
+                    "unit_total": round(cost / n) if n else None, "unit_direct": round(r["direct"] / n) if n else None,
+                    "dist_km": round(r["dist_m"] / 1000, 1), "drive_min": round(r["drive_ms"] / 60000)})
     return sorted(out, key=lambda x: (-x["net_revenue"], x["key"]))
 
 
-def rank_managers(stops: list[dict], alloc: list[dict], meal: str, names: dict) -> list[dict]:
-    """노선(계정) 순위 = 배송 건 비용 + 부가 포인트 (열 분리). stops = 식사 탭 적용된 매출 배송 건."""
+def rank_managers(stops: list[dict], alloc: list[dict], meal: str, names: dict, shares=None, unalloc=None) -> list[dict]:
+    """노선 순위 = 직접비 + 운영 공통비 + 예외 비용 (전체 탭 합 = 물류비)."""
+    if shares is None:
+        shares, unalloc = common_shares(alloc)
     acc: dict = {}
     nm = lambda k: names.get(k) or ("계정 미지정" if k == NO_KEY else f"계정 {k}")  # noqa: E731
     for s in stops:
         k = _key(s.get("manager_id"))
-        _row(acc, k, nm(k))["net_revenue"] += int(s.get("net_revenue") or 0)
-    for x in alloc:
-        if not _meal_ok(x.get("meal"), meal):
-            continue
-        k = _key(x.get("manager_key"))
-        r, c = _row(acc, k, nm(k)), int(x.get("cost_total") or 0)
+        _rrow(acc, k, nm(k))["net_revenue"] += _i(s.get("net_revenue"))
+    for x, sh in zip(alloc, shares):
+        if not _meal_ok(x.get("meal"), meal) and not (x["row_kind"] == "stop" and False):
+            if x["row_kind"] == "stop" or meal != "all":
+                continue
+        k, kind, c = _key(x.get("manager_key")), x.get("extra_kind") or "etc", _i(x.get("cost_total"))
+        r = _rrow(acc, k, nm(k))
         if x["row_kind"] == "stop":
-            r["stop_cost"] += c
-            r["stops"] += int(x.get("n") or 0)
+            com = sum(sh.values())
+            r["direct"] += c
+            r["stops"] += _i(x.get("n"))
+            r["ops"] += com
+            for kk, v in sh.items():
+                r["kinds"][kk] = r["kinds"].get(kk, 0) + v
             if x.get("is_internal"):
-                r["internal_cost"] += c
-        else:
-            r["extra_cost"] += c
-    return _finish(acc.values(), with_extras=True)
+                r["internal_cost"] += c + com
+        elif group_of(kind) == "exc":
+            r["exc"] += c
+            r["kinds"][kind] = r["kinds"].get(kind, 0) + c
+        _add_move(r, x)
+    if meal == "all":
+        for k, per in (unalloc or {}).items():
+            r = _rrow(acc, k, nm(k))
+            for kk, v in per.items():
+                r["ops"] += v
+                r["kinds"][kk] = r["kinds"].get(kk, 0) + v
+    return _finish(acc.values())
 
 
-def rank_accounts(stops: list[dict], alloc: list[dict], meal: str) -> list[dict]:
-    """고객사 순위 = 배송 건 비용만, 직원식 제외."""
+def rank_accounts(stops: list[dict], alloc: list[dict], meal: str, shares=None) -> list[dict]:
+    """고객사 순위 = 직접비 + 운영 공통비 몫 (열 분리). 예외 비용 없음, 직원식 제외."""
+    if shares is None:
+        shares, _ = common_shares(alloc)
     acc: dict = {}
     for s in stops:
-        if s.get("is_internal"):
-            continue
-        _row(acc, _key(s.get("account_id")), None)["net_revenue"] += int(s.get("net_revenue") or 0)
-    for x in alloc:
+        if not s.get("is_internal"):
+            _rrow(acc, _key(s.get("account_id")), None)["net_revenue"] += _i(s.get("net_revenue"))
+    for x, sh in zip(alloc, shares):
         if x["row_kind"] != "stop" or x.get("is_internal") or not _meal_ok(x.get("meal"), meal):
             continue
-        r = _row(acc, _key(x.get("account_id")), None)
-        r["stop_cost"] += int(x.get("cost_total") or 0)
-        r["stops"] += int(x.get("n") or 0)
-    return _finish(acc.values(), with_extras=False)
+        r = _rrow(acc, _key(x.get("account_id")), None)
+        r["direct"] += _i(x.get("cost_total"))
+        r["stops"] += _i(x.get("n"))
+        r["ops"] += sum(sh.values())
+        for kk, v in sh.items():
+            r["kinds"][kk] = r["kinds"].get(kk, 0) + v
+        _add_move(r, x)
+    return _finish(acc.values())
 
 
-# ---------------------------------------------------------------- [P8-a-3] 고객사 비용 근거
-DETAIL_LIMIT = 300
-TIME_PARTS = (("drive_ms", "운전"), ("dwell_ms", "처리"), ("extra_ms", "특이 시간"), ("entry_ms", "노선 진입"))
-SUM_KEYS = ("time_cost", "veh_cost", "fuel_cost", "inc_cost",
-            "drive_ms", "dwell_ms", "extra_ms", "entry_ms", "dist_m", "entry_m")
-
-
-def _iso(v) -> str:
-    return v.isoformat() if hasattr(v, "isoformat") else str(v)
-
-
+# ---------------------------------------------------------------- 고객사 비용 근거 (배송 건별 산출)
 def main_factor(parts: dict, flags) -> str | None:
-    """배송 건 비용의 주요인 = 가장 큰 시간 항목 (취소·경로 없음은 그 사유)."""
     if "cancelled" in flags:
         return "취소"
     if "no_route" in flags:
@@ -195,30 +330,47 @@ def main_factor(parts: dict, flags) -> str | None:
     return label if parts.get(key, 0) > 0 else None
 
 
-def account_detail(rows: list[dict], gaps: list[dict], limit: int = DETAIL_LIMIT) -> dict:
-    """rows = 고객사 배송 건 줄(fact_cost_stop + fact_stop_day), gaps = 그 배송지에 연결된 장시간 공백(간접비).
-    고객사 순위 비용(직접비)과 같은 합계 + 표시(flags)별 건수·비용 + 배송 건별 근거."""
-    from statistics import median
+def day_basis(b: dict | None) -> dict | None:
+    """그날 그 노선 기준 단가 = 항목 금액 ÷ 배분 기준량 (cost_alloc_calc 가중치와 같은 기준)."""
+    if not b:
+        return None
+    tw, vw, dw, n = _i(b.get("time_w")), _i(b.get("veh_w")), _i(b.get("dist_w")), _i(b.get("live_n"))
+    tc, vc, fc, ic = _i(b.get("time_cost")), _i(b.get("veh_cost")), _i(b.get("fuel_cost")), _i(b.get("inc_cost"))
+    return {"day_cost": _i(b.get("day_cost")), "direct_day": _i(b.get("direct_day")), "ops_day": _i(b.get("ops_day")),
+            "no_route": bool(b.get("no_route")),
+            "time_cost": tc, "time_min": round(tw / 60000, 1), "time_per_min": round(tc / (tw / 60000)) if tw else None,
+            "veh_cost": vc, "veh_min": round(vw / 60000, 1), "veh_per_min": round(vc / (vw / 60000)) if vw else None,
+            "fuel_cost": fc, "dist_km": round(dw / 1000, 2), "fuel_per_km": round(fc / (dw / 1000)) if dw else None,
+            "inc_cost": ic, "live_n": n, "inc_per_stop": round(ic / n) if n else None}
+
+
+def account_detail(rows: list[dict], gaps: list[dict], bases: list[dict], gshare: dict,
+                   limit: int = DETAIL_LIMIT) -> dict:
+    """rows = 고객사 배송 건 줄, gaps = 연결된 장시간 공백(예외 비용), bases = 그날 노선 기준,
+    gshare = {(날짜, 노선, 식사): [운영 공통비 몫, 직접비]} (순위와 같은 common_shares 결과)."""
     gap_by: dict = {}
     for g in gaps:
         a = gap_by.setdefault((_iso(g["work_date"]), int(g["manager_key"]), g.get("ref_stop_key")), [0, 0])
-        a[0] += int(g.get("extra_ms") or 0)
-        a[1] += int(g.get("cost_total") or 0)
+        a[0] += _i(g.get("extra_ms"))
+        a[1] += _i(g.get("cost_total"))
+    base_by = {(_iso(b["work_date"]), int(b["manager_key"])): day_basis(b) for b in bases}
     s = {k: 0 for k in SUM_KEYS}
     s.update(n=0, cancelled=0, cost=0, gap_n=0, gap_ms=0, gap_cost=0)
+    s["ops"] = sum(v[0] for v in gshare.values())
     fl: dict = {}
     out = []
     for r in rows:
         flags = sorted(r.get("flags") or [])
-        d = _iso(r["work_date"])
-        mk = int(r["manager_key"])
+        d, mk = _iso(r["work_date"]), int(r["manager_key"])
         gm, gc = gap_by.get((d, mk, r.get("stop_key")), (0, 0))
-        x = {k: int(r.get(k) or 0) for k in SUM_KEYS}
-        cost = int(r.get("cost_total") or 0)
-        main = main_factor(x, flags)
-        x.update(work_date=d, manager_key=mk, manager_name=r.get("manager_name"),
-                 address_name=r.get("address_name"), meal=r.get("meal"), meals=int(r.get("meals") or 0),
-                 cluster_size=r.get("cluster_size"), cost=cost, flags=flags, gap_ms=gm, gap_cost=gc, main=main)
+        x = {k: _i(r.get(k)) for k in SUM_KEYS}
+        cost = _i(r.get("cost_total"))
+        gs = gshare.get((d, mk, r.get("meal")))
+        ops = round(gs[0] * cost / gs[1]) if gs and gs[1] else 0
+        x.update(work_date=d, manager_key=mk, manager_name=r.get("manager_name"), address_name=r.get("address_name"),
+                 meal=r.get("meal"), meals=_i(r.get("meals")), cluster_size=r.get("cluster_size"), cost=cost,
+                 ops_share=ops, cost_full=cost + ops, flags=flags, gap_ms=gm, gap_cost=gc,
+                 main=main_factor(x, flags), basis=base_by.get((d, mk)))
         out.append(x)
         for k in SUM_KEYS:
             s[k] += x[k]
@@ -235,10 +387,11 @@ def account_detail(rows: list[dict], gaps: list[dict], limit: int = DETAIL_LIMIT
             e["n"] += 1
             e["cost"] += cost
     live = [x["cost"] for x in out if "cancelled" not in x["flags"]]
+    s["full"] = s["cost"] + s["ops"]
     s["avg"] = round(sum(live) / len(live)) if live else None
     s["median"] = int(round(median(live))) if live else None
+    s["avg_full"] = round(s["full"] / len(live)) if live else None
     flags_out = sorted(({**e, "share": ratio(e["cost"], s["cost"])} for e in fl.values()),
                        key=lambda e: (-e["cost"], e["flag"]))
     out.sort(key=lambda x: (-x["cost"], x["work_date"]))
     return {"summary": s, "flags": flags_out, "rows": out[:limit], "total_rows": len(out)}
-

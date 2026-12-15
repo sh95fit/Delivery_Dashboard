@@ -1,4 +1,4 @@
-"""[P8-a-1] 매출·비용 분석 조회 — 권한: analysis R (permissions.RULES). 규칙은 analysis_calc.
+"""[P8-a-1 · P8-a-4] 매출·비용 분석 조회 — 권한: analysis R (permissions.RULES). 규칙·용어는 analysis_calc.
 
 - 매출 = 매출 관리와 같은 원천·계산 (sales_service.load + sales_calc.totals) -> 같은 순매출
 - 비용 = fact_cost_day(전체 물류비) · fact_cost_stop(배분). 대시보드 DB SELECT만
@@ -17,7 +17,9 @@ SQL_COST_DAY = ("SELECT work_date, manager_key, manager_name, cost_total FROM fa
                 "WHERE work_date BETWEEN :a AND :b")
 SQL_ALLOC = """
 SELECT work_date, manager_key, row_kind, extra_kind, account_id, meal, is_internal,
-       COUNT(*) AS n, SUM(cost_total) AS cost_total
+       COUNT(*) AS n, SUM(cost_total) AS cost_total, SUM(extra_ms) AS extra_ms,
+       SUM(drive_ms) AS drive_ms, SUM(entry_ms) AS entry_ms, SUM(dist_m) AS dist_m, SUM(entry_m) AS entry_m,
+       SUM(fuel + fuel_est) AS fuel
 FROM fact_cost_stop WHERE work_date BETWEEN :a AND :b
 GROUP BY work_date, manager_key, row_kind, extra_kind, account_id, meal, is_internal
 """
@@ -33,9 +35,11 @@ def _load(frm: date, to: date, meal: str) -> dict:
     for m in dash_db.rows(SQL_MONTHS, {"a": a.replace(day=1), "b": b}):
         if m.get("alloc_saved_at") is None:
             notes.append(f"{m['month']:%Y-%m} 비용 배분 저장 전 — 배분 합계가 물류비와 다를 수 있음")
+    alloc = dash_db.rows(SQL_ALLOC, {"a": a, "b": b})
+    shares, unalloc = ac.common_shares(alloc)
     return {"a": a, "b": b, "notes": notes, "cur": cur, "stops": calc.pick_meal(cur["stops"], meal),
             "cost_day": dash_db.rows(SQL_COST_DAY, {"a": a, "b": b}),
-            "alloc": dash_db.rows(SQL_ALLOC, {"a": a, "b": b})}
+            "alloc": alloc, "shares": shares, "unalloc": unalloc}
 
 
 def _meta(x: dict, meal: str) -> dict:
@@ -49,17 +53,16 @@ def overview(frm: date, to: date, meal: str = "all") -> dict:
     a, b = x["a"], x["b"]
     is_open = calendar_service.open_checker(a, b)
     rev = calc.totals(x["stops"], a, b, is_open)
-    cs = ac.cost_summary(x["alloc"], meal)
+    cs = ac.cost_summary(x["alloc"], meal, x["shares"], x["unalloc"])
     day_total = sum(int(r.get("cost_total") or 0) for r in x["cost_day"])
     by_day: dict = {}
     for s in x["stops"]:
         by_day.setdefault(calc.as_date(s["work_date"]), []).append(s)
     rev_by_day = {d: int(calc.totals(v, d, d, is_open).get("net_revenue") or 0) for d, v in by_day.items()}
     dates = [a + timedelta(days=i) for i in range((b - a).days + 1)]
-    cards = ac.cards(rev, day_total, cs, meal)
-    cards["extra_no_meal"] = ac.extra_no_meal(x["alloc"]) if meal != "all" else None
-    return {"meta": _meta(x, meal), "cards": cards, "extras": cs["extras"],
-            "series": ac.series(dates, rev_by_day, ac.cost_by_day(x["cost_day"], x["alloc"], meal), is_open)}
+    return {"meta": _meta(x, meal), "cards": ac.cards(rev, day_total, cs, meal), "kinds": cs["kinds"],
+            "series": ac.series(dates, rev_by_day, ac.cost_by_day(x["cost_day"], x["alloc"], meal, x["shares"]),
+                                is_open)}
 
 
 def breakdown(frm: date, to: date, dim: str, meal: str = "all") -> dict:
@@ -70,16 +73,16 @@ def breakdown(frm: date, to: date, dim: str, meal: str = "all") -> dict:
         for s in x["stops"]:
             if s.get("manager_id") is not None and s.get("manager_name"):
                 names.setdefault(int(s["manager_id"]), s["manager_name"])
-        rows = ac.rank_managers(x["stops"], x["alloc"], meal, names)
+        rows = ac.rank_managers(x["stops"], x["alloc"], meal, names, x["shares"], x["unalloc"])
     else:
-        rows = ac.rank_accounts(x["stops"], x["alloc"], meal)
+        rows = ac.rank_accounts(x["stops"], x["alloc"], meal, x["shares"])
         names = ss._account_names(r["key"] for r in rows if r["key"] != ac.NO_KEY)
         for r in rows:
             r["name"] = "고객사 미연결" if r["key"] == ac.NO_KEY else names.get(r["key"], f"고객사 {r['key']}")
     return {"meta": _meta(x, meal), "dim": dim, "rows": rows}
 
 
-# ---------------------------------------------------------------- [P8-a-3] 고객사 비용 근거
+# ---------------------------------------------------------------- 고객사 비용 근거
 SQL_ACC_STOPS = """
 SELECT c.work_date, c.manager_key, c.stop_key, c.meal, c.cluster_size, c.flags,
        c.drive_ms, c.dwell_ms, c.extra_ms, c.entry_ms, c.dist_m, c.entry_m,
@@ -98,24 +101,62 @@ JOIN fact_cost_stop c ON c.work_date = g.work_date AND c.manager_key = g.manager
 WHERE g.row_kind = 'extra' AND g.extra_kind = 'long_gap' AND g.work_date BETWEEN :a AND :b
   AND NOT c.is_internal AND {acc}{meal}
 """
+# 그날 노선 기준 단가의 분모 = cost_alloc_calc 가중치 (시간 TIME_EXTRAS · 차량 VEH_EXTRAS · 거리 return)
+SQL_ACC_BASE = """
+SELECT f.work_date, f.manager_key, SUM(f.cost_total) AS day_cost,
+  SUM(CASE WHEN COALESCE(f.extra_kind, '') <> 'ride_along'
+           THEN f.labor + f.labor_est + f.ot_expected + f.extras + f.vat ELSE 0 END) AS time_cost,
+  SUM(CASE WHEN f.row_kind = 'stop' THEN f.drive_ms + f.dwell_ms + f.extra_ms + f.entry_ms
+           WHEN f.extra_kind IN ('prep','wait','return','after_return','long_gap','off_route') THEN f.extra_ms
+           ELSE 0 END) AS time_w,
+  SUM(f.vehicle) AS veh_cost,
+  SUM(CASE WHEN f.row_kind = 'stop' THEN f.drive_ms + f.dwell_ms + f.extra_ms + f.entry_ms
+           WHEN f.extra_kind IN ('return','long_gap') THEN f.extra_ms ELSE 0 END) AS veh_w,
+  SUM(f.fuel + f.fuel_est) AS fuel_cost,
+  SUM(CASE WHEN f.row_kind = 'stop' THEN f.dist_m + f.entry_m
+           WHEN f.extra_kind = 'return' THEN f.dist_m ELSE 0 END) AS dist_w,
+  SUM(f.incentive) AS inc_cost,
+  SUM(CASE WHEN f.row_kind = 'stop' AND NOT ('cancelled' = ANY(f.flags)) THEN 1 ELSE 0 END) AS live_n,
+  SUM(CASE WHEN f.row_kind = 'stop' THEN f.cost_total ELSE 0 END) AS direct_day,
+  SUM(CASE WHEN f.extra_kind IN ('prep','return','after_return','wait','off_route','ride_along','after_off')
+           THEN f.cost_total ELSE 0 END) AS ops_day,
+  BOOL_OR('no_route' = ANY(f.flags)) AS no_route
+FROM fact_cost_stop f
+JOIN (SELECT DISTINCT c.work_date, c.manager_key FROM fact_cost_stop c
+      WHERE c.row_kind = 'stop' AND NOT c.is_internal AND c.work_date BETWEEN :a AND :b AND {acc}{meal}) t
+  ON t.work_date = f.work_date AND t.manager_key = f.manager_key
+GROUP BY f.work_date, f.manager_key
+"""
 
 
 def account_detail(frm: date, to: date, account_id: int, meal: str = "all") -> dict:
-    """고객사 순위 행 펼치기 — 직접비 산정 근거 (배송 건 줄). 합계 = breakdown(account)의 stop_cost."""
+    """고객사 순위 행 펼치기 — 배송 건별 직접비 산출 근거 + 운영 공통비 몫. 합계 = breakdown(account)."""
     calc.check(meal=meal)
     a, b, notes = ac.clip(frm, to, datetime.now(KST).date())
     p: dict = {"a": a, "b": b}
-    if int(account_id) == ac.NO_KEY:
+    aid = int(account_id)
+    if aid == ac.NO_KEY:
         acc = "c.account_id IS NULL"
     else:
         acc = "c.account_id = :acc"
-        p["acc"] = int(account_id)
+        p["acc"] = aid
     ml = ""
     if meal != "all":
         ml = " AND c.meal = :meal"
         p["meal"] = meal
     rows = dash_db.rows(SQL_ACC_STOPS.format(acc=acc, meal=ml), p)
     gaps = dash_db.rows(SQL_ACC_GAPS.format(acc=acc, meal=ml), p)
+    bases = dash_db.rows(SQL_ACC_BASE.format(acc=acc, meal=ml), p)
+    alloc = dash_db.rows(SQL_ALLOC, {"a": a, "b": b})
+    shares, _ = ac.common_shares(alloc)
+    gshare: dict = {}
+    for r, sh in zip(alloc, shares):
+        if r["row_kind"] != "stop" or r.get("is_internal") or not ac._meal_ok(r.get("meal"), meal):
+            continue
+        if ac._key(r.get("account_id")) != aid:
+            continue
+        g = gshare.setdefault((ac._iso(r["work_date"]), int(r["manager_key"]), r.get("meal")), [0, 0])
+        g[0] += sum(sh.values())
+        g[1] += int(r.get("cost_total") or 0)
     return {"meta": {"from": a.isoformat(), "to": b.isoformat(), "meal": meal, "notes": notes},
-            "account_id": int(account_id), **ac.account_detail(rows, gaps)}
-
+            "account_id": aid, **ac.account_detail(rows, gaps, bases, gshare)}
