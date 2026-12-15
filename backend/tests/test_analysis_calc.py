@@ -1,0 +1,49 @@
+from datetime import date
+
+import pytest
+
+from app.services import analysis_calc as ac
+
+ALLOC = [
+    {"work_date": date(2026, 11, 2), "manager_key": 7, "row_kind": "stop", "extra_kind": None, "account_id": 10,
+     "meal": "lunch", "is_internal": False, "n": 3, "cost_total": 9000},
+    {"work_date": date(2026, 11, 2), "manager_key": 7, "row_kind": "stop", "extra_kind": None, "account_id": 99,
+     "meal": "lunch", "is_internal": True, "n": 1, "cost_total": 2000},
+    {"work_date": date(2026, 11, 2), "manager_key": 7, "row_kind": "stop", "extra_kind": None, "account_id": 11,
+     "meal": "dinner", "is_internal": False, "n": 1, "cost_total": 4000},
+    {"work_date": date(2026, 11, 2), "manager_key": 7, "row_kind": "extra", "extra_kind": "return", "account_id": None,
+     "meal": None, "is_internal": False, "n": 1, "cost_total": 1000},
+]
+STOPS = [
+    {"work_date": date(2026, 11, 2), "manager_id": 7, "account_id": 10, "is_internal": False, "net_revenue": 50000},
+    {"work_date": date(2026, 11, 2), "manager_id": 7, "account_id": 99, "is_internal": True, "net_revenue": 0},
+]
+
+
+def test_clip():
+    a, b, notes = ac.clip(date(2026, 8, 1), date(2026, 12, 31), date(2026, 12, 15))
+    assert (a, b) == (date(2026, 9, 1), date(2026, 12, 13)) and len(notes) == 2
+    with pytest.raises(ValueError):
+        ac.clip(date(2026, 7, 1), date(2026, 8, 31), date(2026, 12, 15))
+
+
+def test_cost_summary_meal():
+    s = ac.cost_summary(ALLOC, "all")
+    assert s["alloc_total"] == 16000 and s["internal_cost"] == 2000 and s["extras"][0]["label"] == "복귀"
+    l = ac.cost_summary(ALLOC, "lunch")
+    assert l["alloc_total"] == 11000 and l["extra_cost"] == 0
+
+
+def test_cards_gap():
+    c = ac.cards({"net_revenue": 50000, "stops": 4, "meals": 10}, 16000, ac.cost_summary(ALLOC, "all"), "all")
+    assert c["alloc_gap"] == 0 and c["contribution"] == 34000 and c["cost_per_meal"] == 1600
+
+
+def test_rank_accounts_excludes_internal_and_extras():
+    rows = {r["key"]: r for r in ac.rank_accounts(STOPS, ALLOC, "all")}
+    assert 99 not in rows and rows[10]["cost"] == 9000 and rows[11]["cost"] == 4000
+
+
+def test_rank_managers_with_extras():
+    r = ac.rank_managers(STOPS, ALLOC, "all", {7: "A"})[0]
+    assert r["stop_cost"] == 15000 and r["extra_cost"] == 1000 and r["cost"] == 16000 and r["internal_cost"] == 2000
