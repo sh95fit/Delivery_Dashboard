@@ -174,8 +174,7 @@ def cost_summary(alloc: list[dict], meal: str, shares=None, unalloc=None) -> dic
         out["fuel"] += fu
     lost = sum(sum(v.values()) for v in unalloc.values())
     if meal == "all":
-        for per in unallo
-c.values():
+        for per in unalloc.values():
             for k, v in per.items():
                 _kind(kinds, k)["cost"] += v
         out["ops_unalloc"] = lost
@@ -272,9 +271,8 @@ def rank_managers(stops: list[dict], alloc: list[dict], meal: str, names: dict, 
         k = _key(s.get("manager_id"))
         _rrow(acc, k, nm(k))["net_revenue"] += _i(s.get("net_revenue"))
     for x, sh in zip(alloc, shares):
-        if not _meal_ok(x.get("meal"), meal) and not (x["row_kind"] == "stop" and False):
-            if x["row_kind"] == "stop" or meal != "all":
-                continue
+        if not _meal_ok(x.get("meal"), meal):
+            continue
         k, kind, c = _key(x.get("manager_key")), x.get("extra_kind") or "etc", _i(x.get("cost_total"))
         r = _rrow(acc, k, nm(k))
         if x["row_kind"] == "stop":
