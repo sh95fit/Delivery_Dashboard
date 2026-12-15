@@ -3,7 +3,7 @@ import { http } from "./client";
 /* [P8-a-1 · P8-a-4] 매출·비용 분석 API — backend analysis_service (권한 analysis R)
  * 용어: direct = 배송 직접비 · ops = 운영 공통비 · exc = 예외 비용 (features/analysis/terms.tsx) */
 export type Meal = "all" | "lunch" | "dinner";
-export type Dim = "manager" | "account";
+export type Dim = "manager" | "account" | "region";
 
 export interface AnalysisMeta {
   from: string; to: string; meal: Meal; notes: string[]; analysis_from: string;

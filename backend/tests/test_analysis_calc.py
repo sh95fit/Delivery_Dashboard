@@ -119,3 +119,13 @@ def test_account_detail_over_p8a8():
     assert b["actual_ms"] is None and b["no_measure"] == "first"
     s = x["summary"]
     assert (s["over10_n"], s["over30_n"], s["measured_n"]) == (1, 1, 1)
+
+
+def test_rank_regions_p8a9():
+    alloc = [dict(ALLOC[0], sido="서울", gu="강남구"), *ALLOC[1:]]
+    stops = [dict(STOPS[0], sido="서울", gu="강남구"), STOPS[1]]
+    reg = ac.rank_regions(stops, alloc, "all")
+    by = {r["name"]: r for r in reg}
+    assert by["서울 강남구"]["cost"] == 9600 and by["서울 강남구"]["net_revenue"] == 50000
+    assert by["주소 미확인"]["cost"] == 4267 and sorted(r["key"] for r in reg) == [0, 1]
+    ac.check_dim("region")

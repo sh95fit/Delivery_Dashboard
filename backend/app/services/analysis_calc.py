@@ -15,10 +15,11 @@ from datetime import date, timedelta
 from statistics import median
 
 from app.services.cost_alloc_calc import DETOUR_FLAG_MS, LONG_GAP_MS, split_int
+from app.services.sales_calc import region_label
 
 ANALYSIS_FROM = date(2026, 9, 1)     # 물류비 적용 시작일 (고정값, 과거 입력 보정 P8-0c 후 앞당김)
 COST_LAG_DAYS = 2                    # 오늘·어제는 배송 스냅샷·배분 없음
-DIMS = ("manager", "account")
+DIMS = ("manager", "account", "region")
 NO_KEY = -1                          # 계정·고객사 없음 (fact_cost_stop manager_key와 같은 규칙)
 DETAIL_LIMIT = 300
 EXTRA_LABEL = {   # [P8-a-5] 측정 구간이 이름에서 드러나게 (화면 terms.tsx KIND_INFO와 같게)
@@ -299,18 +300,19 @@ def rank_managers(stops: list[dict], alloc: list[dict], meal: str, names: dict, 
     return _finish(acc.values())
 
 
-def rank_accounts(stops: list[dict], alloc: list[dict], meal: str, shares=None) -> list[dict]:
+def rank_accounts(stops: list[dict], alloc: list[dict], meal: str, shares=None, key=None) -> list[dict]:
     """고객사 순위 = 직접비 + 운영 공통비 몫 (열 분리). 예외 비용 없음, 직원식 제외."""
     if shares is None:
         shares, _ = common_shares(alloc)
+    key = key or (lambda r: _key(r.get("account_id")))   # [P8-a-9] 묶음 기준 (기본 고객사)
     acc: dict = {}
     for s in stops:
         if not s.get("is_internal"):
-            _rrow(acc, _key(s.get("account_id")), None)["net_revenue"] += _i(s.get("net_revenue"))
+            _rrow(acc, key(s), None)["net_revenue"] += _i(s.get("net_revenue"))
     for x, sh in zip(alloc, shares):
         if x["row_kind"] != "stop" or x.get("is_internal") or not _meal_ok(x.get("meal"), meal):
             continue
-        r = _rrow(acc, _key(x.get("account_id")), None)
+        r = _rrow(acc, key(x), None)
         r["direct"] += _i(x.get("cost_total"))
         r["stops"] += _i(x.get("n"))
         r["ops"] += sum(sh.values())
@@ -318,6 +320,16 @@ def rank_accounts(stops: list[dict], alloc: list[dict], meal: str, shares=None) 
             r["kinds"][kk] = r["kinds"].get(kk, 0) + v
         _add_move(r, x)
     return _finish(acc.values())
+
+
+def rank_regions(stops: list[dict], alloc: list[dict], meal: str, shares=None) -> list[dict]:
+    """[P8-a-9] 권역(시·구, sales_calc.region_label) 순위 = 고객사 순위와 같은 규칙 (직접비 + 운영 공통비 몫,
+    예외 비용·직원식 제외). alloc 줄에 sido·gu 필요 (analysis_service.SQL_ALLOC_REGION).
+    화면 행 식별용 key = 순번(매출 높은 순), name = 권역 이름."""
+    out = rank_accounts(stops, alloc, meal, shares, key=region_label)
+    for i, r in enumerate(out):
+        r["name"], r["key"] = r["key"], i
+    return out
 
 
 # ---------------------------------------------------------------- 고객사 비용 근거 (배송 건별 산출)
@@ -423,7 +435,7 @@ def account_detail(rows: list[dict], gaps: list[dict], bases: list[dict], gshare
 
 # ---------------------------------------------------------------- [P8-a-7] 영업 유형별 (특수영업 표)
 SPECIAL_KINDS = (("weekday", "평일"), ("saturday", "토요일"), ("subst", "대체공휴일"),
-                 ("forced", "지정 영업일"), ("closed", "휴무일(배송 있음)"))
+                 ("forced", "지정 영업일"), ("closed", "휴무일"))
 SPECIAL_COLS = (("lunch", "중식만"), ("dinner", "석식만"), ("both", "중식+석식"), ("none", "배송 없음"))
 
 

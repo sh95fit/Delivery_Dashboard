@@ -30,6 +30,22 @@ LEFT JOIN (SELECT work_date, manager_key,
 WHERE c.work_date BETWEEN :a AND :b
 GROUP BY c.work_date, c.manager_key, c.row_kind, c.extra_kind, c.account_id, c.meal, c.is_internal
 """
+# [P8-a-9] 권역 순위용 — SQL_ALLOC과 같은 값, 배송 건 줄에 배송지 시·구를 붙여 묶음
+SQL_ALLOC_REGION = """
+SELECT c.work_date, c.manager_key, c.row_kind, c.extra_kind, c.meal, c.is_internal, s.sido, s.gu,
+       COUNT(*) AS n, SUM(c.cost_total) AS cost_total, SUM(c.extra_ms) AS extra_ms,
+       SUM(c.drive_ms) AS drive_ms, SUM(c.entry_ms) AS entry_ms, SUM(c.dist_m) AS dist_m, SUM(c.entry_m) AS entry_m,
+       SUM(c.fuel + c.fuel_est) AS fuel,
+       ROUND(SUM((c.fuel + c.fuel_est) * COALESCE(d.ev_ratio, 0)))::BIGINT AS charge
+FROM fact_cost_stop c
+LEFT JOIN fact_stop_day s ON c.row_kind = 'stop' AND s.work_date = c.work_date AND s.stop_key = c.stop_key
+LEFT JOIN (SELECT work_date, manager_key,
+                  CASE WHEN fuel + fuel_est > 0 THEN fuel_ev::numeric / (fuel + fuel_est) ELSE 0 END AS ev_ratio
+           FROM fact_cost_day WHERE work_date BETWEEN :a AND :b) d
+  ON d.work_date = c.work_date AND d.manager_key = c.manager_key
+WHERE c.work_date BETWEEN :a AND :b
+GROUP BY c.work_date, c.manager_key, c.row_kind, c.extra_kind, c.meal, c.is_internal, s.sido, s.gu
+"""
 SQL_MONTHS = ("SELECT month, alloc_version, alloc_saved_at FROM fact_cost_month "
               "WHERE month BETWEEN :a AND :b ORDER BY month")
 
@@ -84,6 +100,8 @@ def breakdown(frm: date, to: date, dim: str, meal: str = "all") -> dict:
             if s.get("manager_id") is not None and s.get("manager_name"):
                 names.setdefault(int(s["manager_id"]), s["manager_name"])
         rows = ac.rank_managers(x["stops"], x["alloc"], meal, names, x["shares"], x["unalloc"])
+    elif dim == "region":
+        rows = ac.rank_regions(x["stops"], dash_db.rows(SQL_ALLOC_REGION, {"a": x["a"], "b": x["b"]}), meal)
     else:
         rows = ac.rank_accounts(x["stops"], x["alloc"], meal, x["shares"])
         names = ss._account_names(r["key"] for r in rows if r["key"] != ac.NO_KEY)

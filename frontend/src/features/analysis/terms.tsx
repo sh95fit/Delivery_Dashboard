@@ -56,8 +56,8 @@ export default function TermsPanel({ from }: { from: string }) {
           </DataTable>
           <h3>2. 단가 3종</h3>
           <DataTable columns={[{ label: "단가" }, { label: "산식" }, { label: "용도" }]}>
-            <tr><td><b>총 단가</b></td><td>(직접비 + 공통 운영비 + 예외 비용) ÷ 배송 건</td><td>실제 손익 판단</td></tr>
-            <tr><td><b>정상 단가</b></td><td>(직접비 + 공통 운영비) ÷ 배송 건</td><td>특이 케이스를 뺀 평소 수준</td></tr>
+            <tr><td><b>총 단가</b></td><td>(직접비 + 운영 공통비 + 예외 비용) ÷ 배송 건</td><td>실제 손익 판단</td></tr>
+            <tr><td><b>정상 단가</b></td><td>(직접비 + 운영 공통비) ÷ 배송 건</td><td>특이 케이스를 뺀 평소 수준</td></tr>
             <tr><td><b>배송 단가</b></td><td>직접비 ÷ 배송 건</td><td>배송지·고객사끼리 효율 비교</td></tr>
           </DataTable>
           <h3>3. 배송 직접비 구성 (배송 건마다)</h3>
@@ -72,7 +72,7 @@ export default function TermsPanel({ from }: { from: string }) {
           <h3>6. 기준</h3>
           <p className="small"><b>기간</b>: {ANALYSIS_FROM_LABEL(from)}. 그 이전은 근무·차량 입력 보정 전이라 제외합니다. 오늘·어제는 배송 기록·비용 배분이 저장되기 전이라, 조회 기간에 걸칠 때만 잘라내고 '확인 사항'에 표시합니다.</p>
           <p className="small"><b>직원식</b>: 비용은 똑같이 부담(직접비 + 공통비 몫)하되 따로 합계를 내고, 고객사 순위에서는 제외합니다.</p>
-          <p className="small"><b>식사 탭</b>: 중식·석식 배송 건 비용 + 그 배송 건에 나눈 공통 운영비 + 그 식사의 예외 비용. 식사를 가를 수 없는 비용(배송 없는 날 등)은 전체 탭에만 포함됩니다.</p>
+          <p className="small"><b>식사 탭</b>: 중식·석식 배송 건 비용 + 그 배송 건에 나눈 운영 공통비 + 그 식사의 예외 비용. 식사를 가를 수 없는 비용(배송 없는 날 등)은 전체 탭에만 포함됩니다.</p>
         </div>
       )}
     </Panel>

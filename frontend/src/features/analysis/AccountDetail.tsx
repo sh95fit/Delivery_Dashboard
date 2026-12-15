@@ -54,7 +54,7 @@ function Calc({ r }: { r: DetailRow }) {
       <div className="calc-step">① 그날 이 노선의 기준 단가</div>
       {b ? (
         <table className="calc-tbl"><tbody>
-          <tr><th>하루 물류비</th><td>직접비 {won(b.direct_day)} + 공통 운영비 {won(b.ops_day)} + 예외 비용 {won(b.day_cost - b.direct_day - b.ops_day)}</td><td className="num">{won(b.day_cost)}</td></tr>
+          <tr><th>하루 물류비</th><td>직접비 {won(b.direct_day)} + 운영 공통비 {won(b.ops_day)} + 예외 비용 {won(b.day_cost - b.direct_day - b.ops_day)}</td><td className="num">{won(b.day_cost)}</td></tr>
           <tr><th>시간비 단가</th><td>시간비(인건비·연장·추가 비용·부가세) {won(b.time_cost)} ÷ 배분 시간 {b.time_min}분</td><td className="num">분당 {wonOr(b.time_per_min)}</td></tr>
           <tr><th>차량비 단가</th><td>차량비 {won(b.veh_cost)} ÷ 차량 운행 {b.veh_min}분</td><td className="num">분당 {wonOr(b.veh_per_min)}</td></tr>
           <tr><th>유류비 단가</th><td>유류비 {won(b.fuel_cost)} ÷ 이동 {b.dist_km}km</td><td className="num">km당 {wonOr(b.fuel_per_km)}</td></tr>
@@ -69,8 +69,8 @@ function Calc({ r }: { r: DetailRow }) {
         <tr><th>유류비</th><td>{km(r.dist_m + r.entry_m)}km × km당 {wonOr(b?.fuel_per_km)}</td><td className="num">{won(r.fuel_cost)}</td></tr>
         <tr><th>인센티브</th><td>취소 아닌 배송 건 균등</td><td className="num">{won(r.inc_cost)}</td></tr>
         <tr><th>배송 직접비</th><td>위 4개 합</td><td className="num"><b>{won(r.cost)}</b></td></tr>
-        <tr><th>공통 운영비 몫</th><td>그날 이 노선 공통 운영비 중 이 배송 건 직접비 비중만큼</td><td className="num">{won(r.ops_share)}</td></tr>
-        <tr><th>공통비 포함</th><td>직접비 + 공통 운영비 몫</td><td className="num"><b>{won(r.cost_full)}</b></td></tr>
+        <tr><th>운영 공통비 몫</th><td>그날 이 노선 운영 공통비 중 이 배송 건 직접비 비중만큼</td><td className="num">{won(r.ops_share)}</td></tr>
+        <tr><th>공통비 포함</th><td>직접비 + 운영 공통비 몫</td><td className="num"><b>{won(r.cost_full)}</b></td></tr>
       </tbody></table>
       {r.gap_cost > 0 && <p>추가 소요 30분 초과분 {mins(r.gap_ms)}분 · {won(r.gap_cost)}은 예외 비용으로 분리돼 위 금액에 없습니다.</p>}
       {b?.no_route && <p className="muted">그날 경로 기록이 없어 처리 시간 기준으로 나눴습니다. 단가 × 시간과 차이가 날 수 있습니다.</p>}

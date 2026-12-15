@@ -33,8 +33,8 @@ const SORTS: Array<[SortKey, string]> = [
   ["stops", "배송 건"], ["unit", "단가(기준)"], ["dist_km", "이동 km"], ["oil", "유류비(주유)"], ["charge", "충전비(전기차)"],
 ];
 const BASIS: Record<Basis, { cost: string; unit: string; desc: string }> = {
-  all: { cost: "물류비(전체)", unit: "총 단가", desc: "직접비 + 공통 운영비 + 예외 비용" },
-  normal: { cost: "물류비(예외 제외)", unit: "정상 단가", desc: "직접비 + 공통 운영비" },
+  all: { cost: "물류비(전체)", unit: "총 단가", desc: "직접비 + 운영 공통비 + 예외 비용" },
+  normal: { cost: "물류비(예외 제외)", unit: "정상 단가", desc: "직접비 + 운영 공통비" },
   direct: { cost: "직접비", unit: "배송 단가", desc: "배송 직접비만" },
 };
 
@@ -106,12 +106,12 @@ function MgrDetail({ r }: { r: RankRow }) {
     <div className="calc-box">
       <div className="calc-title">{r.name} 산출 내역 (배송 {num(r.stops)}건)</div>
       <table className="calc-tbl"><tbody>
-        <tr><th>총 단가</th><td>(직접비 {won(r.direct)} + 공통 운영비 {won(r.ops)} + 예외 비용 {won(r.exc)}) ÷ {num(r.stops)}건</td><td className="num"><b>{u(r.cost)}</b></td></tr>
-        <tr><th>정상 단가</th><td>(직접비 + 공통 운영비) {won(r.direct + r.ops)} ÷ {num(r.stops)}건</td><td className="num"><b>{u(r.direct + r.ops)}</b></td></tr>
+        <tr><th>총 단가</th><td>(직접비 {won(r.direct)} + 운영 공통비 {won(r.ops)} + 예외 비용 {won(r.exc)}) ÷ {num(r.stops)}건</td><td className="num"><b>{u(r.cost)}</b></td></tr>
+        <tr><th>정상 단가</th><td>(직접비 + 운영 공통비) {won(r.direct + r.ops)} ÷ {num(r.stops)}건</td><td className="num"><b>{u(r.direct + r.ops)}</b></td></tr>
         <tr><th>배송 단가</th><td>직접비 {won(r.direct)} ÷ {num(r.stops)}건</td><td className="num"><b>{u(r.direct)}</b></td></tr>
         <tr><th>km당 물류비</th><td>물류비(전체) {won(r.cost)} ÷ {r.dist_km.toFixed(1)}km</td><td className="num">{r.dist_km ? won(Math.round(r.cost / r.dist_km)) : "-"}</td></tr>
       </tbody></table>
-      {list("ops") && <p><b>공통 운영비</b>: {list("ops")}</p>}
+      {list("ops") && <p><b>운영 공통비</b>: {list("ops")}</p>}
       {list("exc") && <p><b>예외 비용</b>: {list("exc")}</p>}
       {r.internal_cost > 0 && <p className="muted">직원식 배송 부담 {won(r.internal_cost)}이 직접비·공통비 안에 포함돼 있습니다.</p>}
     </div>
@@ -140,7 +140,7 @@ function RankPanel({ title, desc, nameLabel, rows, exc, modes, detail, check }: 
   const cols: Col[] = [
     { label: nameLabel }, h("순매출", "net_revenue"), h("배송 건", "stops"), h("이동 km", "dist_km"),
     h("운전"), h("유류비", "oil"), h("충전비", "charge"), h("직접비"),
-    h(exc ? "공통 운영비" : "공통비 몫"), ...(exc ? [h("예외 비용")] : []),
+    h(exc ? "운영 공통비" : "공통비 몫"), ...(exc ? [h("예외 비용")] : []),
     h(L.cost, "cost"), h("비용률", "cost_rate"), h("공헌이익", "contribution"), h(L.unit, "unit"),
   ];
   return (
@@ -217,7 +217,7 @@ function CostPanel({ ov }: { ov: Overview }) {
           <td className="num">{base ? "100%" : "-"}</td><td /></tr>
       </DataTable>
       {c.no_meal ? <p className="small muted mt">식사를 가를 수 없는 비용 {won(c.no_meal)}은 식사 탭에 없고 전체 탭에만 포함됩니다.</p> : null}
-      {c.ops_unalloc ? <p className="small muted">배송 건이 없는 노선의 공통 운영비 {won(c.ops_unalloc)}은 고객사에 나눌 수 없어 노선 합계에만 있습니다.</p> : null}
+      {c.ops_unalloc ? <p className="small muted">배송 건이 없는 노선의 운영 공통비 {won(c.ops_unalloc)}은 고객사에 나눌 수 없어 노선 합계에만 있습니다.</p> : null}
     </Panel>
   );
 }
@@ -317,7 +317,7 @@ function SpecialCells({ c }: { c: SpecialCell }) {
 function SpecialPanel({ sp }: { sp?: Special }) {
   if (!sp || sp.rows.length === 0) return null;
   return (
-    <Panel title="영업 유형별" desc="평일·토요일·대체공휴일·지정 영업일 × 그날 배송된 식사 조합. 식사 탭과 관계없이 전체 기준(순매출·물류비 모두). 일평균 = 그 유형 날짜 수로 나눔.">
+    <Panel title="영업 유형별" desc="평일·토요일·대체공휴일·지정 영업일·휴무일 × 그날 배송된 식사 조합. 휴무일 = 일요일·공휴일·지정 휴무 중 매출이나 비용이 있는 날. 식사 탭과 관계없이 전체 기준(순매출·물류비 모두). 일평균 = 그 유형 날짜 수로 나눔.">
       <DataTable columns={[{ label: "구분" }, { label: "일수", num: true }, { label: "순매출", num: true }, { label: "일평균 순매출", num: true },
         { label: "물류비", num: true }, { label: "일평균 물류비", num: true }, { label: "공헌이익", num: true }, { label: "물류비율", num: true }]}>
         {sp.rows.map((r) => (
@@ -377,7 +377,7 @@ function DayPanels({ series }: { series: DayPoint[] }) {
   );
 }
 
-type Data = { ov: Overview; mgr: RankRow[]; acc: RankRow[] };
+type Data = { ov: Overview; mgr: RankRow[]; acc: RankRow[]; reg: RankRow[] };
 
 function Lines({ items }: { items: Array<[string, ReactNode]> }) {
   return <div className="stat-lines">{items.map(([k, v]) => <div key={k}><span>{k}</span><span>{v}</span></div>)}</div>;
@@ -417,7 +417,7 @@ function Body({ d, meal }: { d: Data; meal: Meal }) {
       <RankPanel
         title="노선 순위" nameLabel="노선(계정)" rows={d.mgr} exc
         modes={[["all", "전체"], ["normal", "예외 제외"], ["direct", "직접비만"]]}
-        desc="노선별 물류비와 단가. 행을 누르면 단가 3종 산출식과 공통 운영비·예외 비용 내역을 봅니다."
+        desc="노선별 물류비와 단가. 행을 누르면 단가 3종 산출식과 운영 공통비·예외 비용 내역을 봅니다."
         detail={(r) => <MgrDetail r={r} />}
         check={(s) => `검산: 노선 합계(전체 기준) ${won(costOf(s, "all"))} ${meal === "all" ? (costOf(s, "all") === c.cost ? "= 물류비 카드 (일치)" : `≠ 물류비 카드 ${won(c.cost)}`) : "(식사 탭)"}`}
       />
@@ -427,6 +427,17 @@ function Body({ d, meal }: { d: Data; meal: Meal }) {
         desc="고객사에는 예외 비용을 나누지 않습니다(직원식도 제외). 행을 누르면 배송 건별 근거, 배송 건을 누르면 그날 기준 단가와 산출식을 봅니다."
         detail={(r) => <AccountDetail accountId={r.key} from={from} to={to} meal={meal} />}
         check={(s) => `검산: 고객사 ${won(costOf(s, "normal"))} + 직원식 ${won(c.internal_cost)} + 예외 비용 ${won(c.exc)} + 배분 불가 공통비 ${won(c.ops_unalloc)} = ${won(costOf(s, "normal") + c.internal_cost + c.exc + c.ops_unalloc)} (물류비 ${won(c.cost)})`}
+      />
+      <RankPanel
+        title="권역 순위" nameLabel="권역(시·구)" rows={d.reg} exc={false}
+        modes={[["normal", "공통비 포함"], ["direct", "직접비만"]]}
+        desc="배송지 주소의 시·구 기준. 고객사 순위와 같은 규칙(예외 비용·직원식 제외). 행을 누르면 단가 산출식을 봅니다."
+        detail={(r) => <MgrDetail r={r} />}
+        check={(s) => {
+          const a = costOf(sumRows(d.acc), "normal");
+          const g = costOf(s, "normal");
+          return `검산: 권역 합계(공통비 포함) ${won(g)} ${g === a ? "= 고객사 합계 (일치)" : `· 고객사 합계 ${won(a)}와 ${won(g - a)} 차이 (원 단위 나머지 배분)`}`;
+        }}
       />
       <SpecialPanel sp={d.ov.special} />
       <DayPanels series={d.ov.series} />
@@ -458,8 +469,8 @@ export default function AnalysisPage() {
     (async () => {
       try {
         const ov = await api.getOverview(qf, qt, meal);
-        const [mg, ac] = await Promise.all([api.getBreakdown("manager", qf, qt, meal), api.getBreakdown("account", qf, qt, meal)]);
-        if (alive) setData({ ov, mgr: mg.rows, acc: ac.rows });
+        const [mg, ac, rg] = await Promise.all([api.getBreakdown("manager", qf, qt, meal), api.getBreakdown("account", qf, qt, meal), api.getBreakdown("region", qf, qt, meal)]);
+        if (alive) setData({ ov, mgr: mg.rows, acc: ac.rows, reg: rg.rows });
       } catch (e) {
         if (alive) { setData(null); setError(errText(e)); }
       } finally {
