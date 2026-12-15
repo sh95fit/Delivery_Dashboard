@@ -13,13 +13,14 @@ import type { DayPoint, Meal, Overview, RankRow } from "@/api/analysis";
 import { daysIncl, errText } from "@/lib/form";
 import { monthRange, num, todayKst, won } from "@/lib/format";
 import AccountDetail from "./AccountDetail";
-import TermsPanel, { ANALYSIS_FROM_LABEL } from "./terms";
+import TermsPanel, { ANALYSIS_FROM_LABEL, KIND_INFO } from "./terms";
 
 /* [P8-a-2 · P8-a-4] 매출·비용 분석 — /analysis/overview·breakdown. 용어 = terms.tsx */
 type Mode = "month" | "range";
 type Dir = "desc" | "asc";
-type Basis = "full" | "direct";
-type SortKey = "net_revenue" | "cost" | "cost_rate" | "contribution" | "stops" | "unit_total" | "unit_direct" | "dist_km" | "fuel";
+type Basis = "all" | "normal" | "direct";   // [P8-a-5] 전체=총 단가 · 예외 제외=정상 단가 · 직접비만=배송 단가
+type Row = Pick<RankRow, "net_revenue" | "stops" | "direct" | "ops" | "exc" | "dist_km" | "drive_min" | "fuel">;
+type SortKey = "net_revenue" | "cost" | "cost_rate" | "contribution" | "stops" | "unit" | "dist_km" | "fuel";
 
 const MAX_DAYS = 366;
 const TOP_N = 30;
@@ -28,9 +29,14 @@ const COST_LAG_DAYS = 2;
 const WD = ["월", "화", "수", "목", "금", "토", "일"];
 const MEALS: Array<[Meal, string]> = [["all", "전체"], ["lunch", "중식"], ["dinner", "석식"]];
 const SORTS: Array<[SortKey, string]> = [
-  ["net_revenue", "순매출"], ["cost", "비용"], ["cost_rate", "비용률"], ["contribution", "공헌이익"],
-  ["stops", "배송 건"], ["unit_total", "총 단가"], ["unit_direct", "배송 단가"], ["dist_km", "이동 km"], ["fuel", "유류비"],
+  ["net_revenue", "순매출"], ["cost", "비용(기준)"], ["cost_rate", "비용률"], ["contribution", "공헌이익"],
+  ["stops", "배송 건"], ["unit", "단가(기준)"], ["dist_km", "이동 km"], ["fuel", "유류비"],
 ];
+const BASIS: Record<Basis, { cost: string; unit: string; desc: string }> = {
+  all: { cost: "물류비(전체)", unit: "총 단가", desc: "직접비 + 공통 운영비 + 예외 비용" },
+  normal: { cost: "물류비(예외 제외)", unit: "정상 단가", desc: "직접비 + 공통 운영비" },
+  direct: { cost: "직접비", unit: "배송 단가", desc: "배송 직접비만" },
+};
 
 const pct = (v: number | null | undefined) => (v == null ? "-" : `${v}%`);
 const wonOr = (v: number | null | undefined) => (v == null ? "-" : won(v));
@@ -45,30 +51,31 @@ function addDays(iso: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-function val(r: RankRow, k: SortKey, b: Basis): number | null {
+function costOf(r: Row, b: Basis): number {
+  return r.direct + (b === "direct" ? 0 : r.ops) + (b === "all" ? r.exc : 0);
+}
+
+function metric(r: Row, k: SortKey, b: Basis): number | null {
+  const c = costOf(r, b);
   switch (k) {
-    case "cost": return b === "full" ? r.cost : r.direct;
-    case "cost_rate": return b === "full" ? r.cost_rate : r.cost_rate_direct;
-    case "contribution": return b === "full" ? r.contribution : r.contribution_direct;
+    case "cost": return c;
+    case "cost_rate": return rate(c, r.net_revenue);
+    case "contribution": return r.net_revenue - c;
+    case "unit": return r.stops ? Math.round(c / r.stops) : null;
     default: return r[k];
   }
 }
 
-function sumRows(rows: RankRow[]) {
+function sumRows(rows: RankRow[]): Row {
   const s = rows.reduce((a, r) => ({
-    net_revenue: a.net_revenue + r.net_revenue, stops: a.stops + r.stops, direct: a.direct + r.direct,
-    ops: a.ops + r.ops, exc: a.exc + r.exc, dist_m: a.dist_m + r.dist_m, drive_ms: a.drive_ms + r.drive_ms, fuel: a.fuel + r.fuel,
+    net_revenue: a.net_revenue + r.net_revenue, stops: a.stops + r.stops, direct: a.direct + r.direct, ops: a.ops + r.ops,
+    exc: a.exc + r.exc, dist_m: a.dist_m + r.dist_m, drive_ms: a.drive_ms + r.drive_ms, fuel: a.fuel + r.fuel,
   }), { net_revenue: 0, stops: 0, direct: 0, ops: 0, exc: 0, dist_m: 0, drive_ms: 0, fuel: 0 });
-  const cost = s.direct + s.ops + s.exc;
-  return { ...s, cost, contribution: s.net_revenue - cost, cost_rate: rate(cost, s.net_revenue),
-    contribution_direct: s.net_revenue - s.direct, cost_rate_direct: rate(s.direct, s.net_revenue),
-    unit_total: s.stops ? Math.round(cost / s.stops) : null, unit_direct: s.stops ? Math.round(s.direct / s.stops) : null,
+  return { net_revenue: s.net_revenue, stops: s.stops, direct: s.direct, ops: s.ops, exc: s.exc, fuel: s.fuel,
     dist_km: Math.round(s.dist_m / 100) / 10, drive_min: Math.round(s.drive_ms / 60000) };
 }
-type Sum = ReturnType<typeof sumRows>;
 
-function Cells({ r, exc, basis }: { r: RankRow | Sum; exc: boolean; basis: Basis }) {
-  const full = basis === "full";
+function Cells({ r, exc, basis }: { r: Row; exc: boolean; basis: Basis }) {
   return (
     <>
       <td className="num">{num(r.net_revenue)}</td>
@@ -77,54 +84,57 @@ function Cells({ r, exc, basis }: { r: RankRow | Sum; exc: boolean; basis: Basis
       <td className="num">{hours(r.drive_min)}</td>
       <td className="num">{num(r.fuel)}</td>
       <td className="num">{num(r.direct)}</td>
-      <td className="num">{num(r.ops)}</td>
-      {exc && <td className="num">{num(r.exc)}</td>}
-      <td className="num"><b>{num(full ? r.cost : r.direct)}</b></td>
-      <td className="num">{pct(full ? r.cost_rate : r.cost_rate_direct)}</td>
-      <td className="num">{signed(full ? r.contribution : r.contribution_direct)}</td>
-      <td className="num">{numOr(r.unit_total)}</td>
-      <td className="num">{numOr(r.unit_direct)}</td>
+      <td className={basis === "direct" ? "num col-off" : "num"}>{num(r.ops)}</td>
+      {exc && <td className={basis === "all" ? "num" : "num col-off"}>{num(r.exc)}</td>}
+      <td className="num col-key"><b>{num(costOf(r, basis))}</b></td>
+      <td className="num">{pct(metric(r, "cost_rate", basis))}</td>
+      <td className="num">{signed(metric(r, "contribution", basis) ?? 0)}</td>
+      <td className="num col-key"><b>{numOr(metric(r, "unit", basis))}</b></td>
     </>
   );
 }
 
 function MgrDetail({ r }: { r: RankRow }) {
+  const u = (v: number) => (r.stops ? won(Math.round(v / r.stops)) : "-");
+  const list = (g: "ops" | "exc") => r.kinds.filter((k) => k.group === g).map((k) => `${k.label} ${won(k.cost)}`).join(" · ");
   return (
-    <div className="small" style={{ padding: "6px 8px" }}>
-      <p><b>산출</b>: 물류비 {won(r.cost)} = 직접비 {won(r.direct)} + 운영 공통비 {won(r.ops)} + 예외 비용 {won(r.exc)}</p>
-      <p>총 단가 {won(r.cost)} ÷ {num(r.stops)}건 = {wonOr(r.unit_total)} · 배송 단가 {won(r.direct)} ÷ {num(r.stops)}건 = {wonOr(r.unit_direct)}
-        {r.dist_km ? ` · km당 물류비 ${won(Math.round(r.cost / r.dist_km))}` : ""}</p>
-      {r.internal_cost > 0 && <p>직원식 배송 부담 {won(r.internal_cost)} 포함</p>}
-      {r.kinds.length > 0 && (
-        <p className="mt">{r.kinds.map((k) => `${k.label}(${k.group === "ops" ? "공통" : "예외"}) ${won(k.cost)}`).join(" · ")}</p>
-      )}
+    <div className="calc-box">
+      <div className="calc-title">{r.name} 산출 내역 (배송 {num(r.stops)}건)</div>
+      <table className="calc-tbl"><tbody>
+        <tr><th>총 단가</th><td>(직접비 {won(r.direct)} + 공통 운영비 {won(r.ops)} + 예외 비용 {won(r.exc)}) ÷ {num(r.stops)}건</td><td className="num"><b>{u(r.cost)}</b></td></tr>
+        <tr><th>정상 단가</th><td>(직접비 + 공통 운영비) {won(r.direct + r.ops)} ÷ {num(r.stops)}건</td><td className="num"><b>{u(r.direct + r.ops)}</b></td></tr>
+        <tr><th>배송 단가</th><td>직접비 {won(r.direct)} ÷ {num(r.stops)}건</td><td className="num"><b>{u(r.direct)}</b></td></tr>
+        <tr><th>km당 물류비</th><td>물류비(전체) {won(r.cost)} ÷ {r.dist_km.toFixed(1)}km</td><td className="num">{r.dist_km ? won(Math.round(r.cost / r.dist_km)) : "-"}</td></tr>
+      </tbody></table>
+      {list("ops") && <p><b>공통 운영비</b>: {list("ops")}</p>}
+      {list("exc") && <p><b>예외 비용</b>: {list("exc")}</p>}
+      {r.internal_cost > 0 && <p className="muted">직원식 배송 부담 {won(r.internal_cost)}이 직접비·공통비 안에 포함돼 있습니다.</p>}
     </div>
   );
 }
 
-function RankPanel({ title, desc, nameLabel, rows, exc, detail, check }: {
-  title: string; desc: string; nameLabel: string; rows: RankRow[]; exc: boolean;
-  detail: (r: RankRow) => ReactNode; check: (s: Sum) => ReactNode;
+function RankPanel({ title, desc, nameLabel, rows, exc, modes, detail, check }: {
+  title: string; desc: string; nameLabel: string; rows: RankRow[]; exc: boolean; modes: Array<[Basis, string]>;
+  detail: (r: RankRow) => ReactNode; check: (s: Row) => ReactNode;
 }) {
   const [sort, setSort] = useState<SortKey>("net_revenue");
   const [dir, setDir] = useState<Dir>("desc");
-  const [basis, setBasis] = useState<Basis>("full");
+  const [basis, setBasis] = useState<Basis>(modes[0][0]);
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
   const sorted = useMemo(() => [...rows].sort((a, b) => {
-    const x = val(a, sort, basis), y = val(b, sort, basis);
+    const x = metric(a, sort, basis), y = metric(b, sort, basis);
     if (x == null || y == null) return x == null && y == null ? a.key - b.key : x == null ? 1 : -1;
     return (dir === "desc" ? y - x : x - y) || a.key - b.key;
   }), [rows, sort, dir, basis]);
   const shown = all ? sorted : sorted.slice(0, TOP_N);
   const sum = useMemo(() => sumRows(rows), [rows]);
-  const full = basis === "full";
+  const L = BASIS[basis];
   const cols = [
     { label: nameLabel }, { label: "순매출", num: true }, { label: "배송 건", num: true }, { label: "이동 km", num: true },
-    { label: "운전", num: true }, { label: "유류비", num: true }, { label: "직접비", num: true }, { label: "공통비", num: true },
-    ...(exc ? [{ label: "예외 비용", num: true }] : []),
-    { label: full ? "비용(포함)" : "비용(직접비)", num: true }, { label: "비용률", num: true }, { label: "공헌이익", num: true },
-    { label: "총 단가", num: true }, { label: "배송 단가", num: true },
+    { label: "운전", num: true }, { label: "유류비", num: true }, { label: "직접비", num: true },
+    { label: exc ? "공통 운영비" : "공통비 몫", num: true }, ...(exc ? [{ label: "예외 비용", num: true }] : []),
+    { label: L.cost, num: true }, { label: "비용률", num: true }, { label: "공헌이익", num: true }, { label: L.unit, num: true },
   ];
   return (
     <Panel
@@ -133,32 +143,29 @@ function RankPanel({ title, desc, nameLabel, rows, exc, detail, check }: {
       right={
         <div className="row-gap">
           <div className="seg">
-            <button type="button" className={full ? "on" : undefined} onClick={() => setBasis("full")}>공통비 포함</button>
-            <button type="button" className={!full ? "on" : undefined} onClick={() => setBasis("direct")}>직접비만</button>
+            {modes.map(([m, l]) => <button key={m} type="button" className={basis === m ? "on" : undefined} onClick={() => setBasis(m)}>{l}</button>)}
           </div>
           <select className="input input-sm" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
             {SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
           <Button size="sm" onClick={() => setDir(dir === "desc" ? "asc" : "desc")}>{dir === "desc" ? "높은 순 ↓" : "낮은 순 ↑"}</Button>
           {rows.length > TOP_N && (
-            <label className="check">
-              <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
-              전체 보기
-            </label>
+            <label className="check"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />전체 보기</label>
           )}
         </div>
       }
     >
+      <p className="small basis-note">현재 기준: <b>{L.cost}</b> = {L.desc} · <b>{L.unit}</b> = {L.cost} ÷ 배송 건 · 비용률·공헌이익도 이 기준. 회색 열은 이 기준에 들어가지 않는 참고값.</p>
       {rows.length === 0 ? <p className="muted">이 기간에 데이터가 없습니다.</p> : (
         <>
           <DataTable columns={cols}>
             {shown.map((r) => (
               <Fragment key={r.key}>
-                <tr onClick={() => setOpen(open === r.key ? null : r.key)} style={{ cursor: "pointer" }}>
+                <tr className={open === r.key ? "click open" : "click"} onClick={() => setOpen(open === r.key ? null : r.key)}>
                   <td>{open === r.key ? "▾ " : "▸ "}{r.name ?? "-"}</td>
                   <Cells r={r} exc={exc} basis={basis} />
                 </tr>
-                {open === r.key && <tr><td colSpan={cols.length}>{detail(r)}</td></tr>}
+                {open === r.key && <tr className="detail-row"><td colSpan={cols.length}>{detail(r)}</td></tr>}
               </Fragment>
             ))}
             <tr className="sum">
@@ -177,40 +184,33 @@ function CostPanel({ ov }: { ov: Overview }) {
   const c = ov.cards;
   const base = c.direct + c.ops + c.exc;
   const share = (v: number) => pct(rate(v, base));
-  const group = (g: "ops" | "exc") => ov.kinds.filter((k) => k.group === g);
-  const KIND_DESC: Record<string, string> = {
-    prep: "출근 ~ 첫 출발(역산)", return: "마지막 배송지 → 출발지 복귀 운전", after_return: "복귀 도착 ~ 퇴근",
-    wait: "중식·석식 회차 사이", off_route: "월급제 하루 8시간 중 운행으로 설명 안 되는 시간", ride_along: "동승자 인건비",
-    after_off: "현장 퇴근 후 기록 (비용 0)", long_gap: "배송 사이 추가 소요 30분 초과분", no_delivery: "배송 건 없는 날의 비용",
-    unassigned: "계정이 지정되지 않은 비용",
-  };
-  const kindRows = (g: "ops" | "exc") => group(g).map((k) => (
-    <tr key={k.kind}>
-      <td>　└ {k.label}</td>
+  const kindRows = (g: "ops" | "exc") => ov.kinds.filter((k) => k.group === g).map((k) => (
+    <tr key={k.kind} className="sub-row">
+      <td>{k.label}</td>
       <td className="num">{k.n ? num(k.n) : "-"}</td>
       <td className="num">{k.ms ? hours(k.ms / 60000) : "-"}</td>
       <td className="num">{num(k.cost)}</td>
       <td className="num">{share(k.cost)}</td>
-      <td className="small">{KIND_DESC[k.kind] ?? ""}</td>
+      <td className="small">{KIND_INFO[k.kind]?.span ?? ""}</td>
     </tr>
   ));
   return (
-    <Panel title="비용 구성" desc="물류비 = 배송 직접비 + 운영 공통비 + 예외 비용. 식사 탭의 공통비는 그 식사 배송 건에 나눈 몫.">
+    <Panel title="비용 구성" desc="물류비 = 배송 직접비 + 운영 공통비 + 예외 비용. 측정 구간은 '용어·산정 기준'과 같습니다.">
       <DataTable columns={[{ label: "구분" }, { label: "건수", num: true }, { label: "시간", num: true }, { label: "비용", num: true },
-        { label: "비중", num: true }, { label: "설명" }]}>
-        <tr><td><b>배송 직접비</b></td><td className="num">{num(c.stops)}</td><td className="num">{hours(c.drive_min)} 운전</td>
-          <td className="num">{num(c.direct)}</td><td className="num">{share(c.direct)}</td><td className="small">배송 건별 운전·처리·추가 소요·진입 (직원식 포함)</td></tr>
-        <tr><td><b>운영 공통비</b></td><td className="num">-</td><td className="num">-</td><td className="num">{num(c.ops)}</td>
-          <td className="num">{share(c.ops)}</td><td className="small">고객사 단가 '공통비 포함'에 직접비 비중대로 반영</td></tr>
+        { label: "비중", num: true }, { label: "측정 구간" }]}>
+        <tr className="group-row"><td>배송 직접비</td><td className="num">{num(c.stops)}</td><td className="num">-</td>
+          <td className="num">{num(c.direct)}</td><td className="num">{share(c.direct)}</td><td className="small">배송 건별 운전 + 처리 + 지연(30분까지) + 노선 진입 몫 (직원식 포함)</td></tr>
+        <tr className="group-row"><td>운영 공통비</td><td className="num">-</td><td className="num">-</td>
+          <td className="num">{num(c.ops)}</td><td className="num">{share(c.ops)}</td><td className="small">배송은 아니지만 매일 생기는 근무·운행 시간</td></tr>
         {kindRows("ops")}
-        <tr><td><b>예외 비용</b></td><td className="num">-</td><td className="num">-</td><td className="num">{num(c.exc)}</td>
-          <td className="num">{share(c.exc)}</td><td className="small">특이 케이스, 고객사 단가에서 제외</td></tr>
+        <tr className="group-row"><td>예외 비용</td><td className="num">-</td><td className="num">-</td>
+          <td className="num">{num(c.exc)}</td><td className="num">{share(c.exc)}</td><td className="small">평소와 다른 특이 케이스, 고객사 단가에서 제외</td></tr>
         {kindRows("exc")}
         <tr className="sum"><td>합계</td><td className="num">-</td><td className="num">-</td><td className="num">{num(base)}</td>
           <td className="num">{base ? "100%" : "-"}</td><td /></tr>
       </DataTable>
-      {c.no_meal ? <p className="small muted mt">식사를 구분할 수 없는 비용 {won(c.no_meal)}은 식사 탭에 없고 전체 탭에만 포함됩니다.</p> : null}
-      {c.ops_unalloc ? <p className="small muted">배송 건이 없는 노선의 공통비 {won(c.ops_unalloc)}은 고객사에 나눌 수 없어 노선 합계에만 있습니다.</p> : null}
+      {c.no_meal ? <p className="small muted mt">식사를 가를 수 없는 비용 {won(c.no_meal)}은 식사 탭에 없고 전체 탭에만 포함됩니다.</p> : null}
+      {c.ops_unalloc ? <p className="small muted">배송 건이 없는 노선의 공통 운영비 {won(c.ops_unalloc)}은 고객사에 나눌 수 없어 노선 합계에만 있습니다.</p> : null}
     </Panel>
   );
 }
@@ -262,40 +262,53 @@ function DayPanels({ series }: { series: DayPoint[] }) {
 
 type Data = { ov: Overview; mgr: RankRow[]; acc: RankRow[] };
 
+function Lines({ items }: { items: Array<[string, ReactNode]> }) {
+  return <div className="stat-lines">{items.map(([k, v]) => <div key={k}><span>{k}</span><span>{v}</span></div>)}</div>;
+}
+
 function Body({ d, meal }: { d: Data; meal: Meal }) {
   const c = d.ov.cards;
   const { from, to, analysis_from } = d.ov.meta;
+  const mealLabel = MEALS.find(([m]) => m === meal)?.[1] ?? "";
   const notes = [...d.ov.meta.notes];
   if (typeof d.ov.meta.pending === "number" && d.ov.meta.pending > 0) notes.push(`매출 스냅샷 ${d.ov.meta.pending}일 채우는 중: 잠시 후 다시 조회하세요`);
-  const gap = meal === "all" ? (c.alloc_gap === 0 ? "배분 일치" : `배분 차이 ${wonOr(c.alloc_gap)}`) : "식사 몫";
+  const normal = c.cost - c.exc;
+  const gap = meal === "all" ? (c.alloc_gap === 0 ? "일치" : `차이 ${wonOr(c.alloc_gap)}`) : "식사 탭";
   return (
     <>
       <TermsPanel from={analysis_from} />
-      <section className="stat-grid mt">
-        <Card title="순매출" sub="부가세 제외 · 매출 관리와 같은 기준">{won(c.net_revenue)}</Card>
-        <Card title="물류비" sub={`직접비 ${won(c.direct)} + 공통비 ${won(c.ops)} + 예외 ${won(c.exc)} · ${gap}`}>{won(c.cost)}</Card>
-        <Card title="물류비율" sub={`직접비만 ${pct(c.direct_rate)}`}>{pct(c.cost_rate)}</Card>
-        <Card title="공헌이익" sub={`순매출 − 물류비 · 직접비만 기준 ${won(c.contribution_direct)}`}>{won(c.contribution)}</Card>
-        <Card title="배송 건당 비용 (총 단가)" sub={`정상 ${wonOr(c.unit_normal)} (예외 제외) · 배송 ${wonOr(c.unit_direct)} (직접비만) · ${num(c.stops)}건 · 1식 ${wonOr(c.cost_per_meal)}`}>{wonOr(c.unit_total)}</Card>
-        <Card title="이동·유류" sub={`운전 ${hours(c.drive_min)} · 유류비 ${won(c.fuel)} · km당 물류비 ${wonOr(c.cost_per_km)}`}>{`${num(Math.round(c.dist_km))}km`}</Card>
-        <Card title="직원식 비용" sub={`${num(c.internal_n)}건 · 공통비 몫 포함 · 고객사 순위 제외`}>{won(c.internal_cost)}</Card>
-        <Card title="기간" sub={ANALYSIS_FROM_LABEL(analysis_from)}>{`${from} ~ ${to}`}</Card>
-      </section>
       {notes.length > 0 && (
         <Panel title="확인 사항">{notes.map((n, i) => <p key={i} className="small"><Chip tone="neutral">안내</Chip> {n}</p>)}</Panel>
       )}
+      <h3 className="group-title">매출·이익{meal !== "all" ? ` (${mealLabel})` : ""}</h3>
+      <section className="stat-grid stat-grid-wide">
+        <Card title="순매출" sub={<Lines items={[["배송 건", `${num(c.stops)}건`], ["식수", `${num(c.meals)}식`], ["기준", "부가세 제외 · 환불 차감"]]} />}>{won(c.net_revenue)}</Card>
+        <Card title="물류비" sub={<Lines items={[["배송 직접비", won(c.direct)], ["운영 공통비", won(c.ops)], ["예외 비용", won(c.exc)], ["배분 검산", gap]]} />}>{won(c.cost)}</Card>
+        <Card title="물류비율" sub={<Lines items={[["전체", pct(c.cost_rate)], ["예외 제외", pct(rate(normal, c.net_revenue))], ["직접비만", pct(c.direct_rate)]]} />}>{pct(c.cost_rate)}</Card>
+        <Card title="공헌이익" sub={<Lines items={[["전체 기준", won(c.contribution)], ["예외 제외 기준", won(c.net_revenue - normal)], ["직접비만 기준", won(c.contribution_direct)]]} />}>{won(c.contribution)}</Card>
+      </section>
+      <h3 className="group-title">단가·운행</h3>
+      <section className="stat-grid stat-grid-wide">
+        <Card title="배송 건당 단가" sub={<Lines items={[["총 단가 (전체)", wonOr(c.unit_total)], ["정상 단가 (예외 제외)", wonOr(c.unit_normal)], ["배송 단가 (직접비만)", wonOr(c.unit_direct)], ["1식당 물류비", wonOr(c.cost_per_meal)]]} />}>{wonOr(c.unit_total)}</Card>
+        <Card title="이동 거리" sub={<Lines items={[["운전 시간", hours(c.drive_min)], ["km당 물류비", wonOr(c.cost_per_km)], ["포함 구간", "배송·노선 진입·복귀"]]} />}>{`${num(Math.round(c.dist_km))}km`}</Card>
+        <Card title="유류비" sub={<Lines items={[["km당 유류비", c.dist_km ? won(Math.round(c.fuel / c.dist_km)) : "-"], ["물류비 중 비중", pct(rate(c.fuel, c.cost))]]} />}>{won(c.fuel)}</Card>
+        <Card title="직원식 비용" sub={<Lines items={[["배송 건", `${num(c.internal_n)}건`], ["포함", "직접비 + 공통비 몫"], ["고객사 순위", "제외"]]} />}>{won(c.internal_cost)}</Card>
+        <Card title="조회 기간" sub={<Lines items={[["물류비 적용", ANALYSIS_FROM_LABEL(analysis_from)]]} />}>{`${from} ~ ${to}`}</Card>
+      </section>
       <CostPanel ov={d.ov} />
       <RankPanel
         title="노선 순위" nameLabel="노선(계정)" rows={d.mgr} exc
-        desc="비용(포함) = 직접비 + 공통비 + 예외 비용. 행을 누르면 산출식과 공통비·예외 항목을 봅니다."
+        modes={[["all", "전체"], ["normal", "예외 제외"], ["direct", "직접비만"]]}
+        desc="노선별 물류비와 단가. 행을 누르면 단가 3종 산출식과 공통 운영비·예외 비용 내역을 봅니다."
         detail={(r) => <MgrDetail r={r} />}
-        check={(s) => `검산: 노선 합계 ${won(s.cost)} ${meal === "all" ? (s.cost === c.cost ? "= 물류비 카드 (일치)" : `≠ 물류비 카드 ${won(c.cost)}`) : "(식사 탭)"}`}
+        check={(s) => `검산: 노선 합계(전체 기준) ${won(costOf(s, "all"))} ${meal === "all" ? (costOf(s, "all") === c.cost ? "= 물류비 카드 (일치)" : `≠ 물류비 카드 ${won(c.cost)}`) : "(식사 탭)"}`}
       />
       <RankPanel
         title="고객사 순위" nameLabel="고객사" rows={d.acc} exc={false}
-        desc="비용(포함) = 직접비 + 운영 공통비 몫, 예외 비용·직원식 제외. 행을 누르면 배송 건별 산출 근거, 배송 건을 누르면 기준 단가와 산출식."
+        modes={[["normal", "공통비 포함"], ["direct", "직접비만"]]}
+        desc="고객사에는 예외 비용을 나누지 않습니다(직원식도 제외). 행을 누르면 배송 건별 근거, 배송 건을 누르면 그날 기준 단가와 산출식을 봅니다."
         detail={(r) => <AccountDetail accountId={r.key} from={from} to={to} meal={meal} />}
-        check={(s) => `검산: 고객사 ${won(s.cost)} + 직원식 ${won(c.internal_cost)} + 예외 ${won(c.exc)} + 배분 불가 공통비 ${won(c.ops_unalloc)}${c.no_meal ? ` + 식사 구분 불가 ${won(c.no_meal)}` : ""} = ${won(s.cost + c.internal_cost + c.exc + c.ops_unalloc)} (물류비 ${won(c.cost)})`}
+        check={(s) => `검산: 고객사 ${won(costOf(s, "normal"))} + 직원식 ${won(c.internal_cost)} + 예외 비용 ${won(c.exc)} + 배분 불가 공통비 ${won(c.ops_unalloc)} = ${won(costOf(s, "normal") + c.internal_cost + c.exc + c.ops_unalloc)} (물류비 ${won(c.cost)})`}
       />
       <DayPanels series={d.ov.series} />
     </>

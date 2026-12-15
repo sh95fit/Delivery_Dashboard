@@ -935,3 +935,32 @@ tr.wl-dirty td { background: #fffbeb; }
 .rf-bar .v { text-align: right; font-variant-numeric: tabular-nums; }
 .rf-bar .s { color: #94a3b8; font-variant-numeric: tabular-nums; }
 @media (max-width: 720px) { .rf-row { flex-direction: column; gap: 4px; } .rf-bar { grid-template-columns: 90px 1fr 80px; } .rf-bar .s { display: none; } }
+
+/* ---------- [P8-a-5] 매출·비용 분석 (카드 줄 · 펼침 행 · 산출식) ---------- */
+.stat-grid-wide { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.stat-lines { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); display: grid; gap: 3px; }
+.stat-lines > div { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); }
+.stat-lines > div > span:last-child { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.tbl tr.click { cursor: pointer; }
+.tbl tr.click td:first-child { white-space: nowrap; }
+.tbl tr.open td { background: #eff6ff; font-weight: 600; }
+.tbl tr.detail-row > td { background: #f8fafc; border-left: 3px solid var(--brand); border-bottom: 2px solid var(--line); padding: 12px 16px; }
+.tbl tr.detail-row:hover > td { background: #f8fafc; }
+.tbl tr.detail-row.nested > td { border-left-color: var(--warn); background: var(--panel); }
+.tbl tr.detail-row.nested:hover > td { background: var(--panel); }
+.tbl tr.group-row td { font-weight: 700; background: #f8fafc; }
+.tbl tr.sub-row td:first-child { padding-left: 28px; color: var(--muted); }
+.tbl td.col-off { color: var(--faint); }
+.tbl td.col-key { background: #f5f8ff; }
+.detail-box .tbl { font-size: var(--fs-sm); }
+.calc-box { border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); padding: 10px 14px; font-size: var(--fs-sm); line-height: 1.7; }
+.calc-box p { margin: 4px 0; }
+.calc-title { font-weight: 700; margin-bottom: 4px; }
+.calc-step { margin-top: 10px; font-weight: 700; color: var(--brand-dark); }
+.calc-tbl { width: 100%; border-collapse: collapse; }
+.calc-tbl th { text-align: left; white-space: nowrap; padding: 3px 14px 3px 0; color: var(--muted); font-weight: 600; vertical-align: top; width: 1%; }
+.calc-tbl td { padding: 3px 0; border-bottom: 1px dotted var(--line-soft); }
+.calc-tbl td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; padding-left: 14px; }
+.basis-note { margin: -4px 0 10px; padding: 6px 10px; background: #f8fafc; border-radius: var(--r-sm); }
+.terms h3 { font-size: 13px; margin: 18px 0 6px; }
+.terms .tbl td { vertical-align: top; font-size: var(--fs-sm); }

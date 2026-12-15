@@ -11,7 +11,7 @@ import { num, won } from "@/lib/format";
 /* [P8-a-3 · P8-a-4] 고객사 비용 산출 근거 — /analysis/account. 배송 건 행 클릭 = 기준·산출식 */
 export const FLAG_INFO: Record<string, [string, string]> = {
   detour_maybe: ["정차·경유 김", "완료 간격 − 운전 − 처리 추정이 10분 이상: 정차가 길었거나 경유·정체"],
-  long_gap: ["장시간 공백", "추가 소요 30분 초과분은 예외 비용으로 분리. 이 배송 건에는 30분까지만 포함"],
+  long_gap: ["30분 초과 지연", "지연 30분 초과분은 예외 비용으로 분리. 이 배송 건에는 30분까지만 포함"],
   completion_doubt: ["완료 시각 의심", "완료 간격이 운전 시간보다 짧음: 완료를 몰아서 눌렀을 가능성, 처리 시간은 추정값"],
   estimated: ["처리 시간 추정", "완료 시각·경로 기록 없음: 노선 처리 시간 중앙값 사용"],
   no_route: ["그날 경로 없음", "경로 기록이 없는 날: 처리 시간 기준 균등에 가깝게 배분"],
@@ -32,22 +32,38 @@ function Calc({ r }: { r: DetailRow }) {
   const b = r.basis;
   const tms = r.drive_ms + r.dwell_ms + r.extra_ms + r.entry_ms;
   return (
-    <div className="small" style={{ padding: "6px 8px" }}>
+    <div className="calc-box">
+      <div className="calc-title">{r.work_date} · {r.manager_name ?? `계정 ${r.manager_key}`} · {r.address_name ?? "-"} 산출 내역</div>
+      <div className="calc-step">① 그날 이 노선의 기준 단가</div>
       {b ? (
+        <table className="calc-tbl"><tbody>
+          <tr><th>하루 물류비</th><td>직접비 {won(b.direct_day)} + 공통 운영비 {won(b.ops_day)} + 예외 비용 {won(b.day_cost - b.direct_day - b.ops_day)}</td><td className="num">{won(b.day_cost)}</td></tr>
+          <tr><th>시간비 단가</th><td>시간비(인건비·연장·추가 비용·부가세) {won(b.time_cost)} ÷ 배분 시간 {b.time_min}분</td><td className="num">분당 {wonOr(b.time_per_min)}</td></tr>
+          <tr><th>차량비 단가</th><td>차량비 {won(b.veh_cost)} ÷ 차량 운행 {b.veh_min}분</td><td className="num">분당 {wonOr(b.veh_per_min)}</td></tr>
+          <tr><th>유류비 단가</th><td>유류비 {won(b.fuel_cost)} ÷ 이동 {b.dist_km}km</td><td className="num">km당 {wonOr(b.fuel_per_km)}</td></tr>
+          <tr><th>인센티브</th><td>{won(b.inc_cost)} ÷ 취소 아닌 배송 {num(b.live_n)}건</td><td className="num">건당 {wonOr(b.inc_per_stop)}</td></tr>
+        </tbody></table>
+      ) : <p className="muted">그날 기준 정보 없음</p>}
+      <div className="calc-step">② 이 배송 건 산출</div>
+      <table className="calc-tbl"><tbody>
+        <tr><th>배분 시간</th><td>운전 {mins(r.drive_ms)} + 처리 {mins(r.dwell_ms)} + 지연 {mins(r.extra_ms)} + 노선 진입 {mins(r.entry_ms)}</td><td className="num">{mins(tms)}분</td></tr>
+        <tr><th>시간비</th><td>{mins(tms)}분 × 분당 {wonOr(b?.time_per_min)}</td><td className="num">{won(r.time_cost)}</td></tr>
+        <tr><th>차량비</th><td>{mins(tms)}분 × 분당 {wonOr(b?.veh_per_min)}</td><td className="num">{won(r.veh_cost)}</td></tr>
+        <tr><th>유류비</th><td>{km(r.dist_m + r.entry_m)}km × km당 {wonOr(b?.fuel_per_km)}</td><td className="num">{won(r.fuel_cost)}</td></tr>
+        <tr><th>인센티브</th><td>취소 아닌 배송 건 균등</td><td className="num">{won(r.inc_cost)}</td></tr>
+        <tr><th>배송 직접비</th><td>위 4개 합</td><td className="num"><b>{won(r.cost)}</b></td></tr>
+        <tr><th>공통 운영비 몫</th><td>그날 이 노선 공통 운영비 중 이 배송 건 직접비 비중만큼</td><td className="num">{won(r.ops_share)}</td></tr>
+        <tr><th>공통비 포함</th><td>직접비 + 공통 운영비 몫</td><td className="num"><b>{won(r.cost_full)}</b></td></tr>
+      </tbody></table>
+      {r.gap_cost > 0 && <p>30분 초과 지연 {mins(r.gap_ms)}분 · {won(r.gap_cost)}은 예외 비용으로 분리돼 위 금액에 없습니다.</p>}
+      {b?.no_route && <p className="muted">그날 경로 기록이 없어 처리 시간 기준으로 나눴습니다. 단가 × 시간과 차이가 날 수 있습니다.</p>}
+      {r.flags.length > 0 && (
         <>
-          <p><b>① 기준 (그날 {r.manager_name ?? `계정 ${r.manager_key}`} 하루)</b>: 물류비 {won(b.day_cost)} = 직접비 {won(b.direct_day)} + 운영 공통비 {won(b.ops_day)} + 기타 {won(b.day_cost - b.direct_day - b.ops_day)}</p>
-          <p>　시간비 {won(b.time_cost)} ÷ 배분 시간 {b.time_min}분 = <b>분당 {wonOr(b.time_per_min)}</b> · 차량비 {won(b.veh_cost)} ÷ {b.veh_min}분 = 분당 {wonOr(b.veh_per_min)}</p>
-          <p>　유류비 {won(b.fuel_cost)} ÷ {b.dist_km}km = <b>km당 {wonOr(b.fuel_per_km)}</b> · 인센티브 {won(b.inc_cost)} ÷ {num(b.live_n)}건 = 건당 {wonOr(b.inc_per_stop)}</p>
+          <div className="calc-step">③ 판단 참고</div>
+          {r.flags.map((f) => <p key={f}><Chip tone="neutral">{flagName(f)}</Chip> {FLAG_INFO[f]?.[1] ?? ""}</p>)}
         </>
-      ) : <p>그날 기준 정보 없음</p>}
-      <p className="mt"><b>② 이 배송 건 산출</b>: 시간 {mins(tms)}분 (운전 {mins(r.drive_ms)} + 처리 {mins(r.dwell_ms)} + 추가 소요 {mins(r.extra_ms)} + 진입 {mins(r.entry_ms)})</p>
-      <p>　시간비 {mins(tms)}분 × 분당 {wonOr(b?.time_per_min)} ≈ {won(r.time_cost)} · 차량비 ≈ {won(r.veh_cost)}</p>
-      <p>　유류비 {km(r.dist_m + r.entry_m)}km × km당 {wonOr(b?.fuel_per_km)} ≈ {won(r.fuel_cost)} · 인센티브 {won(r.inc_cost)}</p>
-      <p>　<b>직접비 {won(r.cost)}</b> + 운영 공통비 몫 {won(r.ops_share)} (그날 공통비 중 직접비 비중) = <b>공통비 포함 {won(r.cost_full)}</b></p>
-      {r.gap_cost > 0 && <p>　장시간 공백 {mins(r.gap_ms)}분 · {won(r.gap_cost)}은 예외 비용으로 분리 (위 금액에 없음)</p>}
-      {b?.no_route && <p className="muted">그날 경로 기록이 없어 시간 비중이 처리 시간 기준이라 분당 기준과 차이가 날 수 있습니다.</p>}
-      {r.flags.length > 0 && <p className="mt"><b>③ 판단 참고</b>: {r.flags.map((f) => `${flagName(f)}(${FLAG_INFO[f]?.[1] ?? ""})`).join(" / ")}</p>}
-      <p className="muted">≈ 는 원 단위 나머지 배분 때문에 생기는 차이입니다.</p>
+      )}
+      <p className="muted">시간비·차량비는 원 단위 나머지 배분 때문에 단가 × 시간과 몇 원 다를 수 있습니다.</p>
     </div>
   );
 }
@@ -90,13 +106,13 @@ export default function AccountDetail({ accountId, from, to, meal }: {
   const COLS = 14;
 
   return (
-    <div style={{ padding: "8px 4px" }}>
+    <div className="detail-box">
       <p className="small">
         배송 {num(s.n)}건{s.cancelled ? ` (취소 ${num(s.cancelled)}건 0원)` : ""} · 직접비 {won(s.cost)} + 운영 공통비 {won(s.ops)} = <b>공통비 포함 {won(s.full)}</b>
         {" "}· 건당 직접비 평균 {wonOr(s.avg)} (중앙값 {wonOr(s.median)}) · 건당 공통비 포함 {wonOr(s.avg_full)}
       </p>
       <DataTable columns={[{ label: "시간·거리" }, { label: "운전", num: true }, { label: "처리", num: true },
-        { label: "추가 소요", num: true }, { label: "노선 진입", num: true }, { label: "이동 km", num: true }]}>
+        { label: "지연", num: true }, { label: "노선 진입", num: true }, { label: "이동 km", num: true }]}>
         <tr>
           <td>합계 분 (비중)</td>
           <td className="num">{mins(s.drive_ms)} ({share(s.drive_ms)})</td>
@@ -121,7 +137,7 @@ export default function AccountDetail({ accountId, from, to, meal }: {
         <DataTable columns={[{ label: "근거 표시 (누르면 해당 건만)" }, { label: "건수", num: true }, { label: "해당 건 직접비", num: true },
           { label: "비중", num: true }, { label: "의미" }]}>
           {d.flags.map((f) => (
-            <tr key={f.flag} onClick={() => setFlag(flag === f.flag ? null : f.flag)} style={{ cursor: "pointer" }}>
+            <tr key={f.flag} className={flag === f.flag ? "click open" : "click"} onClick={() => setFlag(flag === f.flag ? null : f.flag)}>
               <td><Chip tone="neutral">{flag === f.flag ? "✓ " : ""}{flagName(f.flag)}</Chip></td>
               <td className="num">{num(f.n)}</td>
               <td className="num">{num(f.cost)}</td>
@@ -132,7 +148,7 @@ export default function AccountDetail({ accountId, from, to, meal }: {
         </DataTable>
       )}
       {s.gap_n > 0 && (
-        <p className="small muted mt">장시간 공백 {num(s.gap_n)}건 · {mins(s.gap_ms)}분 · {won(s.gap_cost)}은 예외 비용이라 이 고객사 금액에 없습니다.</p>
+        <p className="small muted mt">30분 초과 지연 {num(s.gap_n)}건 · {mins(s.gap_ms)}분 · {won(s.gap_cost)}은 예외 비용이라 이 고객사 금액에 없습니다.</p>
       )}
       <div className="row-gap mt">
         <select className="input input-sm" value={order} onChange={(e) => setOrder(e.target.value as "cost" | "date")}>
@@ -149,11 +165,11 @@ export default function AccountDetail({ accountId, from, to, meal }: {
       </div>
       <DataTable columns={[{ label: "날짜" }, { label: "노선" }, { label: "배송지" }, { label: "식사" },
         { label: "식수", num: true }, { label: "운전(분)", num: true }, { label: "처리(분)", num: true },
-        { label: "추가(분)", num: true }, { label: "km", num: true }, { label: "유류비", num: true },
+        { label: "지연(분)", num: true }, { label: "km", num: true }, { label: "유류비", num: true },
         { label: "직접비", num: true }, { label: "공통비 포함", num: true }, { label: "주요인" }, { label: "표시" }]}>
         {rows.map((r, i) => (
           <Fragment key={i}>
-            <tr onClick={() => setOpen(open === i ? null : i)} style={{ cursor: "pointer" }}>
+            <tr className={open === i ? "click open" : "click"} onClick={() => setOpen(open === i ? null : i)}>
               <td>{open === i ? "▾ " : "▸ "}{r.work_date.slice(5)}</td>
               <td>{r.manager_name ?? `계정 ${r.manager_key}`}</td>
               <td>{r.address_name ?? "-"}{r.cluster_size && r.cluster_size > 1 ? ` (묶음 ${r.cluster_size})` : ""}</td>
@@ -169,7 +185,7 @@ export default function AccountDetail({ accountId, from, to, meal }: {
               <td>{r.main ?? "-"}</td>
               <td className="small">{r.flags.map(flagName).join(" · ")}</td>
             </tr>
-            {open === i && <tr><td colSpan={COLS}><Calc r={r} /></td></tr>}
+            {open === i && <tr className="detail-row nested"><td colSpan={COLS}><Calc r={r} /></td></tr>}
           </Fragment>
         ))}
       </DataTable>

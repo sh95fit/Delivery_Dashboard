@@ -73,7 +73,7 @@ def test_account_detail_basis():
               "fuel_cost": 200, "inc_cost": 300, "live_n": 3}]
     x = ac.account_detail(rows, gaps, bases, {(D.isoformat(), 7, "lunch"): [510, 5100]})
     top = x["rows"][0]
-    assert top["main"] == "추가 소요" and top["gap_cost"] == 900 and top["ops_share"] == 510
+    assert top["main"] == "지연" and top["gap_cost"] == 900 and top["ops_share"] == 510
     assert top["basis"]["time_per_min"] == 100 and top["basis"]["fuel_per_km"] == 200 and top["basis"]["inc_per_stop"] == 100
     s = x["summary"]
     assert s["cost"] == 5100 and s["ops"] == 510 and s["full"] == 5610 and s["cancelled"] == 1

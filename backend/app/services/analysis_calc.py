@@ -21,14 +21,14 @@ COST_LAG_DAYS = 2                    # 오늘·어제는 배송 스냅샷·배�
 DIMS = ("manager", "account")
 NO_KEY = -1                          # 계정·고객사 없음 (fact_cost_stop manager_key와 같은 규칙)
 DETAIL_LIMIT = 300
-EXTRA_LABEL = {
-    "prep": "출발 전", "wait": "대기", "return": "복귀", "after_return": "복귀 후", "long_gap": "장시간 공백",
-    "after_off": "퇴근 후", "ride_along": "동승", "no_delivery": "배송 없음", "unassigned": "계정 미지정",
-    "off_route": "배송 외 근무",
+EXTRA_LABEL = {   # [P8-a-5] 측정 구간이 이름에서 드러나게 (화면 terms.tsx KIND_INFO와 같게)
+    "prep": "출근 후 출발 준비", "wait": "회차 사이 대기", "return": "복귀 운전", "after_return": "복귀 후 퇴근까지",
+    "long_gap": "30분 초과 지연", "after_off": "현장 퇴근 후", "ride_along": "동승 인건비", "no_delivery": "배송 없는 날",
+    "unassigned": "노선 미지정", "off_route": "월급제 운행 외 시간",
 }
 OPS_KINDS = ("prep", "return", "after_return", "wait", "off_route", "ride_along", "after_off")
 EXC_KINDS = ("long_gap", "no_delivery", "unassigned")
-TIME_PARTS = (("drive_ms", "운전"), ("dwell_ms", "처리"), ("extra_ms", "추가 소요"), ("entry_ms", "노선 진입"))
+TIME_PARTS = (("drive_ms", "운전"), ("dwell_ms", "처리"), ("extra_ms", "지연"), ("entry_ms", "노선 진입"))
 SUM_KEYS = ("time_cost", "veh_cost", "fuel_cost", "inc_cost",
             "drive_ms", "dwell_ms", "extra_ms", "entry_ms", "dist_m", "entry_m")
 
