@@ -77,3 +77,45 @@ def breakdown(frm: date, to: date, dim: str, meal: str = "all") -> dict:
         for r in rows:
             r["name"] = "고객사 미연결" if r["key"] == ac.NO_KEY else names.get(r["key"], f"고객사 {r['key']}")
     return {"meta": _meta(x, meal), "dim": dim, "rows": rows}
+
+
+# ---------------------------------------------------------------- [P8-a-3] 고객사 비용 근거
+SQL_ACC_STOPS = """
+SELECT c.work_date, c.manager_key, c.stop_key, c.meal, c.cluster_size, c.flags,
+       c.drive_ms, c.dwell_ms, c.extra_ms, c.entry_ms, c.dist_m, c.entry_m,
+       c.labor + c.labor_est + c.ot_expected + c.extras + c.vat AS time_cost,
+       c.vehicle AS veh_cost, c.fuel + c.fuel_est AS fuel_cost, c.incentive AS inc_cost, c.cost_total,
+       s.address_name, s.manager_name, s.meals
+FROM fact_cost_stop c
+LEFT JOIN fact_stop_day s ON s.work_date = c.work_date AND s.stop_key = c.stop_key
+WHERE c.row_kind = 'stop' AND NOT c.is_internal AND c.work_date BETWEEN :a AND :b AND {acc}{meal}
+"""
+SQL_ACC_GAPS = """
+SELECT g.work_date, g.manager_key, g.ref_stop_key, g.extra_ms, g.cost_total
+FROM fact_cost_stop g
+JOIN fact_cost_stop c ON c.work_date = g.work_date AND c.manager_key = g.manager_key
+ AND c.stop_key = g.ref_stop_key AND c.row_kind = 'stop'
+WHERE g.row_kind = 'extra' AND g.extra_kind = 'long_gap' AND g.work_date BETWEEN :a AND :b
+  AND NOT c.is_internal AND {acc}{meal}
+"""
+
+
+def account_detail(frm: date, to: date, account_id: int, meal: str = "all") -> dict:
+    """고객사 순위 행 펼치기 — 직접비 산정 근거 (배송 건 줄). 합계 = breakdown(account)의 stop_cost."""
+    calc.check(meal=meal)
+    a, b, notes = ac.clip(frm, to, datetime.now(KST).date())
+    p: dict = {"a": a, "b": b}
+    if int(account_id) == ac.NO_KEY:
+        acc = "c.account_id IS NULL"
+    else:
+        acc = "c.account_id = :acc"
+        p["acc"] = int(account_id)
+    ml = ""
+    if meal != "all":
+        ml = " AND c.meal = :meal"
+        p["meal"] = meal
+    rows = dash_db.rows(SQL_ACC_STOPS.format(acc=acc, meal=ml), p)
+    gaps = dash_db.rows(SQL_ACC_GAPS.format(acc=acc, meal=ml), p)
+    return {"meta": {"from": a.isoformat(), "to": b.isoformat(), "meal": meal, "notes": notes},
+            "account_id": int(account_id), **ac.account_detail(rows, gaps)}
+

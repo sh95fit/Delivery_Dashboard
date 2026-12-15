@@ -172,3 +172,73 @@ def rank_accounts(stops: list[dict], alloc: list[dict], meal: str) -> list[dict]
         r["stop_cost"] += int(x.get("cost_total") or 0)
         r["stops"] += int(x.get("n") or 0)
     return _finish(acc.values(), with_extras=False)
+
+
+# ---------------------------------------------------------------- [P8-a-3] 고객사 비용 근거
+DETAIL_LIMIT = 300
+TIME_PARTS = (("drive_ms", "운전"), ("dwell_ms", "처리"), ("extra_ms", "특이 시간"), ("entry_ms", "노선 진입"))
+SUM_KEYS = ("time_cost", "veh_cost", "fuel_cost", "inc_cost",
+            "drive_ms", "dwell_ms", "extra_ms", "entry_ms", "dist_m", "entry_m")
+
+
+def _iso(v) -> str:
+    return v.isoformat() if hasattr(v, "isoformat") else str(v)
+
+
+def main_factor(parts: dict, flags) -> str | None:
+    """배송 건 비용의 주요인 = 가장 큰 시간 항목 (취소·경로 없음은 그 사유)."""
+    if "cancelled" in flags:
+        return "취소"
+    if "no_route" in flags:
+        return "균등 배분"
+    key, label = max(TIME_PARTS, key=lambda p: parts.get(p[0], 0))
+    return label if parts.get(key, 0) > 0 else None
+
+
+def account_detail(rows: list[dict], gaps: list[dict], limit: int = DETAIL_LIMIT) -> dict:
+    """rows = 고객사 배송 건 줄(fact_cost_stop + fact_stop_day), gaps = 그 배송지에 연결된 장시간 공백(간접비).
+    고객사 순위 비용(직접비)과 같은 합계 + 표시(flags)별 건수·비용 + 배송 건별 근거."""
+    from statistics import median
+    gap_by: dict = {}
+    for g in gaps:
+        a = gap_by.setdefault((_iso(g["work_date"]), int(g["manager_key"]), g.get("ref_stop_key")), [0, 0])
+        a[0] += int(g.get("extra_ms") or 0)
+        a[1] += int(g.get("cost_total") or 0)
+    s = {k: 0 for k in SUM_KEYS}
+    s.update(n=0, cancelled=0, cost=0, gap_n=0, gap_ms=0, gap_cost=0)
+    fl: dict = {}
+    out = []
+    for r in rows:
+        flags = sorted(r.get("flags") or [])
+        d = _iso(r["work_date"])
+        mk = int(r["manager_key"])
+        gm, gc = gap_by.get((d, mk, r.get("stop_key")), (0, 0))
+        x = {k: int(r.get(k) or 0) for k in SUM_KEYS}
+        cost = int(r.get("cost_total") or 0)
+        main = main_factor(x, flags)
+        x.update(work_date=d, manager_key=mk, manager_name=r.get("manager_name"),
+                 address_name=r.get("address_name"), meal=r.get("meal"), meals=int(r.get("meals") or 0),
+                 cluster_size=r.get("cluster_size"), cost=cost, flags=flags, gap_ms=gm, gap_cost=gc, main=main)
+        out.append(x)
+        for k in SUM_KEYS:
+            s[k] += x[k]
+        s["n"] += 1
+        s["cost"] += cost
+        if "cancelled" in flags:
+            s["cancelled"] += 1
+        if gm or gc:
+            s["gap_n"] += 1
+            s["gap_ms"] += gm
+            s["gap_cost"] += gc
+        for f in flags:
+            e = fl.setdefault(f, {"flag": f, "n": 0, "cost": 0})
+            e["n"] += 1
+            e["cost"] += cost
+    live = [x["cost"] for x in out if "cancelled" not in x["flags"]]
+    s["avg"] = round(sum(live) / len(live)) if live else None
+    s["median"] = int(round(median(live))) if live else None
+    flags_out = sorted(({**e, "share": ratio(e["cost"], s["cost"])} for e in fl.values()),
+                       key=lambda e: (-e["cost"], e["flag"]))
+    out.sort(key=lambda x: (-x["cost"], x["work_date"]))
+    return {"summary": s, "flags": flags_out, "rows": out[:limit], "total_rows": len(out)}
+

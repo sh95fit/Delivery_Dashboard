@@ -59,3 +59,24 @@ def test_extra_no_meal_p8a2():
     ]
     assert extra_no_meal(alloc) == 35
     assert extra_no_meal([]) == 0
+
+
+def test_account_detail_p8a3():
+    d = date(2026, 11, 2)
+    rows = [
+        {"work_date": d, "manager_key": 7, "stop_key": "s1", "flags": ["detour_maybe", "long_gap"],
+         "drive_ms": 60000, "dwell_ms": 120000, "extra_ms": 1800000, "entry_ms": 0, "dist_m": 500, "entry_m": 0,
+         "time_cost": 5000, "veh_cost": 0, "fuel_cost": 100, "inc_cost": 0, "cost_total": 5100, "meals": 10},
+        {"work_date": d, "manager_key": 7, "stop_key": "s2", "flags": ["cancelled"], "cost_total": 0},
+    ]
+    gaps = [{"work_date": d, "manager_key": 7, "ref_stop_key": "s1", "extra_ms": 600000, "cost_total": 900}]
+    x = ac.account_detail(rows, gaps)
+    top = x["rows"][0]
+    assert top["main"] == "특이 시간" and top["gap_cost"] == 900 and x["rows"][1]["main"] == "취소"
+    s = x["summary"]
+    assert s["cost"] == 5100 and s["n"] == 2 and s["cancelled"] == 1 and s["median"] == 5100 and s["gap_cost"] == 900
+    f = {e["flag"]: e for e in x["flags"]}
+    assert f["long_gap"]["cost"] == 5100 and f["long_gap"]["share"] == 100.0 and f["cancelled"]["n"] == 1
+    assert ac.main_factor({"entry_ms": 5, "drive_ms": 1}, []) == "노선 진입"
+    assert ac.main_factor({}, ["no_route"]) == "균등 배분"
+
