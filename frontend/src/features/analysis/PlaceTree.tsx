@@ -22,7 +22,7 @@ function DayList({ p }: { p: Place }) {
       {p.shared > 0 && (
         <p className="small">
           함께 간 배송의 직접비 합 {won(groupSum)} (공유 상대 포함, 통합 전 원래 금액) 중 이 고객사 몫 <b>{won(p.direct)}</b>
-          {" "}· 환산 {p.equiv.toFixed(3)}건 → 배송 단가 {p.unit_direct == null ? "-" : won(p.unit_direct)} (공유 상대와 같은 단가)
+          {" "}· 환산 {p.equiv.toFixed(3)}건 → 배송 단가 {p.unit_direct == null ? "-" : won(p.unit_direct)} (그날 함께 간 1회 비용 기준)
         </p>
       )}
       <DataTable columns={[{ label: "날짜" }, { label: "식사" }, { label: "노선" }, { label: "통합 1건 구성" },

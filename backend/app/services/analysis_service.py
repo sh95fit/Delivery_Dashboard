@@ -117,7 +117,7 @@ def _load(frm: date, to: date, meal: str) -> dict:
     for m in dash_db.rows(SQL_MONTHS, {"a": a.replace(day=1), "b": b}):
         if m.get("alloc_saved_at") is None:
             notes.append(f"{m['month']:%Y-%m} 비용 배분 저장 전 — 배분 합계가 물류비와 다를 수 있음")
-    alloc = dash_db.rows(SQL_ALLOC, {"a": a, "b": b})
+    alloc = ac.cap_ops(dash_db.rows(SQL_ALLOC, {"a": a, "b": b}))
     shares, unalloc = ac.common_shares(alloc)
     return {"a": a, "b": b, "notes": notes, "cur": cur, "stops": calc.pick_meal(cur["stops"], meal),
             "cost_day": dash_db.rows(SQL_COST_DAY, {"a": a, "b": b}),
@@ -160,7 +160,7 @@ def breakdown(frm: date, to: date, dim: str, meal: str = "all") -> dict:
                 names.setdefault(int(s["manager_id"]), s["manager_name"])
         rows = ac.rank_managers(x["stops"], x["alloc"], meal, names, x["shares"], x["unalloc"])
     elif dim == "region":
-        rows = ac.rank_regions(x["stops"], dash_db.rows(SQL_ALLOC_REGION, {"a": x["a"], "b": x["b"]}), meal)
+        rows = ac.rank_regions(x["stops"], ac.cap_ops(dash_db.rows(SQL_ALLOC_REGION, {"a": x["a"], "b": x["b"]})), meal)
     else:
         rows = ac.rank_accounts(x["stops"], x["alloc"], meal, x["shares"])
         names = ss._account_names(r["key"] for r in rows if r["key"] != ac.NO_KEY)
@@ -242,7 +242,7 @@ def account_detail(frm: date, to: date, account_id: int, meal: str = "all") -> d
     rows = dash_db.rows(SQL_ACC_STOPS.format(acc=acc, meal=ml), p)
     gaps = dash_db.rows(SQL_ACC_GAPS.format(acc=acc, meal=ml), p)
     bases = dash_db.rows(SQL_ACC_BASE.format(acc=acc, meal=ml), p)
-    alloc = dash_db.rows(SQL_ALLOC, {"a": a, "b": b})
+    alloc = ac.cap_ops(dash_db.rows(SQL_ALLOC, {"a": a, "b": b}))
     shares, _ = ac.common_shares(alloc)
     gshare: dict = {}
     for r, sh in zip(alloc, shares):

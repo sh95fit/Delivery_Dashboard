@@ -26,9 +26,10 @@ EXTRA_LABEL = {   # [P8-a-5] 측정 구간이 이름에서 드러나게 (화면 
     "prep": "출근 후 출발 준비", "wait": "회차 사이 대기", "return": "복귀 운전", "after_return": "복귀 후 퇴근까지",
     "long_gap": "추가 소요 30분 초과분", "after_off": "현장 퇴근 후", "ride_along": "동승 인건비", "no_delivery": "배송 없는 날",
     "unassigned": "노선 미지정", "off_route": "월급제 운행 외 시간",
+    "ops_over": "공통비 상한 초과분",
 }
 OPS_KINDS = ("prep", "return", "after_return", "wait", "off_route", "ride_along", "after_off")
-EXC_KINDS = ("long_gap", "no_delivery", "unassigned")
+EXC_KINDS = ("long_gap", "no_delivery", "unassigned", "ops_over")
 TIME_PARTS = (("drive_ms", "운전"), ("dwell_ms", "처리"), ("extra_ms", "추가 소요"), ("entry_ms", "노선 진입"))
 SUM_KEYS = ("time_cost", "veh_cost", "fuel_cost", "inc_cost",
             "drive_ms", "dwell_ms", "extra_ms", "entry_ms", "dist_m", "entry_m")
@@ -88,6 +89,40 @@ def _move(r: dict) -> tuple[int, int, int]:
     if r.get("extra_kind") == "return":
         return _i(r.get("dist_m")), _i(r.get("extra_ms")), fuel
     return 0, 0, fuel
+
+
+OPS_CAP = 1.5   # [P8-a-11] 그날 노선 운영 공통비 상한 = 직접비 x 1.5 (9~12월: 다른 노선 최대 약 1.04)
+
+
+def cap_ops(alloc: list[dict], cap: float = OPS_CAP) -> list[dict]:
+    """[P8-a-11] 같은 날·같은 노선 운영 공통비가 배송 직접비 x cap을 넘으면 넘는 부분을 예외 비용 ops_over로 옮김.
+    배송이 거의 없는 날 월급제 운행 외 시간이 몇 건에 몰려 고객사 단가가 튀는 것 방지.
+    줄 합계(물류비) 불변 · 저장값(fact_cost_stop) 그대로 — 분석 계산에서만. 직접비 0이면 그대로."""
+    by: dict = {}
+    for i, r in enumerate(alloc):
+        by.setdefault((r["work_date"], _key(r.get("manager_key"))), []).append(i)
+    out = list(alloc)
+    extra: list[dict] = []
+    for idx in by.values():
+        d = sum(_i(alloc[i].get("cost_total")) for i in idx if alloc[i]["row_kind"] == "stop")
+        ops = [i for i in idx if alloc[i]["row_kind"] != "stop" and group_of(alloc[i].get("extra_kind")) == "ops"
+               and _i(alloc[i].get("cost_total")) > 0]
+        s = sum(_i(alloc[i].get("cost_total")) for i in ops)
+        limit = int(d * cap)
+        if d <= 0 or s <= limit:
+            continue
+        keep = split_int(limit, [_i(alloc[i].get("cost_total")) for i in ops])
+        first = True
+        for i, k in zip(ops, keep):
+            r = alloc[i]
+            over = _i(r.get("cost_total")) - k
+            out[i] = {**r, "cost_total": k}
+            if over:
+                extra.append({**r, "extra_kind": "ops_over", "cost_total": over, "n": 1 if first else 0,
+                              "extra_ms": 0, "drive_ms": 0, "entry_ms": 0, "dist_m": 0, "entry_m": 0,
+                              "fuel": 0, "charge": 0})
+                first = False
+    return out + extra
 
 
 def common_shares(alloc: list[dict]) -> tuple[list[dict], dict]:
