@@ -22,7 +22,7 @@ function DayList({ p }: { p: Place }) {
       {p.shared > 0 && (
         <p className="small">
           함께 간 배송의 직접비 합 {won(groupSum)} (공유 상대 포함, 통합 전 원래 금액) 중 이 고객사 몫 <b>{won(p.direct)}</b>
-          {" "}· 환산 {p.equiv.toFixed(1)}건 → 배송 단가 {p.unit_direct == null ? "-" : won(p.unit_direct)} (공유 상대와 같은 단가)
+          {" "}· 환산 {p.equiv.toFixed(3)}건 → 배송 단가 {p.unit_direct == null ? "-" : won(p.unit_direct)} (공유 상대와 같은 단가)
         </p>
       )}
       <DataTable columns={[{ label: "날짜" }, { label: "식사" }, { label: "노선" }, { label: "통합 1건 구성" },
@@ -82,7 +82,7 @@ export default function PlaceTree({ r, region = false }: { r: RankRow; region?: 
       </div>
       <p className="small muted">주소 줄 = 통합 1건 단위(같은 날·노선·식사에 같은 도로명 주소). 그 아래 ├ 줄 = 묶인 층별 배송지와 원래 건수·직접비.{region ? "" : " 주소 줄을 누르면 날짜별 통합 건을 봅니다."} 맨 아래 합계 줄 = 순위 행 (두 단가 = 순위의 두 기준 탭 값).</p>
       {!region && un !== r.stops && (
-        <p className="small">단가 환산 건수 {un.toFixed(1)}건: 공유 주소 배송은 식수 비중만큼만 이 고객사 건수로 셉니다 (단가 = 비용 ÷ 환산 건수). 표의 배송 건은 실제로 간 횟수입니다.</p>
+        <p className="small">단가 환산 건수 {un.toFixed(3)}건: 공유 주소 배송은 식수 비중만큼만 이 고객사 건수로 셉니다 (단가 = 비용 ÷ 환산 건수). 표의 배송 건은 실제로 간 횟수입니다.</p>
       )}
       {!region && r.adj ? (
         <p className="small">공유 주소 조정 {won(r.adj)}: 공유 상대와 식수 비중으로 다시 나눈 차액 (직접비 + 운영 공통비 몫). 아래 '배송 건별 산출'(층별 1줄)에는 들어 있지 않습니다.</p>
@@ -105,7 +105,7 @@ export default function PlaceTree({ r, region = false }: { r: RankRow; region?: 
                 <td>{region ? "" : isOpen ? "▾ " : "▸ "}{p.street}<PlaceTag p={p} /></td>
                 <td className="small">{p.how ?? "단일 배송지"}</td>
                 <td className="num">{num(p.days)}</td>
-                <td className="num">{num(p.visits)}{!region && p.equiv !== p.visits ? <div className="pt-raw">환산 {p.equiv.toFixed(1)}</div> : null}</td>
+                <td className="num">{num(p.visits)}{!region && p.equiv !== p.visits ? <div className="pt-raw">환산 {p.equiv.toFixed(3)}</div> : null}</td>
                 <td className="num">{num(p.raw)}</td>
                 <td className="num">{num(meals(p))}</td>
                 <td className="num">{num(p.net_revenue)}</td>
@@ -133,7 +133,7 @@ export default function PlaceTree({ r, region = false }: { r: RankRow; region?: 
         })}
         <tr className="sum">
           <td>합계 (= 순위 행)</td>
-          <td className="small">{!region && un !== r.stops ? `단가 분모 = 환산 ${un.toFixed(1)}건` : `단가 분모 = ${num(r.stops)}건`}</td>
+          <td className="small">{!region && un !== r.stops ? `단가 = 비용 ÷ 환산 ${un.toFixed(3)}건 (화면 소수 3자리, 계산 동일)` : `단가 분모 = ${num(r.stops)}건`}</td>
           <td />
           <td className="num">{num(r.stops)}</td>
           <td className="num">{num(raw)}</td>
