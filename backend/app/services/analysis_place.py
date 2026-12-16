@@ -233,8 +233,8 @@ def _place_out(p: dict, rev: int, names: dict, own=None) -> dict:
     days = sorted(p["day_rows"], key=lambda d: (d["date"], d["meal"] or ""))
     return {"place": p["place"], "street": p["street"], "visits": p["visits"], "equiv": eq, "raw": p["raw"],
             "merged": p["merged"], "shared": p["shared"], "days": len(p["days"]), "net_revenue": rev,
-            "direct": p["direct"], "ops": p["ops"], "unit_direct": round(p["direct"] / eq) if eq else None,
-            "unit_full": round((p["direct"] + p["ops"]) / eq) if eq else None, "how": how,
+            "direct": p["direct"], "ops": p["ops"], "unit_direct": round(p["direct"] / p["visits"]) if p["visits"] else None,
+            "unit_full": round((p["direct"] + p["ops"]) / p["visits"]) if p["visits"] else None, "how": how,
             "members": [{"name": m["name"], "account": _acc_name(names, m["acc"]), "own": m["acc"] == own,
                          "n": m["n"], "meals": m["meals"], "direct": m["direct"]} for m in mem],
             "partners": partners, "day_rows": days[:DAY_LIMIT], "day_total": len(days)}
@@ -261,7 +261,7 @@ def _fit_ops(ps: list[dict], total: int) -> None:
     if diff:
         big = max(ps, key=lambda p: (p["direct"], p["street"]))
         big["ops"] += diff
-        e = big["equiv"]
+        e = big["visits"]   # [P8-a-12] 단가 분모 = 실제 방문 횟수
         big["unit_full"] = round((big["direct"] + big["ops"]) / e) if e else None
 
 
@@ -297,11 +297,12 @@ def apply_rows(dim: str, rows: list[dict], groups, ratio_of: dict, revenue, name
     names = names_of({m["acc"] for pl in pls.values() for m in pl["members"].values()} | {k for (k, _) in pls})
     for r in rows:
         a = av.get(r["key"])
-        r.update(raw_stops=r["stops"], unit_n=r["stops"], merged=0, shared=0, adj=0, places=[])
+        r.update(raw_stops=r["stops"], unit_n=r["stops"], equiv_n=r["stops"], merged=0, shared=0, adj=0, places=[])
         if not a:
             continue
         r["stops"] = a["visits"]
-        r["unit_n"] = round(a["equiv"], 3)   # [P8-a-10c] 반올림은 화면 표시에서만
+        r["equiv_n"] = round(a["equiv"], 3)   # [P8-a-12] 중복 없는 방문 수 (합계 줄 분모)
+        r["unit_n"] = a["visits"]   # [P8-a-12] 단가 분모 = 실제 방문 횟수 (비용만 식수 비중) ·   # [P8-a-10c] 반올림은 화면 표시에서만
         r["merged"], r["shared"] = a["merged"], a["shared"]
         r["direct"] += a["d_direct"]
         r["ops"] += a["d_ops"]

@@ -49,8 +49,9 @@ def test_apply_rows_account_manager_card():
             {"key": 11, "name": "B", "stops": 2, "direct": 6000, "ops": 3000, "exc": 0, "net_revenue": 30000}]
     ap.apply_rows("account", rows, g, {}, ({}, {}), lambda ks: {10: "A", 11: "B"})
     x, y = rows
-    assert (x["stops"], x["raw_stops"], x["unit_n"], x["direct"], x["unit_total"]) == (1, 2, 0.5, 3000, 10000)
-    assert (y["stops"], y["unit_n"], y["unit_total"]) == (2, 1.5, 6667)
+    assert (x["stops"], x["raw_stops"], x["unit_n"], x["direct"], x["unit_total"]) == (1, 2, 1, 3000, 5000)
+    assert x["equiv_n"] == 0.5
+    assert (y["stops"], y["unit_n"], y["equiv_n"], y["unit_total"]) == (2, 2, 1.5, 5000)
     assert x["direct"] + y["direct"] == 10000 and x["adj"] + y["adj"] == 0
     p = x["places"][0]
     assert p["how"].startswith("공유 주소: A (이 고객사) 50.0%") and "B" in p["how"]
@@ -72,4 +73,4 @@ def test_place_units_match_row_p8a10c():
         assert sum(p["ops"] for p in r["places"]) == r["ops"]
     x = rows[0]
     p = x["places"][0]
-    assert (p["unit_direct"], p["unit_full"]) == (x["unit_direct"], x["unit_total"]) == (6000, 10000)
+    assert (p["unit_direct"], p["unit_full"]) == (x["unit_direct"], x["unit_total"]) == (3000, 5000)

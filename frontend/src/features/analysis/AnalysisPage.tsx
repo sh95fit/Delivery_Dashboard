@@ -52,7 +52,7 @@ function addDays(iso: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/* [P8-a-10] 단가 분모 = 통합 배송 건(공유 주소는 식수 비중 환산). 표의 배송 건 = 실제로 간 횟수 */
+/* [P8-a-10 · 12] 단가 분모 = 실제 방문 횟수(통합 배송 건). 공유 주소는 비용만 식수 비중 · 합계 줄은 equiv_n(중복 없는 방문 수) */
 const unitN = (r: Row) => r.unit_n ?? r.stops;
 
 function costOf(r: Row, b: Basis): number {
@@ -76,7 +76,7 @@ function sumRows(rows: RankRow[]): Row {
     net_revenue: a.net_revenue + r.net_revenue, stops: a.stops + r.stops, direct: a.direct + r.direct, ops: a.ops + r.ops,
     exc: a.exc + r.exc, dist_m: a.dist_m + r.dist_m, drive_ms: a.drive_ms + r.drive_ms, fuel: a.fuel + r.fuel,
     charge: a.charge + r.charge,
-    unit_n: a.unit_n + unitN(r), raw_stops: a.raw_stops + (r.raw_stops ?? r.stops),
+    unit_n: a.unit_n + ((r as RankRow & { equiv_n?: number }).equiv_n ?? unitN(r)), raw_stops: a.raw_stops + (r.raw_stops ?? r.stops),
   }), { net_revenue: 0, stops: 0, direct: 0, ops: 0, exc: 0, dist_m: 0, drive_ms: 0, fuel: 0, charge: 0, unit_n: 0, raw_stops: 0 });
   return { net_revenue: s.net_revenue, stops: s.stops, direct: s.direct, ops: s.ops, exc: s.exc, fuel: s.fuel, charge: s.charge, unit_n: Math.round(s.unit_n * 1000) / 1000, raw_stops: s.raw_stops,
     dist_km: Math.round(s.dist_m / 100) / 10, drive_min: Math.round(s.drive_ms / 60000) };
@@ -88,7 +88,7 @@ function Cells({ r, exc, basis, sort }: { r: Row; exc: boolean; basis: Basis; so
   return (
     <>
       <td className={k("net_revenue")}>{num(r.net_revenue)}</td>
-      <td className={k("stops")}>{num(r.stops)}{r.shared ? <span className="pt-tag pt-tag-share" title={`다른 고객사와 같은 주소 ${num(r.shared)}건: 단가는 식수 비중 환산 건수로 계산`}>공유</span> : null}{r.merged ? <span className="pt-tag pt-tag-merge" title={`같은 주소 묶음 ${num(r.merged)}건`}>통합</span> : null}{r.raw_stops != null && r.raw_stops !== r.stops ? <div className="pt-raw">통합 전 {num(r.raw_stops)}</div> : null}</td>
+      <td className={k("stops")}>{num(r.stops)}{r.shared ? <span className="pt-tag pt-tag-share" title={`다른 고객사와 같은 주소 ${num(r.shared)}건: 비용은 식수 비중으로 나눈 이 고객사 몫 · 단가는 실제 방문 횟수로 나눔`}>공유</span> : null}{r.merged ? <span className="pt-tag pt-tag-merge" title={`같은 주소 묶음 ${num(r.merged)}건`}>통합</span> : null}{r.raw_stops != null && r.raw_stops !== r.stops ? <div className="pt-raw">통합 전 {num(r.raw_stops)}</div> : null}</td>
       <td className={k("dist_km")}>{r.dist_km.toFixed(1)}</td>
       <td className="num">{hours(r.drive_min)}</td>
       <td className={k("oil")}>{num(r.fuel - r.charge)}</td>
@@ -168,7 +168,7 @@ function RankPanel({ title, desc, nameLabel, rows, exc, modes, detail, check }: 
         </div>
       }
     >
-      <p className="small basis-note">현재 기준: <b>{L.cost}</b> = {L.desc} · <b>{L.unit}</b> = {L.cost} ÷ 배송 건(같은 주소 통합 · 공유 주소는 식수 비중 환산) · 비용률·공헌이익도 이 기준. 회색 열은 이 기준에 들어가지 않는 참고값 · <span className="col-sort-tag">노란 열</span> = 정렬 기준.</p>
+      <p className="small basis-note">현재 기준: <b>{L.cost}</b> = {L.desc} · <b>{L.unit}</b> = {L.cost} ÷ 배송 건(같은 주소 통합 = 실제 방문 횟수 · 공유 주소는 비용만 식수 비중으로 나눔) · 비용률·공헌이익도 이 기준. 회색 열은 이 기준에 들어가지 않는 참고값 · <span className="col-sort-tag">노란 열</span> = 정렬 기준.</p>
       {rows.length === 0 ? <p className="muted">이 기간에 데이터가 없습니다.</p> : (
         <>
           <DataTable columns={cols}>
