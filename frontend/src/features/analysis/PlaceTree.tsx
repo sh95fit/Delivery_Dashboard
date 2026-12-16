@@ -15,6 +15,19 @@ function PlaceTag({ p }: { p: Place }) {
   return null;
 }
 
+/* [P8-a-16] 권역 상세: 주소 줄에 고객사·배송지명 (주소만으로는 식별 어려움) */
+function whoOf(p: Place): string {
+  const ms = p.members;
+  if (!ms.length) return "";
+  const accs = [...new Set(ms.map((m) => m.account).filter(Boolean))];
+  if (ms.length === 1) {
+    const m = ms[0];
+    return !m.account || m.name.includes(m.account) ? m.name : `${m.account} · ${m.name}`;
+  }
+  if (accs.length === 1) return `${accs[0]} (배송지 ${ms.length}곳)`;
+  return accs.slice(0, 3).join(" · ") + (accs.length > 3 ? ` 외 ${accs.length - 3}곳` : "");
+}
+
 function DayList({ p }: { p: Place }) {
   const groupSum = p.members.reduce((a, m) => a + m.direct, 0);
   return (
@@ -90,7 +103,7 @@ export default function PlaceTree({ r, region = false }: { r: RankRow; region?: 
       {!region && r.adj ? (
         <p className="small">공유 주소 조정 {won(r.adj)}: 공유 상대와 식수 비중으로 다시 나눈 차액 (직접비 + 운영 공통비 몫). 아래 '배송 건별 산출'(층별 1줄)에는 들어 있지 않습니다.</p>
       ) : null}
-      <DataTable columns={[{ label: "배송지 (도로명 주소) / 층별 배송지" }, { label: "묶인 방식" }, { label: "일수", num: true },
+      <DataTable columns={[{ label: region ? "고객사·배송지 / 도로명 주소" : "배송지 (도로명 주소) / 층별 배송지" }, { label: "묶인 방식" }, { label: "일수", num: true },
         { label: "배송 건", num: true }, { label: "통합 전", num: true }, { label: "식수", num: true },
         { label: "순매출", num: true }, { label: "직접비", num: true }, { label: "운영 공통비", num: true },
         { label: "배송 단가 (직접비)", num: true }, { label: "정상 단가 (공통비 포함)", num: true }]}>
@@ -105,7 +118,9 @@ export default function PlaceTree({ r, region = false }: { r: RankRow; region?: 
             <Fragment key={p.place}>
               <tr className={region ? undefined : isOpen ? "click open" : "click"}
                 onClick={region ? undefined : () => setOpen(isOpen ? null : p.place)}>
-                <td>{region ? "" : isOpen ? "▾ " : "▸ "}{p.street}<PlaceTag p={p} /></td>
+                <td>{region ? (
+                  <><b>{whoOf(p) || p.street}</b><PlaceTag p={p} />{whoOf(p) ? <div className="pt-raw">{p.street}</div> : null}</>
+                ) : <>{isOpen ? "▾ " : "▸ "}{p.street}<PlaceTag p={p} /></>}</td>
                 <td className="small">{p.how ?? "단일 배송지"}</td>
                 <td className="num">{num(p.days)}</td>
                 <td className="num">{num(p.visits)}{!region && p.equiv !== p.visits ? <div className="pt-raw">몫 {(p.equiv / p.visits * 100).toFixed(1)}%</div> : null}</td>
