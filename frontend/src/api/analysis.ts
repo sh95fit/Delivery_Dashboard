@@ -12,7 +12,7 @@ export interface AnalysisMeta {
 export interface AnalysisCards {
   net_revenue: number; cost: number; cost_rate: number | null; contribution: number;
   direct: number; ops: number; exc: number; direct_rate: number | null; contribution_direct: number;
-  stops: number; meals: number; unit_total: number | null; unit_normal: number | null; unit_direct: number | null;
+  stops: number; stops_raw?: number; meals: number; unit_total: number | null; unit_normal: number | null; unit_direct: number | null;
   cost_per_meal: number | null; internal_cost: number; internal_n: number;
   dist_km: number; drive_min: number; fuel: number; charge: number; oil: number; cost_per_km: number | null;
   no_meal: number | null; ops_unalloc: number; alloc_gap: number | null;
@@ -32,6 +32,20 @@ export interface RankRow {
   kinds: Kind[]; cost: number; contribution: number; cost_rate: number | null;
   contribution_direct: number; cost_rate_direct: number | null;
   unit_total: number | null; unit_direct: number | null; dist_km: number; drive_min: number;
+  // [P8-a-10] stops = 실제로 간 횟수(통합) · raw_stops = 통합 전 · unit_n = 단가 분모(공유 주소 식수 비중 환산)
+  raw_stops?: number; unit_n?: number; merged?: number; shared?: number; adj?: number; places?: Place[];
+}
+/* [P8-a-10] 배송지 트리 — 도로명 주소 묶음 → 층별 배송지(members) · 날짜별 통합 건(day_rows) */
+export interface PlaceMember { name: string; account: string; own: boolean; n: number; meals: number; direct: number }
+export interface PlacePartner { account: string; own: boolean; pct: number }
+export interface PlaceDay {
+  date: string; meal: string | null; manager: string | null; names: string[]; n: number;
+  group_direct: number; direct: number; share: number | null;
+}
+export interface Place {
+  place: string; street: string; visits: number; equiv: number; raw: number; merged: number; shared: number;
+  days: number; net_revenue: number; direct: number; unit_direct: number | null; how: string | null;
+  members: PlaceMember[]; partners: PlacePartner[]; day_rows: PlaceDay[]; day_total: number;
 }
 export interface Breakdown { meta: AnalysisMeta; dim: Dim; rows: RankRow[] }
 

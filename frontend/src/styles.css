@@ -974,3 +974,12 @@ tr.wl-dirty td { background: #fffbeb; }
 /* ---------- [P8-a-8] 추가 소요 강조 (10분 이상 / 30분 초과) ---------- */
 .tbl td.over-mid { color: var(--warn); font-weight: 600; }
 .tbl td.over-hi { color: var(--danger, #dc2626); font-weight: 700; }
+
+/* [P8-a-10] 배송지 트리 · 통합/공유 표시 */
+.pt-tag { display: inline-flex; margin-left: 6px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line); font-size: var(--fs-xs); vertical-align: middle; white-space: nowrap; }
+.pt-tag-merge { background: var(--ok-soft); color: var(--ok); border-color: #bbf7d0; }
+.pt-tag-share { background: var(--warn-soft); color: var(--warn); border-color: #fde68a; }
+.pt-tag-other { background: var(--caution-soft); color: var(--caution); border-color: #fed7aa; }
+.pt-raw { font-size: var(--fs-xs); color: var(--muted); }
+tr.pt-sub td { background: var(--line-soft); font-size: var(--fs-sm); }
+tr.pt-sub td:first-child { padding-left: 28px; color: var(--muted); }

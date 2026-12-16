@@ -5,9 +5,16 @@
 """
 from __future__ import annotations
 
+import logging
+import time
 from datetime import date, datetime, timedelta
 
+from sqlalchemy import bindparam, text
+
+from app.database import get_engine
+
 from app.services import analysis_calc as ac
+from app.services import analysis_place as ap
 from app.services import business_days as bdays
 from app.services import calendar_service, dash_db
 from app.services import sales_calc as calc
@@ -46,6 +53,58 @@ LEFT JOIN (SELECT work_date, manager_key,
 WHERE c.work_date BETWEEN :a AND :b
 GROUP BY c.work_date, c.manager_key, c.row_kind, c.extra_kind, c.meal, c.is_internal, s.sido, s.gu
 """
+# [P8-a-10] 통합 배송 건 — 배송 건 줄 + 배송지(fact_stop_day) · 도로명 주소(운영 DB addresses)
+SQL_PLACE = """
+SELECT c.work_date, c.manager_key, c.meal, c.stop_key, c.account_id, c.is_internal, c.cost_total,
+       ('cancelled' = ANY(c.flags)) AS cancelled, s.address_id, s.address_name, s.manager_name,
+       s.lat, s.lng, s.meals, s.sido, s.gu
+FROM fact_cost_stop c
+LEFT JOIN fact_stop_day s ON s.work_date = c.work_date AND s.stop_key = c.stop_key
+WHERE c.row_kind = 'stop' AND c.work_date BETWEEN :a AND :b
+"""
+SQL_STREETS = "SELECT id, street_address FROM addresses WHERE id IN :ids"
+STREET_TTL = 600
+logger = logging.getLogger("analysis")
+_street_cache: dict = {}
+
+
+def _streets(ids: list[int]) -> dict:
+    now = time.time()
+    need = [i for i in ids if i not in _street_cache or now - _street_cache[i][1] > STREET_TTL]
+    if need:
+        try:
+            with get_engine().connect() as conn:
+                for j in range(0, len(need), 500):
+                    chunk = need[j:j + 500]
+                    got = {int(r["id"]): r["street_address"] for r in conn.execute(
+                        text(SQL_STREETS).bindparams(bindparam("ids", expanding=True)), {"ids": chunk}).mappings()}
+                    for a in chunk:
+                        _street_cache[a] = (got.get(a), now)
+        except Exception:  # noqa: BLE001 - 주소를 못 읽으면 좌표로 묶음
+            logger.exception("배송지 도로명 주소 조회 실패")
+    return {i: _street_cache[i][0] for i in ids if i in _street_cache}
+
+
+def _places(x: dict, meal: str):
+    if "pl" not in x:
+        rows = dash_db.rows(SQL_PLACE, {"a": x["a"], "b": x["b"]})
+        ids = sorted({int(r["address_id"]) for r in rows if r.get("address_id") is not None}
+                     | {int(s["address_id"]) for s in x["stops"] if s.get("address_id") is not None})
+        st = _streets(ids)
+        ap.annotate(rows, st)
+        x["pl"] = (ap.groups_of(rows, meal), ap.ops_ratio(x["alloc"], x["shares"]), ap.place_revenue(x["stops"], st))
+    return x["pl"]
+
+
+def _cards_merged(cards: dict, x: dict, meal: str) -> dict:
+    try:
+        return ap.card_stops(cards, _places(x, meal)[0])
+    except Exception:  # noqa: BLE001
+        logger.exception("통합 배송 건 계산 실패 (카드)")
+        x["notes"].append("통합 배송 건 계산 실패 — 배송 건은 통합 전 기준")
+        return cards
+
+
 SQL_MONTHS = ("SELECT month, alloc_version, alloc_saved_at FROM fact_cost_month "
               "WHERE month BETWEEN :a AND :b ORDER BY month")
 
@@ -86,7 +145,7 @@ def overview(frm: date, to: date, meal: str = "all") -> dict:
     ovr = calendar_service.overrides(a, b)   # [P8-a-7] 영업 유형별 = 식사 탭과 무관하게 전체 기준
     special = ac.special_table(dates, x["cur"]["stops"], ac.cost_by_day(x["cost_day"], x["alloc"], "all"),
                                lambda d: ac.day_kind(d, ovr.get(d), bdays.holiday_name(d)))
-    return {"meta": _meta(x, meal), "cards": ac.cards(rev, day_total, cs, meal), "kinds": cs["kinds"], "special": special,
+    return {"meta": _meta(x, meal), "cards": _cards_merged(ac.cards(rev, day_total, cs, meal), x, meal), "kinds": cs["kinds"], "special": special,
             "series": ac.series(dates, rev_by_day, ac.cost_by_day(x["cost_day"], x["alloc"], meal, x["shares"]),
                                 is_open)}
 
@@ -107,6 +166,13 @@ def breakdown(frm: date, to: date, dim: str, meal: str = "all") -> dict:
         names = ss._account_names(r["key"] for r in rows if r["key"] != ac.NO_KEY)
         for r in rows:
             r["name"] = "고객사 미연결" if r["key"] == ac.NO_KEY else names.get(r["key"], f"고객사 {r['key']}")
+    try:
+        groups, ratio_of, revenue = _places(x, meal)
+        ap.apply_rows(dim, rows, groups, ratio_of, revenue,
+                      lambda ks: ss._account_names(k for k in ks if k != ac.NO_KEY))
+    except Exception:  # noqa: BLE001
+        logger.exception("통합 배송 건 계산 실패 (%s)", dim)
+        x["notes"].append("통합 배송 건 계산 실패 — 배송 건은 통합 전 기준")
     return {"meta": _meta(x, meal), "dim": dim, "rows": rows}
 
 
