@@ -145,7 +145,7 @@ def overview(frm: date, to: date, meal: str = "all") -> dict:
     ovr = calendar_service.overrides(a, b)   # [P8-a-7] 영업 유형별 = 식사 탭과 무관하게 전체 기준
     special = ac.special_table(dates, x["cur"]["stops"], ac.cost_by_day(x["cost_day"], x["alloc"], "all"),
                                lambda d: ac.day_kind(d, ovr.get(d), bdays.holiday_name(d)))
-    return {"meta": _meta(x, meal), "cards": _cards_merged(ac.cards(rev, day_total, cs, meal), x, meal), "kinds": cs["kinds"], "special": special,
+    return {"meta": _meta(x, meal), "cards": _cards_merged(ac.use_live_meals(ac.cards(rev, day_total, cs, meal), x["stops"]), x, meal), "kinds": cs["kinds"], "special": special,
             "series": ac.series(dates, rev_by_day, ac.cost_by_day(x["cost_day"], x["alloc"], meal, x["shares"]),
                                 is_open)}
 

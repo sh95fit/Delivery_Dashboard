@@ -14,6 +14,7 @@ import { daysIncl, errText } from "@/lib/form";
 import { monthRange, num, todayKst, won } from "@/lib/format";
 import AccountDetail from "./AccountDetail";
 import PlaceTree from "./PlaceTree";
+import TrendPanel from "./TrendChart";
 import TermsPanel, { ANALYSIS_FROM_LABEL, KIND_INFO } from "./terms";
 
 /* [P8-a-2 · P8-a-4] 매출·비용 분석 — /analysis/overview·breakdown. 용어 = terms.tsx */
@@ -101,7 +102,7 @@ function Cells({ r, exc, basis, sort }: { r: Row; exc: boolean; basis: Basis; so
       <td className={k("cost_rate")}>{pct(metric(r, "cost_rate", basis))}</td>
       <td className={k("contribution")}>{signed(metric(r, "contribution", basis) ?? 0)}</td>
       <td className={k("unit", "num col-key")}><b>{numOr(metric(r, "unit", basis))}</b></td>
-      <td className={k("per_meal")}>{numOr(metric(r, "per_meal", basis))}</td>
+      <td className={k("per_meal")} title={r.meals ? `${BASIS[basis].cost} ${num(costOf(r, basis))} ÷ 식수 ${num(r.meals)}식 (취소 제외)` : "식수 없음"}>{numOr(metric(r, "per_meal", basis))}</td>
     </>
   );
 }
@@ -178,7 +179,7 @@ function RankPanel({ title, desc, nameLabel, rows, exc, modes, detail, check }: 
             {shown.map((r) => (
               <Fragment key={r.key}>
                 <tr className={open === r.key ? "click open" : "click"} onClick={() => setOpen(open === r.key ? null : r.key)}>
-                  <td>{open === r.key ? "▾ " : "▸ "}{r.name ?? "-"}</td>
+                  <td>{open === r.key ? "▾ " : "▸ "}{r.name ?? "-"}{r.stops > 0 && r.stops < 3 ? <span className="pt-tag" title="방문 3회 미만: 단가·1식당 단가가 크게 튈 수 있음">표본 적음</span> : null}{r.cost === 0 && (r.meals ?? 0) > 0 ? <span className="pt-tag" title="식수는 있는데 비용 0원 (예: 인건비가 반영되지 않은 직원식 담당) → 1식당 0원">비용 0</span> : null}</td>
                   <Cells r={r} exc={exc} basis={basis} sort={sort} />
                 </tr>
                 {open === r.key && <tr className="detail-row"><td colSpan={cols.length}>{detail(r)}</td></tr>}
@@ -408,7 +409,7 @@ function Body({ d, meal }: { d: Data; meal: Meal }) {
       )}
       <h3 className="group-title">매출·이익{meal !== "all" ? ` (${mealLabel})` : ""}</h3>
       <section className="stat-grid stat-grid-wide">
-        <Card title="순매출" sub={<Lines items={[["배송 건", c.stops_raw ? `${num(c.stops)}건 (통합 전 ${num(c.stops_raw)})` : `${num(c.stops)}건`], ["식수", `${num(c.meals)}식`], ["기준", "부가세 제외 · 환불 차감"]]} />}>{won(c.net_revenue)}</Card>
+        <Card title="순매출" sub={<Lines items={[["배송 건", c.stops_raw ? `${num(c.stops)}건 (통합 전 ${num(c.stops_raw)})` : `${num(c.stops)}건`], ["식수", c.meals_cancelled ? `${num(c.meals)}식 (취소 ${num(c.meals_cancelled)}식 제외)` : `${num(c.meals)}식`], ["기준", "부가세 제외 · 환불 차감"]]} />}>{won(c.net_revenue)}</Card>
         <Card title="물류비" sub={<Lines items={[["배송 직접비", won(c.direct)], ["운영 공통비", won(c.ops)], ["예외 비용", won(c.exc)], ["배분 검산", gap]]} />}>{won(c.cost)}</Card>
         <Card title="물류비율" sub={<Lines items={[["전체", pct(c.cost_rate)], ["예외 제외", pct(rate(normal, c.net_revenue))], ["직접비만", pct(c.direct_rate)]]} />}>{pct(c.cost_rate)}</Card>
         <Card title="공헌이익" sub={<Lines items={[["전체 기준", won(c.contribution)], ["예외 제외 기준", won(c.net_revenue - normal)], ["직접비만 기준", won(c.contribution_direct)]]} />}>{won(c.contribution)}</Card>
@@ -448,6 +449,7 @@ function Body({ d, meal }: { d: Data; meal: Meal }) {
           return `검산: 권역 합계(공통비 포함) ${won(g)} ${g === a ? "= 고객사 합계 (일치)" : `· 고객사 합계 ${won(a)}와 ${won(g - a)} 차이 (원 단위 나머지 배분)`}`;
         }}
       />
+      <TrendPanel series={d.ov.series} />
       <SpecialPanel sp={d.ov.special} />
       <DayPanels series={d.ov.series} />
     </>

@@ -243,6 +243,15 @@ def cards(rev: dict, day_total: int, cs: dict, meal: str) -> dict:
     }
 
 
+def use_live_meals(cd: dict, stops: list[dict]) -> dict:
+    """[P8-a-15] 카드 식수·1식당 물류비 = 취소 제외 (순위 1식당 단가와 같은 기준). meals_cancelled = 뺀 식수."""
+    live = sum(_i(s.get("meals")) for s in stops if not s.get("cancelled"))
+    cd["meals_cancelled"] = max(0, _i(cd.get("meals")) - live)
+    cd["meals"] = live
+    cd["cost_per_meal"] = round(cd["cost"] / live) if live else None
+    return cd
+
+
 def cost_by_day(cost_day: list[dict], alloc: list[dict], meal: str, shares=None) -> dict:
     out: dict = {}
     if meal == "all":
