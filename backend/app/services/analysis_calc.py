@@ -275,7 +275,7 @@ def series(dates: list, rev_by_day: dict, cost_by: dict, is_open) -> list[dict]:
 
 def _rrow(acc: dict, k: int, name) -> dict:
     return acc.setdefault(k, {"key": k, "name": name, "net_revenue": 0, "stops": 0, "direct": 0, "ops": 0,
-                              "exc": 0, "internal_cost": 0, "dist_m": 0, "drive_ms": 0, "fuel": 0, "charge": 0, "kinds": {}})
+                              "exc": 0, "internal_cost": 0, "meals": 0, "dist_m": 0, "drive_ms": 0, "fuel": 0, "charge": 0, "kinds": {}})
 
 
 def _add_move(r: dict, x: dict) -> None:
@@ -307,7 +307,10 @@ def rank_managers(stops: list[dict], alloc: list[dict], meal: str, names: dict, 
     nm = lambda k: names.get(k) or ("계정 미지정" if k == NO_KEY else f"계정 {k}")  # noqa: E731
     for s in stops:
         k = _key(s.get("manager_id"))
-        _rrow(acc, k, nm(k))["net_revenue"] += _i(s.get("net_revenue"))
+        r0 = _rrow(acc, k, nm(k))
+        r0["net_revenue"] += _i(s.get("net_revenue"))
+        if not s.get("cancelled"):   # [P8-a-13] 1식당 단가 분모 = 식수 (취소 제외)
+            r0["meals"] += _i(s.get("meals"))
     for x, sh in zip(alloc, shares):
         if not _meal_ok(x.get("meal"), meal):
             continue
@@ -343,7 +346,10 @@ def rank_accounts(stops: list[dict], alloc: list[dict], meal: str, shares=None, 
     acc: dict = {}
     for s in stops:
         if not s.get("is_internal"):
-            _rrow(acc, key(s), None)["net_revenue"] += _i(s.get("net_revenue"))
+            r0 = _rrow(acc, key(s), None)
+            r0["net_revenue"] += _i(s.get("net_revenue"))
+            if not s.get("cancelled"):   # [P8-a-13] 1식당 단가 분모
+                r0["meals"] += _i(s.get("meals"))
     for x, sh in zip(alloc, shares):
         if x["row_kind"] != "stop" or x.get("is_internal") or not _meal_ok(x.get("meal"), meal):
             continue

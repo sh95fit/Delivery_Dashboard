@@ -55,11 +55,12 @@ export default function TermsPanel({ from }: { from: string }) {
             <tr><td><b>운영 공통비</b></td><td>정상 운영 비용이지만 특정 배송 건에 귀속할 수 없음 (아래 4번)</td><td>'공통비 포함' 기준에서 그날 그 노선 배송 건에 직접비 비중대로 나눔</td></tr>
             <tr><td><b>예외 비용</b></td><td>평소 운영과 다른 특이 케이스 (아래 5번). 단가에 넣으면 왜곡됨</td><td>나누지 않음 (노선 순위·전체 합계에만)</td></tr>
           </DataTable>
-          <h3>2. 단가 3종</h3>
+          <h3>2. 단가</h3>
           <DataTable columns={[{ label: "단가" }, { label: "산식" }, { label: "용도" }]}>
             <tr><td><b>총 단가</b></td><td>(직접비 + 운영 공통비 + 예외 비용) ÷ 배송 건</td><td>실제 손익 판단</td></tr>
             <tr><td><b>정상 단가</b></td><td>(직접비 + 운영 공통비) ÷ 배송 건</td><td>특이 케이스를 뺀 평소 수준</td></tr>
             <tr><td><b>배송 단가</b></td><td>직접비 ÷ 배송 건</td><td>배송지·고객사끼리 효율 비교</td></tr>
+            <tr><td><b>1식당 단가</b></td><td>기준 비용 ÷ 식수 (취소 제외)</td><td>식수 규모가 다른 노선·고객사·권역 비교. 순위 표의 1식당 단가 열 (기준 탭에 따라 비용이 바뀜)</td></tr>
           </DataTable>
           <h3>3. 배송 직접비 구성 (배송 건마다)</h3>
           <DataTable columns={[{ label: "시간" }, { label: "측정 구간" }]}>

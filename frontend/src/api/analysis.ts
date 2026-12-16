@@ -32,8 +32,9 @@ export interface RankRow {
   kinds: Kind[]; cost: number; contribution: number; cost_rate: number | null;
   contribution_direct: number; cost_rate_direct: number | null;
   unit_total: number | null; unit_direct: number | null; dist_km: number; drive_min: number;
-  // [P8-a-10] stops = 실제로 간 횟수(통합) · raw_stops = 통합 전 · unit_n = 단가 분모(공유 주소 식수 비중 환산)
-  raw_stops?: number; unit_n?: number; merged?: number; shared?: number; adj?: number; places?: Place[];
+  // [P8-a-10 · 12 · 13] stops = 실제로 간 횟수(통합) · raw_stops = 통합 전 · unit_n = 단가 분모(실제 방문 횟수)
+  // equiv_n = 공유 주소 중복 없는 방문 수(합계 줄) · meals = 식수(취소 제외, 1식당 단가 분모)
+  raw_stops?: number; unit_n?: number; equiv_n?: number; meals?: number; merged?: number; shared?: number; adj?: number; places?: Place[];
 }
 /* [P8-a-10] 배송지 트리 — 도로명 주소 묶음 → 층별 배송지(members) · 날짜별 통합 건(day_rows) */
 export interface PlaceMember { name: string; account: string; own: boolean; n: number; meals: number; direct: number }
