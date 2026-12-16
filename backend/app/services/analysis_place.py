@@ -89,7 +89,7 @@ def ops_ratio(alloc: list[dict], shares: list[dict]) -> dict:
 
 def _new_place(r0: dict) -> dict:
     return {"place": r0["place"], "street": r0["street"], "visits": 0, "equiv": 0.0, "raw": 0, "merged": 0,
-            "shared": 0, "days": set(), "direct": 0, "members": {}, "partners": {}, "day_rows": []}
+            "shared": 0, "days": set(), "direct": 0, "ops": 0, "members": {}, "partners": {}, "day_rows": []}
 
 
 def _add_members(pl: dict, live: list[dict]) -> None:
@@ -125,11 +125,13 @@ def account_view(groups, ratio_of: dict) -> tuple[dict, dict]:
         newd = [parts[k]["direct"] for k in keys]
         dops = [0] * len(keys)
         r0 = live[0]
+        rt = ratio_of.get((_iso(r0["work_date"]), _key(r0.get("manager_key")), r0.get("meal")), 0.0)
+        est = [round(parts[k]["direct"] * rt) for k in keys]   # [P8-a-10c] 운영 공통비 몫 = 직접비 × 그날 노선·식사 비율
+        newo = list(est)
         if shared:
-            rt = ratio_of.get((_iso(r0["work_date"]), _key(r0.get("manager_key")), r0.get("meal")), 0.0)
-            est = [round(parts[k]["direct"] * rt) for k in keys]
             newd = split_int(gdirect, w)
-            dops = [a - b for a, b in zip(split_int(sum(est), w), est)]
+            newo = split_int(sum(est), w)
+            dops = [a - b for a, b in zip(newo, est)]
         day = _iso(r0["work_date"])
         names = [r.get("address_name") or "-" for r in live]
         for i, k in enumerate(keys):
@@ -149,6 +151,7 @@ def account_view(groups, ratio_of: dict) -> tuple[dict, dict]:
             pl["shared"] += int(shared)
             pl["days"].add(day)
             pl["direct"] += newd[i]
+            pl["ops"] += newo[i]
             _add_members(pl, live)
             if shared:
                 for j, kk in enumerate(keys):
@@ -159,7 +162,7 @@ def account_view(groups, ratio_of: dict) -> tuple[dict, dict]:
     return acc, places
 
 
-def region_places(groups) -> dict:
+def region_places(groups, ratio_of=None) -> dict:
     out: dict = {}
     for g in groups:
         live = [r for r in g if not r.get("is_internal")]
@@ -174,6 +177,8 @@ def region_places(groups) -> dict:
         pl["shared"] += int(len({_key(r.get("account_id")) for r in live}) > 1)
         pl["days"].add(_iso(r0["work_date"]))
         pl["direct"] += sum(int(r.get("cost_total") or 0) for r in live)
+        rt = (ratio_of or {}).get((_iso(r0["work_date"]), _key(r0.get("manager_key")), r0.get("meal")), 0.0)
+        pl["ops"] += sum(round(int(r.get("cost_total") or 0) * rt) for r in live)
         _add_members(pl, live)
     return out
 
@@ -210,7 +215,7 @@ def refresh(r: dict) -> dict:
 
 
 def _place_out(p: dict, rev: int, names: dict, own=None) -> dict:
-    eq = p["equiv"]
+    eq = round(p["equiv"], 3)
     mem = sorted(p["members"].values(), key=lambda m: (m["acc"] != own, -m["n"], m["name"]))
     ptot = sum(p["partners"].values())
     partners = [{"account": _acc_name(names, k), "own": k == own, "pct": round(v / ptot * 100, 1)}
@@ -226,9 +231,10 @@ def _place_out(p: dict, rev: int, names: dict, own=None) -> dict:
     else:
         how = None
     days = sorted(p["day_rows"], key=lambda d: (d["date"], d["meal"] or ""))
-    return {"place": p["place"], "street": p["street"], "visits": p["visits"], "equiv": round(eq, 1), "raw": p["raw"],
+    return {"place": p["place"], "street": p["street"], "visits": p["visits"], "equiv": eq, "raw": p["raw"],
             "merged": p["merged"], "shared": p["shared"], "days": len(p["days"]), "net_revenue": rev,
-            "direct": p["direct"], "unit_direct": round(p["direct"] / eq) if eq else None, "how": how,
+            "direct": p["direct"], "ops": p["ops"], "unit_direct": round(p["direct"] / eq) if eq else None,
+            "unit_full": round((p["direct"] + p["ops"]) / eq) if eq else None, "how": how,
             "members": [{"name": m["name"], "account": _acc_name(names, m["acc"]), "own": m["acc"] == own,
                          "n": m["n"], "meals": m["meals"], "direct": m["direct"]} for m in mem],
             "partners": partners, "day_rows": days[:DAY_LIMIT], "day_total": len(days)}
@@ -245,6 +251,18 @@ def card_stops(cards: dict, groups) -> dict:
     cards.update(stops_raw=raw, stops=s, unit_total=round(cost / s) if s else None,
                  unit_normal=round((cost - exc) / s) if s else None, unit_direct=round(d / s) if s else None)
     return cards
+
+
+def _fit_ops(ps: list[dict], total: int) -> None:
+    """[P8-a-10c] 주소별 운영 공통비 합 = 순위 행 운영 공통비 (원 단위 나머지 → 직접비 큰 주소)."""
+    if not ps:
+        return
+    diff = int(total) - sum(p["ops"] for p in ps)
+    if diff:
+        big = max(ps, key=lambda p: (p["direct"], p["street"]))
+        big["ops"] += diff
+        e = big["equiv"]
+        big["unit_full"] = round((big["direct"] + big["ops"]) / e) if e else None
 
 
 def _reduce_row(r: dict, red: int, mer: int) -> None:
@@ -264,12 +282,13 @@ def apply_rows(dim: str, rows: list[dict], groups, ratio_of: dict, revenue, name
         return rows
     if dim == "region":
         red, mer = reduction(groups, region_label, internal=False)
-        rp = region_places(groups)
+        rp = region_places(groups, ratio_of)
         names = names_of({m["acc"] for d in rp.values() for p in d.values() for m in p["members"].values()})
         for r in rows:
             _reduce_row(r, red.get(r["name"], 0), mer.get(r["name"], 0))
             ps = [_place_out(p, by_place_rev.get(p["place"], 0), names) for p in rp.get(r["name"], {}).values()]
             r["places"] = sorted(ps, key=lambda p: (-p["net_revenue"], p["street"]))
+            _fit_ops(r["places"], r["ops"])
         return rows
     av, pls = account_view(groups, ratio_of)
     per: dict = {}
@@ -282,12 +301,13 @@ def apply_rows(dim: str, rows: list[dict], groups, ratio_of: dict, revenue, name
         if not a:
             continue
         r["stops"] = a["visits"]
-        r["unit_n"] = round(a["equiv"], 1)
+        r["unit_n"] = round(a["equiv"], 3)   # [P8-a-10c] 반올림은 화면 표시에서만
         r["merged"], r["shared"] = a["merged"], a["shared"]
         r["direct"] += a["d_direct"]
         r["ops"] += a["d_ops"]
         r["adj"] = a["d_direct"] + a["d_ops"]
         ps = [_place_out(p, by_acc_rev.get((r["key"], p["place"]), 0), names, own=r["key"]) for p in per.get(r["key"], [])]
         r["places"] = sorted(ps, key=lambda p: (-p["net_revenue"], p["street"]))
+        _fit_ops(r["places"], r["ops"])
         refresh(r)
     return rows

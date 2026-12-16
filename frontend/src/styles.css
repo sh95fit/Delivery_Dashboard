@@ -983,3 +983,5 @@ tr.wl-dirty td { background: #fffbeb; }
 .pt-raw { font-size: var(--fs-xs); color: var(--muted); }
 tr.pt-sub td { background: var(--line-soft); font-size: var(--fs-sm); }
 tr.pt-sub td:first-child { padding-left: 28px; color: var(--muted); }
+.pt-ref { color: var(--faint); }
+tr.pt-adj td { color: var(--warn); }

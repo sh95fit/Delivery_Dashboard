@@ -60,3 +60,16 @@ def test_apply_rows_account_manager_card():
     assert (m[0]["stops"], m[0]["raw_stops"], m[0]["merged"], m[0]["unit_total"]) == (2, 4, 3, 5000)
     c = ap.card_stops({"stops": 4, "cost": 12000, "exc": 1000, "direct": 10000}, g)
     assert (c["stops"], c["stops_raw"], c["unit_total"], c["unit_normal"], c["unit_direct"]) == (2, 4, 6000, 5500, 5000)
+
+
+def test_place_units_match_row_p8a10c():
+    g = _groups()
+    rows = [{"key": 10, "name": "A", "stops": 2, "direct": 4000, "ops": 2000, "exc": 0, "net_revenue": 20000},
+            {"key": 11, "name": "B", "stops": 2, "direct": 6000, "ops": 3000, "exc": 0, "net_revenue": 30000}]
+    ap.apply_rows("account", rows, g, {}, ({}, {}), lambda ks: {10: "A", 11: "B"})
+    for r in rows:
+        assert sum(p["direct"] for p in r["places"]) == r["direct"]
+        assert sum(p["ops"] for p in r["places"]) == r["ops"]
+    x = rows[0]
+    p = x["places"][0]
+    assert (p["unit_direct"], p["unit_full"]) == (x["unit_direct"], x["unit_total"]) == (6000, 10000)

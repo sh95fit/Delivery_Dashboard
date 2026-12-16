@@ -44,7 +44,8 @@ export interface PlaceDay {
 }
 export interface Place {
   place: string; street: string; visits: number; equiv: number; raw: number; merged: number; shared: number;
-  days: number; net_revenue: number; direct: number; unit_direct: number | null; how: string | null;
+  days: number; net_revenue: number; direct: number; ops: number; unit_direct: number | null; unit_full: number | null;
+  how: string | null;
   members: PlaceMember[]; partners: PlacePartner[]; day_rows: PlaceDay[]; day_total: number;
 }
 export interface Breakdown { meta: AnalysisMeta; dim: Dim; rows: RankRow[] }

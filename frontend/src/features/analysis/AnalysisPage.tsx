@@ -78,7 +78,7 @@ function sumRows(rows: RankRow[]): Row {
     charge: a.charge + r.charge,
     unit_n: a.unit_n + unitN(r), raw_stops: a.raw_stops + (r.raw_stops ?? r.stops),
   }), { net_revenue: 0, stops: 0, direct: 0, ops: 0, exc: 0, dist_m: 0, drive_ms: 0, fuel: 0, charge: 0, unit_n: 0, raw_stops: 0 });
-  return { net_revenue: s.net_revenue, stops: s.stops, direct: s.direct, ops: s.ops, exc: s.exc, fuel: s.fuel, charge: s.charge, unit_n: Math.round(s.unit_n * 10) / 10, raw_stops: s.raw_stops,
+  return { net_revenue: s.net_revenue, stops: s.stops, direct: s.direct, ops: s.ops, exc: s.exc, fuel: s.fuel, charge: s.charge, unit_n: Math.round(s.unit_n * 1000) / 1000, raw_stops: s.raw_stops,
     dist_km: Math.round(s.dist_m / 100) / 10, drive_min: Math.round(s.drive_ms / 60000) };
 }
 
@@ -110,7 +110,7 @@ function MgrDetail({ r }: { r: RankRow }) {
   const list = (g: "ops" | "exc") => r.kinds.filter((k) => k.group === g).map((k) => `${k.label} ${won(k.cost)}`).join(" · ");
   return (
     <div className="calc-box">
-      <div className="calc-title">{r.name} 산출 내역 (배송 {num(r.stops)}건{r.raw_stops != null && r.raw_stops !== r.stops ? ` · 통합 전 ${num(r.raw_stops)}건` : ""}{un !== r.stops ? ` · 단가 환산 ${un}건` : ""})</div>
+      <div className="calc-title">{r.name} 산출 내역 (배송 {num(r.stops)}건{r.raw_stops != null && r.raw_stops !== r.stops ? ` · 통합 전 ${num(r.raw_stops)}건` : ""}{un !== r.stops ? ` · 단가 환산 ${(Math.round(un * 10) / 10).toFixed(1)}건` : ""})</div>
       <table className="calc-tbl"><tbody>
         <tr><th>총 단가</th><td>(직접비 {won(r.direct)} + 운영 공통비 {won(r.ops)} + 예외 비용 {won(r.exc)}) ÷ {num(un)}건</td><td className="num"><b>{u(r.cost)}</b></td></tr>
         <tr><th>정상 단가</th><td>(직접비 + 운영 공통비) {won(r.direct + r.ops)} ÷ {num(un)}건</td><td className="num"><b>{u(r.direct + r.ops)}</b></td></tr>
