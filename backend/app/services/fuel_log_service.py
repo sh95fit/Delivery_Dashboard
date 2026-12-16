@@ -18,7 +18,7 @@ from app.services import dash_db
 from app.services.assign_service import Assign
 from app.services.calendar_service import open_checker
 from app.services.fuel_calc import add_basis, finish_basis, ref_price
-from app.services.fuel_log_calc import allocate_month, amounts, days_between, log_cost, month_bounds
+from app.services.fuel_log_calc import allocate_month, amounts, day_weights, days_between, log_cost, month_bounds
 from app.services.logistics_calc import split_even
 from app.services.manager_service import today
 from app.services.route_fuel_calc import overrun
@@ -192,7 +192,8 @@ def month_summary(month: str) -> dict:
                   "fuel_efficiency": float(eff[vid]) if eff.get(vid) is not None else None}
             for vid, x in by_v.items()}    
     by_m: dict = {}    
-    alloc = allocate_month({vid: x["cost"] for vid, x in by_v.items()}, open_days, f, t)
+    alloc = allocate_month({vid: x["cost"] for vid, x in by_v.items()}, open_days, f, t,
+                           vehicle_day_weights(f, t, asg))   # [P8-0b-4] 거리 비중
     for d, per_vid in alloc.items():
         users = asg.users(d)
         for vid, amt in per_vid.items():
@@ -248,6 +249,29 @@ def release_month(month: str, reason: str, email: str) -> None:
         raise ValueError("마감되지 않은 달입니다")
 
 
+# ---------- [P8-0b-4] 차량별 날짜 가중치 (유류비 배분) ----------
+SQL_ROUTE_M = """SELECT route_date, manager_id, SUM(distance_m) AS m FROM route_legs
+    WHERE route_date BETWEEN :f AND :t GROUP BY route_date, manager_id"""
+
+
+def vehicle_day_weights(f: date, t: date, asg: Assign) -> dict[int, dict[date, int]]:
+    """그날 그 차를 배정받은 계정들의 경로 거리 합 (month_summary 초과 주행과 같은 차량 판정)."""
+    dist: dict[int, dict[date, int]] = {}
+    for r in dash_db.rows(SQL_ROUTE_M, {"f": f, "t": t}):
+        if r.get("manager_id") is None:
+            continue
+        vid = asg.vehicle(r["route_date"], int(r["manager_id"]))
+        if vid:
+            dd = dist.setdefault(vid, {})
+            dd[r["route_date"]] = dd.get(r["route_date"], 0) + int(r["m"] or 0)
+    used: dict[int, list[date]] = {}
+    for d in days_between(f, t):
+        for vid, us in (asg.users(d) or {}).items():
+            if vid and us:
+                used.setdefault(vid, []).append(d)
+    return day_weights(dist, used)
+
+
 # ---------- 물류비용 ----------
 def fuel_by_day(frm: date, to: date, is_open, deductible: set[int]
                 ) -> tuple[dict[date, dict[int, int]], set[tuple[int, int]]]:
@@ -268,7 +292,8 @@ def fuel_by_day(frm: date, to: date, is_open, deductible: set[int]
     for (y, m), by_vid in per_month.items():
         mf, mt = month_bounds(f"{y}-{m:02d}")
         opened = [x for x in days_between(mf, mt) if is_open(x)]
-        for d, per in allocate_month(by_vid, opened, mf, mt).items():
+        weights = vehicle_day_weights(mf, mt, Assign(mf, mt))   # [P8-0b-4] 거리 비중 (경로 없는 차량 = 영업일 균등)
+        for d, per in allocate_month(by_vid, opened, mf, mt, weights).items():
             if frm <= d <= to:
                 out[d] = per
     return out, closed

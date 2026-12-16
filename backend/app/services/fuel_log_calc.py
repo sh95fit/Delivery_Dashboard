@@ -3,6 +3,7 @@
 - 공급가액·부가세를 비우면 합계 ÷ 1.1 (원 단위 반올림, 144,000 → 130,909 + 13,091)
 - 비용 = 부가세 공제 차량은 공급가액, 불공제 차량은 합계
 - 그달 차량별 금액을 그달 영업일로 나눔 (나머지 원은 앞 날짜부터). 영업일이 없으면 달력 일수
+- [P8-0b-4] weights(차량별 날짜 가중치 = 경로 거리)가 있는 차량은 거리 비중으로 나눔 (차량 월 합계 불변)
 """
 from __future__ import annotations
 
@@ -55,15 +56,50 @@ def log_cost(row: dict, deductible: bool) -> int:
     return int(row["supply_amount"]) if deductible else int(row["total_amount"])
 
 
+def split_weighted(amount: int, weights: dict[date, int]) -> dict[date, int]:
+    """[P8-0b-4] 금액을 날짜별 가중치 비중으로 (정수, 큰 나머지 순 1원씩 → 합계 = amount)."""
+    amount = int(amount or 0)
+    w = {d: int(v) for d, v in (weights or {}).items() if v and int(v) > 0}
+    tot = sum(w.values())
+    if amount <= 0 or tot <= 0:
+        return {}
+    days = sorted(w)
+    out = {d: amount * w[d] // tot for d in days}
+    rem = amount - sum(out.values())
+    for d in sorted(days, key=lambda d: (-(amount * w[d] % tot), d))[:rem]:
+        out[d] += 1
+    return out
+
+
+def day_weights(dist: dict[int, dict[date, int]], used: dict[int, list[date]]) -> dict[int, dict[date, int]]:
+    """[P8-0b-4] 차량별 날짜 가중치 = 그날 경로 거리(m). 운행했는데 경로 없는 날 = 그 차 그달 기록일 중앙값.
+    경로 기록이 하나도 없는 차량 = 빈 dict (→ allocate_month가 영업일 균등으로)."""
+    out: dict[int, dict[date, int]] = {}
+    for vid in set(dist) | set(used):
+        rec = {d: int(m) for d, m in (dist.get(vid) or {}).items() if m and int(m) > 0}
+        w = dict(rec)
+        if rec:
+            vals = sorted(rec.values())
+            med = vals[len(vals) // 2]
+            for d in used.get(vid, ()):
+                w.setdefault(d, med)
+        out[vid] = w
+    return out
+
+
 def allocate_month(amount_by_vehicle: dict[int, int], open_days: list[date],
-                   first: date, last: date) -> dict[date, dict[int, int]]:
-    """차량별 한 달 금액 → {날짜: {차량: 금액}}. 차량마다 합계가 그대로 유지됨."""
+                   first: date, last: date, weights: dict[int, dict[date, int]] | None = None
+                   ) -> dict[date, dict[int, int]]:
+    """차량별 한 달 금액 → {날짜: {차량: 금액}}. 차량마다 합계가 그대로 유지됨.
+    [P8-0b-4] weights에 가중치가 있는 차량 = 거리 비중, 없는 차량 = 영업일 균등 (기존과 같음)."""
     days = sorted(open_days) or days_between(first, last)
     out: dict[date, dict[int, int]] = {}
     for vid, amt in amount_by_vehicle.items():
         if not amt:
             continue
-        for d, v in split_over(int(amt), days).items():
+        w = (weights or {}).get(vid)
+        parts = split_weighted(int(amt), w) if w else split_over(int(amt), days)
+        for d, v in parts.items():
             if v:
                 day = out.setdefault(d, {})
                 day[vid] = day.get(vid, 0) + v
