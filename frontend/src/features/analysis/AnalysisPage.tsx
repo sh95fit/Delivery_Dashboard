@@ -414,6 +414,7 @@ function Body({ d, meal }: { d: Data; meal: Meal }) {
         <Card title="물류비율" sub={<Lines items={[["전체", pct(c.cost_rate)], ["예외 제외", pct(rate(normal, c.net_revenue))], ["직접비만", pct(c.direct_rate)]]} />}>{pct(c.cost_rate)}</Card>
         <Card title="공헌이익" sub={<Lines items={[["전체 기준", won(c.contribution)], ["예외 제외 기준", won(c.net_revenue - normal)], ["직접비만 기준", won(c.contribution_direct)]]} />}>{won(c.contribution)}</Card>
       </section>
+      <TrendPanel series={d.ov.series} net={c.net_revenue} cost={c.cost} />
       <h3 className="group-title">단가·운행</h3>
       <section className="stat-grid stat-grid-wide">
         <Card title="배송 건당 단가" sub={<Lines items={[["총 단가 (전체)", wonOr(c.unit_total)], ["정상 단가 (예외 제외)", wonOr(c.unit_normal)], ["배송 단가 (직접비만)", wonOr(c.unit_direct)], ["1식당 물류비", wonOr(c.cost_per_meal)]]} />}>{wonOr(c.unit_total)}</Card>
@@ -449,7 +450,6 @@ function Body({ d, meal }: { d: Data; meal: Meal }) {
           return `검산: 권역 합계(공통비 포함) ${won(g)} ${g === a ? "= 고객사 합계 (일치)" : `· 고객사 합계 ${won(a)}와 ${won(g - a)} 차이 (원 단위 나머지 배분)`}`;
         }}
       />
-      <TrendPanel series={d.ov.series} />
       <SpecialPanel sp={d.ov.special} />
       <DayPanels series={d.ov.series} />
     </>
