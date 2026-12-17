@@ -22,8 +22,26 @@ def test_day_weights_fill_median_for_unrecorded_day():
     assert w[7][D(4)] == 200 and w[7][D(2)] == 300
 
 
-def test_day_weights_no_route_vehicle_empty():
-    assert c.day_weights({}, {7: [D(1)]})[7] == {}
+def test_day_weights_no_route_vehicle_operated_days_even():
+    assert c.day_weights({}, {7: [D(1), D(3)]})[7] == {D(1): 1, D(3): 1}
+    assert c.day_weights({}, {7: []})[7] == {}
+
+
+def test_operated_saturday_only_running_vehicles():
+    sat = D(5)   # 2026-09-05 토 — 차량 10만 운행, 계정 3은 차량 없음(자차·미판정)
+    veh = {(D(4), 1): 10, (D(4), 2): 20, (sat, 1): 10}
+    by_day, nov = c.group_operated({(D(4), 1), (D(4), 2), (sat, 1), (sat, 3)}, lambda d, m: veh.get((d, m)))
+    assert by_day[sat] == {10: [1]} and nov == [(sat, 3)]
+    w = c.day_weights(*c.operated_dist(by_day, {(D(4), 1): 200, (sat, 1): 100}))
+    out = c.allocate_month({10: 900, 20: 600}, [D(4), sat], D(1), D(30), w)
+    assert out[sat] == {10: 300} and out[D(4)] == {10: 600, 20: 600}
+
+
+def test_operated_sunday_special_delivery_without_route():
+    sun = D(6)   # 2026-09-06 일 — 배송은 있는데 경로 없음 → 중앙값
+    by_day, _ = c.group_operated({(D(4), 1), (D(5), 1), (sun, 1)}, lambda d, m: 10)
+    w = c.day_weights(*c.operated_dist(by_day, {(D(4), 1): 100, (D(5), 1): 300}))
+    assert w[10] == {D(4): 100, D(5): 300, sun: 300}
 
 
 def test_allocate_month_weighted_and_fallback():

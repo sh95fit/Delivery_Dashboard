@@ -192,10 +192,12 @@ def month_summary(month: str) -> dict:
                   "fuel_efficiency": float(eff[vid]) if eff.get(vid) is not None else None}
             for vid, x in by_v.items()}    
     by_m: dict = {}    
+    from app.services.operating_days import Operated   # [P8-0b-5]
+    ops = Operated(f, t, asg)   # 실제 운행(경로·배송)한 날·계정
     alloc = allocate_month({vid: x["cost"] for vid, x in by_v.items()}, open_days, f, t,
-                           vehicle_day_weights(f, t, asg, open_days))   # [P8-0b-4] 거리 비중
+                           ops.weights())   # [P8-0b-5] 실제 운행일 거리 비중
     for d, per_vid in alloc.items():
-        users = asg.users(d)
+        users = ops.users(d)   # [P8-0b-5] 그날 그 차로 실제 운행한 계정만
         for vid, amt in per_vid.items():
             shares = split_even(amt, users[vid]) if users.get(vid) else {None: amt}
             for mid, share in shares.items():
@@ -254,24 +256,12 @@ SQL_ROUTE_M = """SELECT route_date, manager_id, SUM(distance_m) AS m FROM route_
     WHERE route_date BETWEEN :f AND :t GROUP BY route_date, manager_id"""
 
 
-def vehicle_day_weights(f: date, t: date, asg: Assign, open_days: list[date]) -> dict[int, dict[date, int]]:
-    """그날 그 차를 배정받은 계정들의 경로 거리 합 (month_summary 초과 주행과 같은 차량 판정).
-    [P8-0b-4b] 경로 없는 날 중앙값 채우기는 영업일만 — Assign은 휴무일에도 고정 계정을 넣으므로.
-    휴무일이라도 경로 기록이 있으면 그 거리는 그대로 반영."""
-    dist: dict[int, dict[date, int]] = {}
-    for r in dash_db.rows(SQL_ROUTE_M, {"f": f, "t": t}):
-        if r.get("manager_id") is None:
-            continue
-        vid = asg.vehicle(r["route_date"], int(r["manager_id"]))
-        if vid:
-            dd = dist.setdefault(vid, {})
-            dd[r["route_date"]] = dd.get(r["route_date"], 0) + int(r["m"] or 0)
-    used: dict[int, list[date]] = {}
-    for d in sorted(set(open_days)):
-        for vid, us in (asg.users(d) or {}).items():
-            if vid and us:
-                used.setdefault(vid, []).append(d)
-    return day_weights(dist, used)
+def vehicle_day_weights(f: date, t: date, asg: Assign, open_days: list[date] | None = None) -> dict[int, dict[date, int]]:
+    """[P8-0b-5] 차량별 날짜 가중치 = 그 차가 실제 운행한 날(경로 또는 배송)의 경로 거리.
+    운행했는데 경로 없는 날 = 그 차 그달 경로 있는 날 거리 중앙값 · 경로가 하나도 없는 차 = 운행일 균등.
+    달력(영업일·휴무일)은 보지 않음. open_days는 호출부 호환용(미사용)."""
+    from app.services.operating_days import Operated   # 함수 안 import = 순환 import 방지
+    return Operated(f, t, asg).weights()
 
 
 # ---------- 물류비용 ----------

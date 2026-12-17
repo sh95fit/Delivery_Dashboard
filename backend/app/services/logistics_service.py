@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta
 
 from app.services import calendar_service, dash_db
 from app.services.assign_service import Assign
+from app.services.operating_days import Operated
 from app.services.cost_calc import days_incl, effective_on
 from app.services.day_aggregate import KST
 from app.services.logistics_calc import labor_day, month_days, split_even, vat_split, vehicle_costs
@@ -213,7 +214,12 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
             WHERE deleted_at IS NULL AND expense_date BETWEEN :a AND :b""", p)
         deductible = {r["id"] for r in dash_db.rows("SELECT id FROM vehicles WHERE vat_deductible")}
         evs = {r["id"] for r in dash_db.rows("SELECT id FROM vehicles WHERE fuel_type = 'ev'")}   # [P8-a-6] 충전비 = fuel·fuel_est 중 전기차 몫 (참고 칸 fuel_ev)
-        asg = Assign(frm, to)   # [S3-P2h-1b] 날짜별 계정 → 인력 → 차량 (인센티브 담당 판정과 같은 결과)
+        asg = Assign(frm, to)
+        ops = Operated(frm, to, asg)   # [P8-0b-5] 차량비·유류비 = 그날 그 차로 실제 운행(경로·배송)한 계정만
+        if not ops.stops_ok:
+            add("warn", "운행일 판정: 운영 DB 배송 조회 실패 — 경로 기록만으로 판정 "
+                        "(경로 없는 배송일의 차량비·유류비가 같은 달 다른 운행일로 옮겨질 수 있음)")
+        # [S3-P2h-1b] 날짜별 계정 → 인력 → 차량 (인센티브 담당 판정과 같은 결과)
         vcost = vehicle_costs(periods, expenses, deductible, is_open, frm, to)
         loose = 0
         loose_by: dict[int, dict[date, int]] = {}   # [S3-P2l] 차량 → {일자: 계정 없는 금액}
@@ -222,7 +228,7 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
             day_cost = vcost.get(d)
             if not day_cost:
                 continue
-            users = asg.users(d)
+            users = ops.users(d)
             for vid, amt in day_cost.items():
                 if not users.get(vid):
                     hold.setdefault((vid, d.year, d.month, "vehicle"), []).append((d, amt))
@@ -238,7 +244,7 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
             key = "fuel" if (d.year, d.month) in fuel_closed else "fuel_est"
             if key == "fuel_est":
                 fuel_open.add((d.year, d.month))
-            users = asg.users(d)
+            users = ops.users(d)
             for vid, amt in per_vid.items():
                 if not users.get(vid):
                     hold.setdefault((vid, d.year, d.month, key), []).append((d, amt))
@@ -249,7 +255,7 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
                         cell(d, mid)["fuel_ev"] += share
         moved = 0
         for (vid, y, m, k), items in hold.items():
-            used = [(x, u) for x in days if (x.year, x.month) == (y, m) for u in (asg.users(x).get(vid) or [])]
+            used = [(x, u) for x in days if (x.year, x.month) == (y, m) for u in (ops.users(x).get(vid) or [])]
             if used:
                 for (x, u), share in split_even(sum(a for _, a in items), used).items():
                     cell(x, u)[k] += share
@@ -264,7 +270,7 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
                 loose += a
                 loose_by.setdefault(vid, {})[x] = loose_by.get(vid, {}).get(x, 0) + a
         if moved:
-            add("info", f"차량 비용 {moved:,}원은 차를 쓰지 않은 영업일에 해당하는 금액. 같은 달 그 차가 실제 운행한 날의 계정에 나눠 반영. 물류비 합계는 변경 X")                    
+            add("info", f"차량 비용 {moved:,}원은 그날 그 차로 운행(경로·배송)한 계정이 없는 날의 금액. 같은 달 그 차가 실제 운행한 날의 계정에 나눠 반영. 물류비 합계는 변경 X")                    
         if fuel_open:
             months = ", ".join(f"{y}-{m:02d}" for y, m in sorted(fuel_open))
             add("info", f"유류비 미마감 {months} — 지금까지 입력한 주유 기록으로 예상 계산 (월 마감 후 확정)", link_vehicles)

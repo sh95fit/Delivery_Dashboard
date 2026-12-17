@@ -73,7 +73,7 @@ def split_weighted(amount: int, weights: dict[date, int]) -> dict[date, int]:
 
 def day_weights(dist: dict[int, dict[date, int]], used: dict[int, list[date]]) -> dict[int, dict[date, int]]:
     """[P8-0b-4] 차량별 날짜 가중치 = 그날 경로 거리(m). 운행했는데 경로 없는 날 = 그 차 그달 기록일 중앙값.
-    경로 기록이 하나도 없는 차량 = 빈 dict (→ allocate_month가 영업일 균등으로)."""
+    [P8-0b-5] 경로 기록이 하나도 없는 차량 = 운행일 균등(가중치 1). 운행일도 없으면 빈 dict (→ 영업일 균등)."""
     out: dict[int, dict[date, int]] = {}
     for vid in set(dist) | set(used):
         rec = {d: int(m) for d, m in (dist.get(vid) or {}).items() if m and int(m) > 0}
@@ -83,8 +83,38 @@ def day_weights(dist: dict[int, dict[date, int]], used: dict[int, list[date]]) -
             med = vals[len(vals) // 2]
             for d in used.get(vid, ()):
                 w.setdefault(d, med)
+        else:
+            w = {d: 1 for d in used.get(vid, ())}   # [P8-0b-5]
         out[vid] = w
     return out
+
+
+def group_operated(active, vehicle_of) -> tuple[dict[date, dict[int, list[int]]], list[tuple[date, int]]]:
+    """[P8-0b-5] 운행 (날짜, 계정) 목록 → ({날짜: {차량: [계정, ...]}}, 차량을 못 찾은 (날짜, 계정)).
+    vehicle_of(날짜, 계정) → 차량 id 또는 None (자차·미판정)."""
+    by_day: dict[date, dict[int, list[int]]] = {}
+    nov: list[tuple[date, int]] = []
+    for d, mid in sorted(active):
+        vid = vehicle_of(d, mid)
+        if vid:
+            by_day.setdefault(d, {}).setdefault(int(vid), []).append(mid)
+        else:
+            nov.append((d, mid))
+    return by_day, nov
+
+
+def operated_dist(by_day: dict[date, dict[int, list[int]]], dist: dict[tuple[date, int], int]
+                  ) -> tuple[dict[int, dict[date, int]], dict[int, list[date]]]:
+    """[P8-0b-5] → (차량별 {날짜: 그 차로 운행한 계정들의 경로 거리 합}, 차량별 운행일) = day_weights 입력."""
+    d_out: dict[int, dict[date, int]] = {}
+    used: dict[int, list[date]] = {}
+    for d in sorted(by_day):
+        for vid, mids in by_day[d].items():
+            used.setdefault(vid, []).append(d)
+            m = sum(int(dist.get((d, x), 0)) for x in mids)
+            if m > 0:
+                d_out.setdefault(vid, {})[d] = m
+    return d_out, used
 
 
 def allocate_month(amount_by_vehicle: dict[int, int], open_days: list[date],
