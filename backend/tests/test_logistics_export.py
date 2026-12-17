@@ -37,5 +37,7 @@ def test_xlsx_bytes():
 def test_ref_columns_last():
     _, sheets = view_sheets(VIEW)
     labels = [c[0] for c in sheets[0]["columns"]]
-    assert labels[-4:] == ["주행거리(km, 참고)", "주행 시간(분, 참고)", "NCP 예상 유류비(참고)", "오피넷 기준 유류비(참고)"]
+    assert labels[-6:] == ["주행거리(km, 참고)", "주행 시간(분, 참고)", "NCP 예상 유류비(참고)", "오피넷 기준 유류비(참고)",
+                           "유류비 예상 추가(마감 전, 합계 미포함)", "유류비 추정(마감 후 추적 안 됨, 합계 미포함)"]
+    assert labels.index("물류비 합계") < labels.index("유류비 추정(마감 후 추적 안 됨, 합계 미포함)")   # [P8-0b-6] 합계 미포함 참고 칸
     assert "물류비 합계" in labels
