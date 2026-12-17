@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import PageLayout from "@/layouts/PageLayout";
 import Panel from "@/components/ui/Panel";
@@ -53,21 +53,32 @@ function Cells({ r }: { r: CostRow }) {
   );
 }
 
-/* [S3-P2e] 유류비 카드: 마감 전 = NCP 예상, 기간 전체 마감 = 확정 유류비, 일부 마감 = 확정 + 미마감 주유 기록 */
+/* [P8-0b-6] 추정 미포함 = 유류비 추정 칸을 0으로 하고 물류비·이익·비용률 다시 계산 (화면 전용, 저장값 그대로) */
+function strip<T extends CostRow>(r: T): T {
+  const p = r.fuel_proxy || 0;
+  if (!p) return r;
+  const cost = r.cost_total - p;
+  return { ...r, fuel_proxy: 0, cost_total: cost, profit: r.net_revenue - cost,
+    cost_ratio: r.net_revenue > 0 ? Math.round((cost * 1000) / r.net_revenue) / 10 : null };
+}
+function stripProxy(v: CostView): CostView {
+  return { ...v, accounts: v.accounts.map(strip), by_day: v.by_day.map(strip), totals: strip(v.totals) };
+}
+
+/* [S3-P2e · P8-0b-6] 유류비 카드 = 마감 + 미마감 기록 + 추정(기록 없는 회사 차량) */
 function fuelCard(view: CostView) {
   const t = view.totals;
-  const open = t.fuel_est > 0 || view.issues.some((i) => i.msg.includes("유류비 미마감"));
-  const ref = `NCP 예상 ${won(t.ncp_fuel)} · 오피넷 기준 ${won(t.calc_fuel)}`;
-  if (!open && t.fuel > 0) return { title: "확정 유류비", value: t.fuel, sub: `모두 마감 · 참고 ${ref}` };
-  if (t.fuel > 0) {
-    return { title: "유류비 (일부 확정)", value: t.fuel + t.fuel_est, sub: `확정 ${won(t.fuel)} · 미마감 주유 기록 ${won(t.fuel_est)} · 참고 ${ref}` };
-  }
-  return { title: "NCP 예상 유류비", value: t.ncp_fuel, sub: `마감 전 참고 · 지금까지 주유 기록 ${won(t.fuel_est)} · 오피넷 기준 ${won(t.calc_fuel)}` };
+  const px = t.fuel_proxy || 0;
+  const rec = t.fuel + t.fuel_est;
+  const parts = [t.fuel ? `마감 ${won(t.fuel)}` : "", t.fuel_est ? `미마감 기록 ${won(t.fuel_est)}` : "", px ? `추정 ${won(px)}` : ""]
+    .filter(Boolean).join(" · ");
+  const title = px ? (rec ? "유류비 (기록 + 추정)" : "유류비 (추정)") : t.fuel_est ? "유류비 (미마감 포함)" : "확정 유류비";
+  return { title, value: rec + px, sub: `${parts || "기록 없음"} · 참고 NCP ${won(t.ncp_fuel)} · 오피넷 ${won(t.calc_fuel)}` };
 }
 
 function Body({ view, showDays, onShowDays }: { view: CostView; showDays: boolean; onShowDays: (v: boolean) => void }) {
   const t = view.totals;
-  const est = t.labor_est + t.ot_expected + t.fuel_est;
+  const est = t.labor_est + t.ot_expected + t.fuel_est + (t.fuel_proxy || 0);
   const fc = fuelCard(view);
   return (
     <>
@@ -95,7 +106,7 @@ function Body({ view, showDays, onShowDays }: { view: CostView; showDays: boolea
 
       <Panel
         title="계정별"
-        desc="단위 원. 매출은 부가세 제외, 비용은 실제 부담액(부가세 공제 차량만 공급가액). 정규직 월급은 영업일(일요일·공휴일 제외)로 나눕니다. 유류비는 차량별 한 달 금액을 그 차가 실제 운행한 날(경로 또는 배송이 있는 날, 요일·공휴일 무관)의 주행거리 비중으로 나누고, 경로 기록이 없는 운행일은 그 차의 평소 하루 거리(중앙값)로 계산합니다. 차량 기간 비용은 영업일로 나눈 뒤 운행하지 않은 날의 몫을 같은 달 그 차의 운행일로 옮깁니다. 하루 금액은 그날 그 차로 실제 운행한 계정이 똑같이 나눕니다. '예상' 칸은 근무 기록이 없거나 유류비 마감 전인 금액입니다. 부가세 칸은 계약에 부가세 적용인 인력의 인건비+인센티브+특수 수당 × 10%로, 근무표 총지급액과 같은 기준입니다(연장 예상 제외). 맨 오른쪽 4칸(주행 km·주행 시간·NCP 예상 유류비·오피넷 기준)은 지도에 저장된 실제 경로 기준 참고값으로 물류비 합계에 넣지 않습니다. 주행 시간은 NAVER 예상 운전 시간(정차 시간 제외). NCP 예상 유류비는 차량 연비(없으면 NAVER 기본 14km/L), 오피넷 기준은 주행거리 ÷ 차량 연비 × 그날 오피넷 단가이며, 둘 다 연비를 넣거나 바꾸면 지난 날짜도 새 연비로 다시 계산됩니다."
+        desc="단위 원. 매출은 부가세 제외, 비용은 실제 부담액(부가세 공제 차량만 공급가액). 정규직 월급은 영업일(일요일·공휴일 제외)로 나눕니다. 유류비는 차량별 한 달 금액을 그 차가 실제 운행한 날(경로 또는 배송이 있는 날, 요일·공휴일 무관)의 주행거리 비중으로 나누고, 경로 기록이 없는 운행일은 그 차의 평소 하루 거리(중앙값)로 계산합니다. 차량 기간 비용은 영업일로 나눈 뒤 운행하지 않은 날의 몫을 같은 달 그 차의 운행일로 옮깁니다. 하루 금액은 그날 그 차로 실제 운행한 계정이 똑같이 나눕니다. '예상' 칸은 근무 기록이 없거나 유류비 마감 전인 금액입니다. '유류비 추정' 칸은 그달 주유 기록이 없는 회사 차량(전기차 회사 충전 시설 이용 등)의 실제 경로 거리 × NCP 유류비(전기차는 충전 단가) 추정값이며, 위 '유류비 추정 포함'을 끄면 물류비에서 빠집니다. 자차는 유류비가 인건비에 포함돼 추정하지 않습니다. 부가세 칸은 계약에 부가세 적용인 인력의 인건비+인센티브+특수 수당 × 10%로, 근무표 총지급액과 같은 기준입니다(연장 예상 제외). 맨 오른쪽 4칸(주행 km·주행 시간·NCP 예상 유류비·오피넷 기준)은 지도에 저장된 실제 경로 기준 참고값으로 물류비 합계에 넣지 않습니다. 주행 시간은 NAVER 예상 운전 시간(정차 시간 제외). NCP 예상 유류비는 차량 연비(없으면 NAVER 기본 14km/L), 오피넷 기준은 주행거리 ÷ 차량 연비 × 그날 오피넷 단가이며, 둘 다 연비를 넣거나 바꾸면 지난 날짜도 새 연비로 다시 계산됩니다."
       >
         {view.accounts.length === 0 ? (
           <p className="muted">이 기간에 매출·비용이 없습니다.</p>
@@ -103,7 +114,7 @@ function Body({ view, showDays, onShowDays }: { view: CostView; showDays: boolea
           <DataTable columns={[{ label: "계정" }, ...COLUMNS]}>
             {view.accounts.map((a) => (
               <tr key={a.manager_id ?? "none"}>
-                <td>{a.manager_name}</td>
+                <td>{a.manager_name}{a.fuel_tag && <> <Chip tone="neutral">{a.fuel_tag}</Chip></>}</td>
                 <Cells r={a} />
               </tr>
             ))}
@@ -171,6 +182,8 @@ export default function LogisticsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showDays, setShowDays] = useState(false);
+  const [withEst, setWithEst] = useState(true);   // [P8-0b-6] 유류비 추정 포함
+  const shown = useMemo(() => (view && !withEst ? stripProxy(view) : view), [view, withEst]);
 
   const [qf, qt] = mode === "month" ? monthRange(month) : range;
 
@@ -210,6 +223,10 @@ export default function LogisticsPage() {
         canView && (
           <div className="row-gap">
             <div className="seg">{segBtn("month", "월")}{segBtn("range", "기간")}</div>
+            <label className="check" title="주유 기록 없는 회사 차량(회사 충전 시설 등)의 추정 유류비">
+              <input type="checkbox" checked={withEst} onChange={(e) => setWithEst(e.target.checked)} />
+              유류비 추정 포함
+            </label>
             {mode === "month" ? (
               <input type="month" className="input input-sm" value={month}
                 onChange={(e) => e.target.value && setMonth(e.target.value)} />
@@ -232,7 +249,7 @@ export default function LogisticsPage() {
         <>
           {error && <div className="mt"><ErrorBox message={error} /></div>}
           {loading && <Spinner label="물류비 계산 중… (1년 조회는 처음 20초 정도 걸립니다)" />}
-          {!loading && view && <Body view={view} showDays={showDays} onShowDays={setShowDays} />}
+          {!loading && shown && <Body view={shown} showDays={showDays} onShowDays={setShowDays} />}
         </>
       )}
     </PageLayout>

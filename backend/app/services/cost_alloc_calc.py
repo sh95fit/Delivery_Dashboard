@@ -16,10 +16,10 @@ from app.services.cost_facts_calc import COST_KEYS, NO_MANAGER
 from app.services.route_return_calc import at_origin, new_block, point_key
 
 KST = timezone(timedelta(hours=9))
-VERSION = "p8-0b-2"
+VERSION = "p8-0b-6"   # [P8-0b-6] 유류비 추정 fuel_proxy = 거리 비중
 TIME_KEYS = ("labor", "labor_est", "ot_expected", "extras", "vat")
 VEH_KEYS = ("vehicle",)
-DIST_KEYS = ("fuel", "fuel_est")
+DIST_KEYS = ("fuel", "fuel_est", "fuel_proxy")
 COUNT_KEYS = ("incentive",)
 TIME_EXTRAS = ("prep", "wait", "return", "after_return", "long_gap", "off_route")
 VEH_EXTRAS = ("return", "long_gap")

@@ -20,7 +20,7 @@ const GROUPS: Group[] = [
   { key: "inc", label: "인센티브·수당", color: "#22c55e", keys: ["incentive", "extras"], est: [] },
   { key: "vat", label: "부가세", color: "#a78bfa", keys: ["vat"], est: [] },
   { key: "veh", label: "차량비", color: "#64748b", keys: ["vehicle"], est: [] },
-  { key: "fuel", label: "유류비", color: "#fb923c", keys: ["fuel", "fuel_est"], est: ["fuel_est"] },
+  { key: "fuel", label: "유류비", color: "#fb923c", keys: ["fuel", "fuel_est", "fuel_proxy"], est: ["fuel_est", "fuel_proxy"] },
 ];
 const RATE = "#b91c1c";
 const FADE = "66";   // 예상 = 같은 색 40% 불투명
@@ -120,13 +120,13 @@ export default function CostMixPanel({ view }: { view: CostView }) {
   const estSum = estOf(tot);
   const open = Math.max(view.open_days, 1);
   const km = t.route_km || 0;
-  const fuel = t.fuel + t.fuel_est;
+  const fuel = t.fuel + t.fuel_est + (t.fuel_proxy || 0);
   const futDays = view.by_day.filter((d) => d.date > today).length;
 
   return (
     <Panel
       title="물류비 구성"
-      desc="막대 = 물류비 (항목별 누적) · 옅은 색 = 예상 (근무 기록 없는 인건비·연장 예상·마감 전 유류비, 오늘 이후 날짜는 전부) · 빨간 선 = 비용률 = 물류비 ÷ 순매출 (오늘까지, 오른쪽 축) · 일별은 매출·비용 없는 휴무일 제외. 배송지당·1식당 비용은 매출·비용 분석 화면 카드에서 봅니다."
+      desc="막대 = 물류비 (항목별 누적) · 옅은 색 = 예상 (근무 기록 없는 인건비·연장 예상·마감 전 유류비·유류비 추정(기록 없는 회사 차량), 오늘 이후 날짜는 전부) · 빨간 선 = 비용률 = 물류비 ÷ 순매출 (오늘까지, 오른쪽 축) · 일별은 매출·비용 없는 휴무일 제외. 배송지당·1식당 비용은 매출·비용 분석 화면 카드에서 봅니다."
       right={(
         <div className="seg seg-r" role="group" aria-label="단위">
           {GRANS.map(([k, l]) => (

@@ -27,11 +27,11 @@ SQL_ALLOC = """
 SELECT c.work_date, c.manager_key, c.row_kind, c.extra_kind, c.account_id, c.meal, c.is_internal,
        COUNT(*) AS n, SUM(c.cost_total) AS cost_total, SUM(c.extra_ms) AS extra_ms,
        SUM(c.drive_ms) AS drive_ms, SUM(c.entry_ms) AS entry_ms, SUM(c.dist_m) AS dist_m, SUM(c.entry_m) AS entry_m,
-       SUM(c.fuel + c.fuel_est) AS fuel,
-       ROUND(SUM((c.fuel + c.fuel_est) * COALESCE(d.ev_ratio, 0)))::BIGINT AS charge
+       SUM(c.fuel + c.fuel_est + c.fuel_proxy) AS fuel,
+       ROUND(SUM((c.fuel + c.fuel_est + c.fuel_proxy) * COALESCE(d.ev_ratio, 0)))::BIGINT AS charge
 FROM fact_cost_stop c
 LEFT JOIN (SELECT work_date, manager_key,
-                  CASE WHEN fuel + fuel_est > 0 THEN fuel_ev::numeric / (fuel + fuel_est) ELSE 0 END AS ev_ratio
+                  CASE WHEN fuel + fuel_est + fuel_proxy > 0 THEN fuel_ev::numeric / (fuel + fuel_est + fuel_proxy) ELSE 0 END AS ev_ratio
            FROM fact_cost_day WHERE work_date BETWEEN :a AND :b) d
   ON d.work_date = c.work_date AND d.manager_key = c.manager_key
 WHERE c.work_date BETWEEN :a AND :b
@@ -42,12 +42,12 @@ SQL_ALLOC_REGION = """
 SELECT c.work_date, c.manager_key, c.row_kind, c.extra_kind, c.meal, c.is_internal, s.sido, s.gu,
        COUNT(*) AS n, SUM(c.cost_total) AS cost_total, SUM(c.extra_ms) AS extra_ms,
        SUM(c.drive_ms) AS drive_ms, SUM(c.entry_ms) AS entry_ms, SUM(c.dist_m) AS dist_m, SUM(c.entry_m) AS entry_m,
-       SUM(c.fuel + c.fuel_est) AS fuel,
-       ROUND(SUM((c.fuel + c.fuel_est) * COALESCE(d.ev_ratio, 0)))::BIGINT AS charge
+       SUM(c.fuel + c.fuel_est + c.fuel_proxy) AS fuel,
+       ROUND(SUM((c.fuel + c.fuel_est + c.fuel_proxy) * COALESCE(d.ev_ratio, 0)))::BIGINT AS charge
 FROM fact_cost_stop c
 LEFT JOIN fact_stop_day s ON c.row_kind = 'stop' AND s.work_date = c.work_date AND s.stop_key = c.stop_key
 LEFT JOIN (SELECT work_date, manager_key,
-                  CASE WHEN fuel + fuel_est > 0 THEN fuel_ev::numeric / (fuel + fuel_est) ELSE 0 END AS ev_ratio
+                  CASE WHEN fuel + fuel_est + fuel_proxy > 0 THEN fuel_ev::numeric / (fuel + fuel_est + fuel_proxy) ELSE 0 END AS ev_ratio
            FROM fact_cost_day WHERE work_date BETWEEN :a AND :b) d
   ON d.work_date = c.work_date AND d.manager_key = c.manager_key
 WHERE c.work_date BETWEEN :a AND :b
@@ -105,6 +105,7 @@ def _cards_merged(cards: dict, x: dict, meal: str) -> dict:
         return cards
 
 
+SQL_PROXY = "SELECT COALESCE(SUM(fuel_proxy), 0) AS p FROM fact_cost_day WHERE work_date BETWEEN :a AND :b"   # [P8-0b-6]
 SQL_MONTHS = ("SELECT month, alloc_version, alloc_saved_at FROM fact_cost_month "
               "WHERE month BETWEEN :a AND :b ORDER BY month")
 
@@ -117,6 +118,10 @@ def _load(frm: date, to: date, meal: str) -> dict:
     for m in dash_db.rows(SQL_MONTHS, {"a": a.replace(day=1), "b": b}):
         if m.get("alloc_saved_at") is None:
             notes.append(f"{m['month']:%Y-%m} 비용 배분 저장 전 — 배분 합계가 물류비와 다를 수 있음")
+    px = int((dash_db.rows(SQL_PROXY, {"a": a, "b": b}) or [{}])[0].get("p") or 0)   # [P8-0b-6]
+    if px:
+        notes.append(f"유류비 추정 {px:,}원 포함 — 그달 주유 기록 없는 회사 차량(전기차 회사 충전 시설 등)의 경로 거리 × NCP 유류비·충전 단가 "
+                     "(물류비 화면에서 추정 제외 비교 가능)")
     alloc = ac.cap_ops(dash_db.rows(SQL_ALLOC, {"a": a, "b": b}))
     shares, unalloc = ac.common_shares(alloc)
     return {"a": a, "b": b, "notes": notes, "cur": cur, "stops": calc.pick_meal(cur["stops"], meal),
@@ -181,7 +186,7 @@ SQL_ACC_STOPS = """
 SELECT c.work_date, c.manager_key, c.stop_key, c.meal, c.cluster_size, c.flags,
        c.drive_ms, c.dwell_ms, c.extra_ms, c.entry_ms, c.dist_m, c.entry_m,
        c.labor + c.labor_est + c.ot_expected + c.extras + c.vat AS time_cost,
-       c.vehicle AS veh_cost, c.fuel + c.fuel_est AS fuel_cost, c.incentive AS inc_cost, c.cost_total,
+       c.vehicle AS veh_cost, c.fuel + c.fuel_est + c.fuel_proxy AS fuel_cost, c.incentive AS inc_cost, c.cost_total,
        s.address_name, s.manager_name, s.meals, c.prev_stop_key, p.address_name AS prev_name
 FROM fact_cost_stop c
 LEFT JOIN fact_stop_day s ON s.work_date = c.work_date AND s.stop_key = c.stop_key
@@ -207,7 +212,7 @@ SELECT f.work_date, f.manager_key, SUM(f.cost_total) AS day_cost,
   SUM(f.vehicle) AS veh_cost,
   SUM(CASE WHEN f.row_kind = 'stop' THEN f.drive_ms + f.dwell_ms + f.extra_ms + f.entry_ms
            WHEN f.extra_kind IN ('return','long_gap') THEN f.extra_ms ELSE 0 END) AS veh_w,
-  SUM(f.fuel + f.fuel_est) AS fuel_cost,
+  SUM(f.fuel + f.fuel_est + f.fuel_proxy) AS fuel_cost,
   SUM(CASE WHEN f.row_kind = 'stop' THEN f.dist_m + f.entry_m
            WHEN f.extra_kind = 'return' THEN f.dist_m ELSE 0 END) AS dist_w,
   SUM(f.incentive) AS inc_cost,

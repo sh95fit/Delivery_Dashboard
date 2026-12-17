@@ -24,7 +24,7 @@ from app.services.route_fuel_service import route_fuel
 MAX_DAYS = 366   # 1년(윤년 포함). 느리면 줄인다
 logger = logging.getLogger("logistics")
 
-COST_KEYS = ("labor", "labor_est", "ot_expected", "incentive", "extras", "vat", "vehicle", "fuel", "fuel_est")
+COST_KEYS = ("labor", "labor_est", "ot_expected", "incentive", "extras", "vat", "vehicle", "fuel", "fuel_est", "fuel_proxy")
 REF_KEYS = ("ncp_fuel", "calc_fuel", "route_m", "route_ms", "cancel_loss", "fuel_ev")   # 참고 칸 — cost_total에 넣지 않음 (route_ms = 주행 시간, cancel_loss = S3-P2f 배송 취소로 받지 못한 매출, 순매출에서 이미 뺌)
 NO_ACCOUNT = "계정 미지정"
 
@@ -353,25 +353,61 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
     if run_off:
         add("warn", "휴무일 운행 " + ", ".join(f"{d.month}/{d.day}" for d in run_off) + " — 영업일 설정에서 그날을 '영업'으로 지정해야 "
                     "월급·차량 기간 비용이 그날에도 나뉨 (지정 전: 그날 월급 몫 0원 · 유류비는 운행 기준이라 이미 반영)")
+    # ---------- [P8-0b-6] 유류비 추정 — 그달 주유 기록 없는 회사 차량 (전기차 회사 충전 시설 등) ----------
+    # 추정 = 그 차로 운행한 (날짜, 계정)의 실제 경로 기준 NCP 유류비 (전기차 = 거리 ÷ 전비 × 충전 단가, 참고 칸 ncp_fuel과 같은 값)
+    # fuel_proxy 칸 = 물류비 합계 포함. 주유 기록이 있는 차량-달은 기존 계산 그대로. 자차 = 인건비 포함이라 추정 안 함(식별만)
     fueled = {(int(r["vehicle_id"]), int(r["y"]), int(r["m"])) for r in dash_db.rows(
         """SELECT DISTINCT vehicle_id, EXTRACT(YEAR FROM fuel_date) AS y, EXTRACT(MONTH FROM fuel_date) AS m
            FROM fuel_logs WHERE deleted_at IS NULL AND fuel_date BETWEEN :a AND :b""",
         {"a": frm.replace(day=1), "b": month_days(to)[-1]})}
-    no_fuel: dict[int, list[int]] = {}
+    vinfo = {int(r["id"]): r for r in dash_db.rows("SELECT id, plate_no, fuel_type FROM vehicles")}
+    px: dict[tuple[int, int, int], dict] = {}
     for d, per in ops.by_day.items():
-        if d > t:
+        if d > t or not (frm <= d <= to):
             continue
         for vid, mids in per.items():
-            if (int(vid), d.year, d.month) not in fueled:
-                gp = no_fuel.setdefault(int(vid), [0, 0])
-                gp[0] += 1
-                gp[1] += sum(int(ops.dist.get((d, x), 0)) for x in mids)
-    if no_fuel:
-        plates = {int(r["id"]): r["plate_no"] for r in dash_db.rows("SELECT id, plate_no FROM vehicles")}
-        for vid, (n, m) in sorted(no_fuel.items(), key=lambda kv: -kv[1][1]):
-            nm = plates.get(vid) or f"차량 {vid}"
-            add("warn", f"{nm}: {n}일 운행(경로 {m / 1000:,.0f}km)했는데 그달 주유 기록 없음 — 그 날짜 유류비 0원 "
-                        "(기록 누락이면 주유 기록 입력, 다른 차량 번호로 입력했으면 수정 후 다시 저장)", link_vehicles)
+            vid = int(vid)
+            if (vid, d.year, d.month) in fueled:
+                continue
+            g = px.setdefault((vid, d.year, d.month), {"days": 0, "m": 0, "amt": 0, "noroute": 0, "mids": set()})
+            g["days"] += 1
+            hit = False
+            for mid in mids:
+                mid = int(mid)
+                g["mids"].add(mid)
+                x = rf.get((d, mid))
+                if not x:
+                    continue
+                hit = True
+                amt = int(x["ncp"] or 0)
+                g["m"] += int(x["route_m"] or 0)
+                g["amt"] += amt
+                if amt:
+                    cell(d, mid)["fuel_proxy"] += amt
+                    if vid in evs:
+                        cell(d, mid)["fuel_ev"] += amt
+            if not hit:
+                g["noroute"] += 1
+    fuel_tag: dict[int | None, str] = {}
+    for (vid, y, mo), g in sorted(px.items(), key=lambda kv: (kv[0][1], kv[0][2], -kv[1]["amt"])):
+        v = vinfo.get(vid) or {}
+        nm = v.get("plate_no") or f"차량 {vid}"
+        ev = v.get("fuel_type") == "ev"
+        closed = (y, mo) in fuel_closed
+        if closed and ev:
+            kind, level, hint = "회사 충전 추정", "info", " — 마감됐는데 기록 없음 = 회사 충전 시설 이용으로 보고 추정"
+        elif closed:
+            kind, level, hint = "주유 기록 없음 추정", "warn", " — 기록 누락이면 주유 기록 입력 (입력하면 추정 대신 실제 금액)"
+        else:
+            kind, level, hint = "마감 전 추정", "info", " — 월 마감 전, 주유 기록이 들어오면 그 금액으로 바뀜"
+        for mid in g["mids"]:
+            fuel_tag.setdefault(mid, kind)
+        tail = f" · 경로 없는 운행 {g['noroute']}일은 0원" if g["noroute"] else ""
+        add(level, f"{y}-{mo:02d} {nm}: 주유 기록 없음 · 운행 {g['days']}일 · 경로 {g['m'] / 1000:,.0f}km → 유류비 추정 "
+                   f"{g['amt']:,}원 ({'충전 단가' if ev else 'NCP 유류비'} 기준){hint}{tail}", link_vehicles)
+    for (d, mid) in rf:
+        if (asg.day(d).get(mid) or {}).get("basis") == "own":
+            fuel_tag[int(mid)] = "자차"
 
     # ---------- 조립 ----------
     mgrs = _managers()
@@ -394,7 +430,7 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
     rows = []
     for mid, acc in accounts.items():
         name = NO_ACCOUNT if mid is None else ((mgrs.get(mid) or {}).get("name") or names.get(mid) or f"계정 {mid}")
-        rows.append(_finish({**acc, "manager_name": name}))
+        rows.append(_finish({**acc, "manager_name": name, "fuel_tag": fuel_tag.get(mid)}))   # [P8-0b-6]
     rows.sort(key=lambda x: (x["manager_id"] is None, -x["net_revenue"]))
     totals = _finish({k: sum(r[k] for r in rows) for k in ("net_revenue",) + COST_KEYS + REF_KEYS})
     if totals["cancel_loss"]:
