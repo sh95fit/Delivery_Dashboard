@@ -4,13 +4,15 @@ import DataTable from "@/components/ui/DataTable";
 import BarChart, { ChartTip } from "@/components/ui/BarChart";
 import type { BarItem, TipRow } from "@/components/ui/BarChart";
 import type { CostDay, CostKey, CostRow, CostView } from "@/api/logistics";
+import CostDetailPanel from "./CostDetail";
 import { num, won } from "@/lib/format";
 
 /* [P8-a-18 · P8-0b-5d] 물류비 구성 — 막대 = 물류비(항목 묶음 누적, 옅은 색 = 예상) · 선 = 비용률(오늘까지, 오른쪽 축)
  * 예상 = 근무 기록 없는 인건비·연장 예상·마감 전 유류비 + 오늘 이후 날짜의 모든 금액
  * 원천 = cost_view by_day (위 카드·표와 같은 숫자, 새 계산 없음) */
 type Gran = "day" | "week" | "month";
-type Group = { key: string; label: string; color: string; keys: CostKey[]; est: CostKey[] };
+type MixKey = CostKey | "fuel_plan" | "fuel_proxy";
+type Group = { key: string; label: string; color: string; keys: MixKey[]; est: MixKey[] };
 type Agg = { g: Record<string, number>; e: Record<string, number> };
 type Pt = Agg & { key: string; start: string; end: string; days: number; open: number; fut: number;
   r: number; c: number; rPast: number; cPast: number; km: number };
@@ -20,8 +22,14 @@ const GROUPS: Group[] = [
   { key: "inc", label: "인센티브·수당", color: "#22c55e", keys: ["incentive", "extras"], est: [] },
   { key: "vat", label: "부가세", color: "#a78bfa", keys: ["vat"], est: [] },
   { key: "veh", label: "차량비", color: "#64748b", keys: ["vehicle"], est: [] },
-  { key: "fuel", label: "유류비", color: "#fb923c", keys: ["fuel", "fuel_est", "fuel_proxy"], est: ["fuel_est", "fuel_proxy"] },
+  { key: "fuel", label: "유류비", color: "#fb923c", keys: ["fuel", "fuel_est"], est: ["fuel_est"] },
 ];
+/* [P8-0b-6] '예상·추정 포함'일 때만 따로 쌓음 (기록 기준에서는 0) */
+const EXTRA: Group[] = [
+  { key: "plan", label: "유류비 예상 추가", color: "#fdba74", keys: ["fuel_plan"], est: ["fuel_plan"] },
+  { key: "proxy", label: "유류비 추정(미추적)", color: "#eab308", keys: ["fuel_proxy"], est: ["fuel_proxy"] },
+];
+const ALL: Group[] = [...GROUPS, ...EXTRA];
 const RATE = "#b91c1c";
 const FADE = "66";   // 예상 = 같은 색 40% 불투명
 const GRANS: Array<[Gran, string]> = [["day", "일"], ["week", "주"], ["month", "월"]];
@@ -30,13 +38,13 @@ const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 const moneyAxis = (v: number) => (v >= 1e8 ? `${Number((v / 1e8).toFixed(1))}억` : v >= 1e4 ? `${num(Math.round(v / 1e4))}만` : num(v));
 const pctAxis = (v: number) => `${Number(v.toFixed(1))}%`;
 const pct = (a: number, b: number) => (b > 0 ? `${((a / b) * 100).toFixed(1)}%` : "-");
-const sumKeys = (r: CostRow, ks: CostKey[]) => ks.reduce((s, k) => s + (r[k] || 0), 0);
+const sumKeys = (r: CostRow, ks: MixKey[]) => ks.reduce((s, k) => s + (r[k] || 0), 0);
 const autoGran = (n: number): Gran => (n <= 45 ? "day" : n <= 200 ? "week" : "month");
-const zero = () => Object.fromEntries(GROUPS.map((x) => [x.key, 0])) as Record<string, number>;
-const estOf = (a: Agg) => GROUPS.reduce((s, x) => s + a.e[x.key], 0);
+const zero = () => Object.fromEntries(ALL.map((x) => [x.key, 0])) as Record<string, number>;
+const estOf = (a: Agg) => ALL.reduce((s, x) => s + a.e[x.key], 0);
 
-function addDay(a: Agg, d: CostDay, future: boolean) {
-  for (const x of GROUPS) {
+function addDay(a: Agg, d: CostDay, future: boolean, G: Group[]) {
+  for (const x of G) {
     const v = sumKeys(d, x.keys);
     a.g[x.key] += v;
     a.e[x.key] += future ? v : sumKeys(d, x.est);
@@ -49,7 +57,7 @@ function monday(iso: string): string {
   return d.toISOString().slice(0, 10);
 }
 
-function group(days: CostDay[], g: Gran, today: string): Pt[] {
+function group(days: CostDay[], g: Gran, today: string, G: Group[]): Pt[] {
   const m = new Map<string, Pt>();
   for (const d of days) {
     const off = d.open === false;
@@ -66,7 +74,7 @@ function group(days: CostDay[], g: Gran, today: string): Pt[] {
     p.c += d.cost_total;
     if (!fut) { p.rPast += d.net_revenue; p.cPast += d.cost_total; }
     p.km += d.route_km || 0;
-    addDay(p, d, fut);
+    addDay(p, d, fut, G);
     m.set(key, p);
   }
   return [...m.values()].sort((a, b) => a.key.localeCompare(b.key));
@@ -80,16 +88,21 @@ function titleOf(p: Pt, g: Gran): string {
   return g === "day" ? `${base} · 예상` : `${base} · 오늘 이후 ${p.fut}일 예상 포함`;
 }
 
-export default function CostMixPanel({ view }: { view: CostView }) {
+export default function CostMixPanel({ view, withEst = false }: { view: CostView; withEst?: boolean }) {
+  const G = withEst ? ALL : GROUPS;
   const pkey = `${view.from}|${view.to}`;
   const today = view.today;
   const [sel, setSel] = useState<{ for: string; g: Gran } | null>(null);
   const g = sel && sel.for === pkey ? sel.g : autoGran(view.by_day.length);
-  const pts = useMemo(() => group(view.by_day, g, today), [view.by_day, g, today]);
+  const pts = useMemo(() => group(view.by_day, g, today, G), [view.by_day, g, today, G]);
+  const [pick, setPick] = useState<string | null>(null);   // [P8-0b-5e] 막대 클릭 = 계정별 상세
+  const pickKey = (k: string) => `${pkey}|${g}|${k}`;
+  const selIdx = pts.findIndex((p) => pick === pickKey(p.key));
+  const selPt = selIdx >= 0 ? pts[selIdx] : null;
   const items: BarItem[] = useMemo(() => pts.map((p) => {
     const est = estOf(p);
     const rows: TipRow[] = [
-      ...GROUPS.filter((x) => p.g[x.key] !== 0).map((x) => ({
+      ...G.filter((x) => p.g[x.key] !== 0).map((x) => ({
         key: x.key, color: x.color, label: x.label, value: won(p.g[x.key]),
         sub: p.e[x.key] ? `예상 ${won(p.e[x.key])}` : pct(p.g[x.key], p.c) })),
       ...(est ? [{ key: "est", label: "이 중 예상", value: won(est), sub: p.fut ? "오늘 이후 포함" : undefined }] : []),
@@ -101,32 +114,32 @@ export default function CostMixPanel({ view }: { view: CostView }) {
     ];
     return {
       key: p.key, tick: tickOf(p, g), label: `${titleOf(p, g)} 물류비 ${won(p.c)}`,
-      segs: GROUPS.flatMap((x) => [
+      segs: G.flatMap((x) => [
         { key: x.key, color: x.color, value: p.g[x.key] - p.e[x.key] },
         { key: `${x.key}-e`, color: `${x.color}${FADE}`, value: p.e[x.key] },
       ]),
       tip: <ChartTip title={titleOf(p, g)} total={won(p.c)} totalSub="물류비" rows={rows} />,
     };
-  }), [pts, g]);
+  }), [pts, g, G]);
   const rates = useMemo(() => pts.map((p) => (p.rPast > 0 ? (p.cPast / p.rPast) * 100 : null)), [pts]);
 
   const tot = useMemo(() => {
     const a: Agg = { g: zero(), e: zero() };
-    for (const d of view.by_day) addDay(a, d, d.date > today);
+    for (const d of view.by_day) addDay(a, d, d.date > today, G);
     return a;
-  }, [view.by_day, today]);
+  }, [view.by_day, today, G]);
   const t = view.totals;
-  const mix = GROUPS.reduce((s, x) => s + tot.g[x.key], 0);
+  const mix = G.reduce((s, x) => s + tot.g[x.key], 0);
   const estSum = estOf(tot);
   const open = Math.max(view.open_days, 1);
   const km = t.route_km || 0;
-  const fuel = t.fuel + t.fuel_est + (t.fuel_proxy || 0);
+  const fuel = t.fuel + t.fuel_est + (withEst ? (t.fuel_plan || 0) + (t.fuel_proxy || 0) : 0);
   const futDays = view.by_day.filter((d) => d.date > today).length;
 
   return (
     <Panel
       title="물류비 구성"
-      desc="막대 = 물류비 (항목별 누적) · 옅은 색 = 예상 (근무 기록 없는 인건비·연장 예상·마감 전 유류비·유류비 추정(기록 없는 회사 차량), 오늘 이후 날짜는 전부) · 빨간 선 = 비용률 = 물류비 ÷ 순매출 (오늘까지, 오른쪽 축) · 일별은 매출·비용 없는 휴무일 제외. 배송지당·1식당 비용은 매출·비용 분석 화면 카드에서 봅니다."
+      desc="막대 = 물류비 (항목별 누적) · 옅은 색 = 예상 (근무 기록 없는 인건비·연장 예상·마감 전 유류비, 오늘 이후 날짜는 전부 · '예상·추정 포함'일 때 유류비 예상 추가(마감 전)·유류비 추정(마감 후 추적 안 됨)을 따로 쌓음 · 막대를 누르면 아래에 계정별 상세) · 빨간 선 = 비용률 = 물류비 ÷ 순매출 (오늘까지, 오른쪽 축) · 일별은 매출·비용 없는 휴무일 제외. 배송지당·1식당 비용은 매출·비용 분석 화면 카드에서 봅니다."
       right={(
         <div className="seg seg-r" role="group" aria-label="단위">
           {GRANS.map(([k, l]) => (
@@ -137,17 +150,23 @@ export default function CostMixPanel({ view }: { view: CostView }) {
     >
       {items.length === 0
         ? <div className="muted small">이 기간에 물류비가 없습니다.</div>
-        : <BarChart items={items} fmtAxis={moneyAxis} line={{ values: rates, color: RATE, fmtAxis: pctAxis, connect: true }} />}
+        : <BarChart items={items} fmtAxis={moneyAxis} line={{ values: rates, color: RATE, fmtAxis: pctAxis, connect: true }}
+            selected={selIdx >= 0 ? selIdx : null}
+            onSelect={(i) => { const k = pickKey(pts[i].key); setPick(pick === k ? null : k); }} />}
       {items.length > 0 && (
         <div className="rr-legend">
-          {GROUPS.map((x) => <span key={x.key} className="rr-lg"><i style={{ background: x.color }} />{x.label}</span>)}
+          {G.map((x) => <span key={x.key} className="rr-lg"><i style={{ background: x.color }} />{x.label}</span>)}
           <span className="rr-lg"><i style={{ background: `#64748b${FADE}` }} />옅은 색 = 예상</span>
           <span className="rr-lg"><i className="rc-lg-line" style={{ background: RATE }} />비용률</span>
         </div>
       )}
+      {selPt && (
+        <CostDetailPanel from={view.from} to={view.to} d1={selPt.start} d2={selPt.end}
+          title={titleOf(selPt, g)} onClose={() => setPick(null)} />
+      )}
 
       <DataTable columns={[{ label: "항목" }, { label: "금액", num: true }, { label: "비중", num: true }, { label: "이 중 예상", num: true }, { label: "영업일당", num: true }]}>
-        {GROUPS.map((x) => (
+        {G.map((x) => (
           <tr key={x.key}>
             <td><i style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, marginRight: 6, background: x.color }} />{x.label}</td>
             <td className="num">{num(tot.g[x.key])}</td>

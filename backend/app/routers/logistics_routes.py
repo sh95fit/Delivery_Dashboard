@@ -8,6 +8,7 @@ from app.schemas.masters import DayOverrideIn
 from app.services import calendar_service as cal
 from app.services import logistics_service as svc
 from app.services import logistics_export
+from app.services import logistics_detail   # [P8-0b-5e]
 from app.services.excel_export import xlsx_response
 
 router = APIRouter(prefix="/logistics", tags=["logistics"])
@@ -40,3 +41,9 @@ def clear_business_day(d: date, email: str = Depends(require_admin)):
 def export_cost(frm: date = Query(..., alias="from"), to: date = Query(...), _: str = Depends(require_admin)):
     name, sheets = guard(logistics_export.cost_sheets, frm, to, fail="물류비 내보내기 실패")
     return xlsx_response(name, sheets)
+
+
+@router.get("/detail")   # [P8-0b-5e] 차트 막대 클릭 → 계정별 상세 (금액 = 조회 기간 계산 그대로)
+def cost_detail(frm: date = Query(..., alias="from"), to: date = Query(...), d1: date = Query(...), d2: date = Query(...),
+                _: str = Depends(require_admin)):
+    return guard(logistics_detail.detail, frm, to, d1, d2, fail="물류비 상세 조회 실패")

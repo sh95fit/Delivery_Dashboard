@@ -27,7 +27,7 @@ def fuel_reason(info: dict | None, has_fuel: bool, plate: str | None) -> tuple[s
     vid, basis, wid = info.get("vehicle_id"), info.get("basis") or "unknown", info.get("worker_id")
     if vid:
         nm = plate or f"차량 {vid}"
-        return (f"{nm} 유류비 배분", "ok") if has_fuel else (f"{nm} 그달 주유 기록 없음 → 0원", "warn")
+        return (f"{nm} 유류비 배분", "ok") if has_fuel else (f"{nm} 그달 주유 기록 없음 → 기록 0원 (예상·추정 칸 참고)", "warn")
     if wid is None:
         return ("담당 인력 없음 → 차량 미판정 (인센티브 일자별 담당 지정)", "warn")
     if basis == "own":

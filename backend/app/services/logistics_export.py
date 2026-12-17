@@ -16,7 +16,6 @@ MONEY = [
     ("차량비", "vehicle"),
     ("유류비(마감)", "fuel"),
     ("유류비 예상(미마감)", "fuel_est"),
-    ("유류비 추정(기록 없는 회사 차량)", "fuel_proxy"),
     ("물류비 합계", "cost_total"),
     ("이익", "profit"),
 ]
@@ -26,6 +25,8 @@ REF = [
     ("주행 시간(분, 참고)", "route_min", "num"),
     ("NCP 예상 유류비(참고)", "ncp_fuel", "won"),
     ("오피넷 기준 유류비(참고)", "calc_fuel", "won"),
+    ("유류비 예상 추가(마감 전, 합계 미포함)", "fuel_plan", "won"),
+    ("유류비 추정(마감 후 추적 안 됨, 합계 미포함)", "fuel_proxy", "won"),
 ]
 REF_KEYS = [k for _, k, _ in REF]
 

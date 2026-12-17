@@ -1,15 +1,17 @@
 import { download, http } from "./client";
 
 /* S3-P2a 물류비 (계정 × 일자) — 백엔드 logistics_service.cost_view 결과 */
-export type CostKey = "labor" | "labor_est" | "ot_expected" | "incentive" | "extras" | "vat" | "vehicle" | "fuel" | "fuel_est" | "fuel_proxy";
+export type CostKey = "labor" | "labor_est" | "ot_expected" | "incentive" | "extras" | "vat" | "vehicle" | "fuel" | "fuel_est";
 export type CostRow = Record<CostKey, number> & {
     net_revenue: number; cost_total: number; profit: number; cost_ratio: number | null;
     ncp_fuel: number; calc_fuel: number; route_m: number; route_km: number;   // S3-P2b 참고 (합계 제외)
     route_ms: number; route_min: number;                                       // S3-P2d-3 주행 시간 (NAVER 예상, 정차 제외)
-    cancel_loss: number;                                                       // S3-P2f 배송 취소로 받지 못한 매출 (순매출에서 이미 뺌)
+    cancel_loss: number;
+    fuel_plan: number; fuel_proxy: number;   // [P8-0b-6] 유류비 예상 추가(마감 전)·추정(마감 후 미추적) — 합계 미포함
+    future?: Partial<Record<CostKey | "fuel_plan", number>> | null;   // [P8-0b-6] 오늘 이후 날짜 몫                                                       // S3-P2f 배송 취소로 받지 못한 매출 (순매출에서 이미 뺌)
 
 };
-export type CostAccount = CostRow & { manager_id: number | null; manager_name: string; fuel_tag?: string | null };   // [P8-0b-6] 자차·회사 충전 추정 등
+export type CostAccount = CostRow & { manager_id: number | null; manager_name: string; fuel_tags?: string[] | null };   // [P8-0b-6] 자차·회사 충전 추정 등
 export type CostDay = CostRow & { date: string; open?: boolean; day_note?: string | null };   // [P8-0b-5a] 휴무일 표시
 export interface CostView {
   from: string; to: string; days: number; today: string; open_days: number;
@@ -22,10 +24,21 @@ export interface CostView {
 export const COST_COLS: Array<[CostKey, string]> = [
   ["labor", "인건비"], ["labor_est", "인건비 예상"], ["ot_expected", "연장 예상"],
   ["incentive", "인센티브"], ["extras", "특수 수당"], ["vat", "부가세"], ["vehicle", "차량비"],
-  ["fuel", "유류비"], ["fuel_est", "유류비 예상"], ["fuel_proxy", "유류비 추정"],
+  ["fuel", "유류비"], ["fuel_est", "유류비 예상"],
 ];
 
 export const getCostView = (from: string, to: string) =>
   http<CostView>(`/api/logistics/cost?from=${from}&to=${to}`);
+/* [P8-0b-5e] 막대 클릭 상세 */
+export type CostDetailRow = CostRow & {
+  manager_id: number | null; manager_name: string; days: number; workers: string[];
+  vehicles: Array<{ label: string; days: number }>; reasons: Array<{ text: string; level: "ok" | "warn" | "info"; days: number }>;
+};
+export interface CostDetail {
+  d1: string; d2: string; today: string; rows: CostDetailRow[]; total: number; bar_total: number; match: boolean;
+  fuel_months: Array<{ month: string; state: string }>; stops_ok: boolean;
+}
+export const getCostDetail = (from: string, to: string, d1: string, d2: string) =>
+  http<CostDetail>(`/api/logistics/detail?from=${from}&to=${to}&d1=${d1}&d2=${d2}`);
 export const exportCostView = (from: string, to: string) =>
   download(`/api/logistics/export?from=${from}&to=${to}`, `물류비_${from}_${to}.xlsx`);

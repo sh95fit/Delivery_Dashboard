@@ -52,8 +52,9 @@ export function ChartTip({ title, total, totalSub, rows }: {
   );
 }
 
-export default function BarChart({ items, fmtAxis, integer = false, line }: {
+export default function BarChart({ items, fmtAxis, integer = false, line, onSelect, selected = null }: {
   items: BarItem[]; fmtAxis: (v: number) => string; integer?: boolean; line?: LineSpec;
+  onSelect?: (i: number) => void; selected?: number | null;   // [P8-0b-5e] 막대 클릭
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const sums = items.map((it) => it.segs.reduce((s, g) => s + Math.max(0, g.value), 0));
@@ -93,7 +94,8 @@ export default function BarChart({ items, fmtAxis, integer = false, line }: {
           {items.map((it, i) => {
             const h = ((sums[i] ?? 0) / sc.max) * 100;
             return (
-              <div key={it.key} className={hover === i ? "rc-col on" : "rc-col"} tabIndex={0} aria-label={it.label}
+              <div key={it.key} className={hover === i || selected === i ? "rc-col on" : "rc-col"} tabIndex={0} aria-label={it.label}
+                style={onSelect ? { cursor: "pointer" } : undefined} onClick={onSelect ? () => onSelect(i) : undefined}
                 onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)}>
                 {h > 0 && (
                   <div className="rc-stack" style={{ height: `${h}%` }}>

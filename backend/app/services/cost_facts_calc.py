@@ -4,9 +4,9 @@ from __future__ import annotations
 import calendar
 from datetime import date, timedelta
 
-VERSION = "p8-0b-6"   # [P8-0b-6] 유류비 추정 fuel_proxy · [P8-0b-5c] 운행일 기준 배분 — 배분 규칙이 바뀌면 올림
-COST_KEYS = ("labor", "labor_est", "ot_expected", "incentive", "extras", "vat", "vehicle", "fuel", "fuel_est", "fuel_proxy")
-REF_KEYS = ("ncp_fuel", "calc_fuel", "route_m", "route_ms", "cancel_loss", "fuel_ev")
+VERSION = "p8-0b-6"   # [P8-0b-6] 참고 칸 fuel_proxy(추정)·fuel_plan(예상) · [P8-0b-5c] 운행일 기준 배분 — 저장 내용이 바뀌면 올림
+COST_KEYS = ("labor", "labor_est", "ot_expected", "incentive", "extras", "vat", "vehicle", "fuel", "fuel_est")
+REF_KEYS = ("ncp_fuel", "calc_fuel", "route_m", "route_ms", "cancel_loss", "fuel_ev", "fuel_proxy", "fuel_plan")
 NO_MANAGER = -1          # PK에 NULL 불가 → 계정 미지정 = -1
 
 

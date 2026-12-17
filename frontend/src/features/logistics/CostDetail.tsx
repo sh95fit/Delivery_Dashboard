@@ -15,7 +15,7 @@ const COLS = [
   { label: "계정" }, { label: "인력" }, { label: "차량 (판정)" }, { label: "운행일", num: true },
   { label: "주행 km", num: true }, { label: "주행 시간", num: true }, { label: "순매출", num: true },
   { label: "인건비", num: true }, { label: "인센티브·수당", num: true }, { label: "차량비", num: true },
-  { label: "유류비", num: true }, { label: "오피넷 기준", num: true }, { label: "물류비", num: true }, { label: "유류비 원인" },
+  { label: "유류비 (기록)", num: true }, { label: "오피넷 기준", num: true }, { label: "물류비", num: true }, { label: "유류비 원인" },
 ];
 
 export default function CostDetailPanel({ from, to, d1, d2, title, onClose }: {
@@ -59,7 +59,7 @@ export default function CostDetailPanel({ from, to, d1, d2, title, onClose }: {
                 <td className="num">{num(r.labor + r.labor_est + r.ot_expected)}</td>
                 <td className="num">{num(r.incentive + r.extras)}</td>
                 <td className="num">{num(r.vehicle)}</td>
-                <td className="num">{num(r.fuel + r.fuel_est)}</td>
+                <td className="num">{num(r.fuel + r.fuel_est)}{(r.fuel_plan || r.fuel_proxy) ? <div className="small muted">{r.fuel_plan ? `예상 +${num(r.fuel_plan)} ` : ""}{r.fuel_proxy ? `추정 ${num(r.fuel_proxy)}` : ""}</div> : null}</td>
                 <td className="num muted">{r.calc_fuel ? num(r.calc_fuel) : "-"}</td>
                 <td className="num"><b>{num(r.cost_total)}</b></td>
                 <td className="small">
