@@ -10,7 +10,7 @@ export type CostRow = Record<CostKey, number> & {
 
 };
 export type CostAccount = CostRow & { manager_id: number | null; manager_name: string };
-export type CostDay = CostRow & { date: string };
+export type CostDay = CostRow & { date: string; open?: boolean; day_note?: string | null };   // [P8-0b-5a] 휴무일 표시
 export interface CostView {
   from: string; to: string; days: number; today: string; open_days: number;
   timing: Record<string, number>;

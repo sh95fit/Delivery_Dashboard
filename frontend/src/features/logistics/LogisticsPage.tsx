@@ -114,6 +114,7 @@ function Body({ view, showDays, onShowDays }: { view: CostView; showDays: boolea
 
       <Panel
         title="일자별"
+        desc="회색 = 휴무일(일요일·공휴일·지정 휴무). 휴무일에 매출이나 비용이 있으면 \u2018휴무 운행\u2019으로 표시합니다 (특수 배송 등). 유류비·차량비는 요일과 관계없이 실제 운행(경로·배송)한 날에 들어갑니다."
         right={
           <label className="check">
             <input type="checkbox" checked={showDays} onChange={(e) => onShowDays(e.target.checked)} />
@@ -125,9 +126,15 @@ function Body({ view, showDays, onShowDays }: { view: CostView; showDays: boolea
           <DataTable columns={[{ label: "일자" }, ...COLUMNS]}>
             {view.by_day.map((d) => {
               const w = WD[new Date(`${d.date}T00:00:00`).getDay()];
+              const off = d.open === undefined ? w === "일" : !d.open;   // [P8-0b-5a] 공휴일·지정 휴무도 회색
+              const ran = off && (d.net_revenue > 0 || d.cost_total > 0);
               return (
-                <tr key={d.date} className={w === "일" ? "off" : undefined}>
-                  <td>{d.date.slice(5)} ({w})</td>
+                <tr key={d.date} className={off ? "off" : undefined}>
+                  <td>
+                    {d.date.slice(5)} ({w})
+                    {d.day_note && <span className="muted small"> {d.day_note}{off ? "" : " · 영업"}</span>}
+                    {ran && <> <Chip tone="caution">휴무 운행</Chip></>}
+                  </td>
                   <Cells r={d} />
                 </tr>
               );

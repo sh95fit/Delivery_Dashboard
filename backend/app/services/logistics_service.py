@@ -17,7 +17,7 @@ from app.services.assign_service import Assign
 from app.services.operating_days import Operated
 from app.services.cost_calc import days_incl, effective_on
 from app.services.day_aggregate import KST
-from app.services.logistics_calc import labor_day, month_days, split_even, vat_split, vehicle_costs
+from app.services.logistics_calc import day_note, labor_day, month_days, split_even, vat_split, vehicle_costs
 from app.services.manager_service import today
 from app.services.route_fuel_service import route_fuel
 
@@ -380,7 +380,8 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
     out = {"from": frm.isoformat(), "to": to.isoformat(), "days": len(days), "today": t.isoformat(),
             "open_days": sum(1 for d in days if is_open(d)), "timing": timing,
             "accounts": rows,
-            "by_day": [{"date": d.isoformat(), **_finish(v)} for d, v in sorted(by_day.items())],
+            "by_day": [{"date": d.isoformat(), **_finish(v), "open": bool(is_open(d)), "day_note": day_note(d, bool(is_open(d)))}
+                       for d, v in sorted(by_day.items())],   # [P8-0b-5a] 휴무일 표시
             "totals": totals, "issues": issues}
     if cells_out:   # [P8-0a] 날짜 × 계정 (스냅샷 저장용 · 화면 응답에는 넣지 않음)
         def _nm(mid):

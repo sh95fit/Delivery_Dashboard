@@ -6,7 +6,7 @@ import calendar
 from datetime import date, timedelta
 from typing import Callable
 
-from app.services.business_days import business_days, split_over
+from app.services.business_days import business_days, holiday_name, split_over
 from app.services.cost_calc import allocate_period, days_incl
 from app.services.worklog_calc import day_result, is_workday
 
@@ -146,3 +146,16 @@ def vat_split(bases: dict) -> dict:
     for k in sorted(bases, key=lambda k: (-(vat * bases[k] % total), str(k)))[:rem]:
         out[k] += 1
     return out
+
+
+def day_note(d: date, is_open: bool) -> str | None:
+    """[P8-0b-5a] 일자별 표 표시용 (금액 계산과 무관).
+    휴무일 = 공휴일 이름(대체 제외) · 공휴일 아닌 일요일은 None(요일로 표시) · 그 외 '지정 휴무'.
+    영업일이 공휴일·대체공휴일이면 그 이름 (화면에서 '영업'을 덧붙임)."""
+    name = holiday_name(d)
+    if is_open:
+        return name
+    real = ", ".join(n.strip() for n in str(name).split(";") if n.strip() and "대체" not in n) if name else ""
+    if real:
+        return real
+    return None if d.weekday() == 6 else "지정 휴무"
