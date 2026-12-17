@@ -162,7 +162,8 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
                 # 인센티브와 같은 순서: 담당 지정 → 근무 기록의 그날 계정 → 고정 계정
                 mid = owned.get((wid, d)) or (lg or {}).get("manager_id") or (a["manager_id"] if a else None)
                 c = cell(d, mid)
-                c["labor" if res["kind"] in ("actual", "monthly") else "labor_est"] += res["cost"]
+                actual = res["kind"] == "actual" or (res["kind"] == "monthly" and d <= t)   # [P8-0b-5d] 오늘 이후 월급 몫 = 예상
+                c["labor" if actual else "labor_est"] += res["cost"]
                 if cells_out:   # [P8-0b-2a] 비용 배분용 내역 — 금액 계산에는 영향 없음
                     rt = effective_on(rs, d, "effective_from") or {}
                     wdetail.setdefault((d, mid), []).append({
@@ -347,6 +348,31 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
         add("info", f"부가세 {vat_total:,}원 — 계약에 '부가세 적용'인 인력의 인건비(예상 포함)+데일리 인센티브+특수 수당 × 10% "
                     "(근무표 총지급액과 같은 기준 · 연장 예상 제외 · 사람·월마다 반올림)")
 
+    # ---------- [P8-0b-5d] 확인: 휴무일 운행 · 운행했지만 그달 주유 기록 없는 차량 (금액 영향 없음) ----------
+    run_off = sorted(d for d in ops.by_day if d <= t and not is_open(d))
+    if run_off:
+        add("warn", "휴무일 운행 " + ", ".join(f"{d.month}/{d.day}" for d in run_off) + " — 영업일 설정에서 그날을 '영업'으로 지정해야 "
+                    "월급·차량 기간 비용이 그날에도 나뉨 (지정 전: 그날 월급 몫 0원 · 유류비는 운행 기준이라 이미 반영)")
+    fueled = {(int(r["vehicle_id"]), int(r["y"]), int(r["m"])) for r in dash_db.rows(
+        """SELECT DISTINCT vehicle_id, EXTRACT(YEAR FROM fuel_date) AS y, EXTRACT(MONTH FROM fuel_date) AS m
+           FROM fuel_logs WHERE deleted_at IS NULL AND fuel_date BETWEEN :a AND :b""",
+        {"a": frm.replace(day=1), "b": month_days(to)[-1]})}
+    no_fuel: dict[int, list[int]] = {}
+    for d, per in ops.by_day.items():
+        if d > t:
+            continue
+        for vid, mids in per.items():
+            if (int(vid), d.year, d.month) not in fueled:
+                gp = no_fuel.setdefault(int(vid), [0, 0])
+                gp[0] += 1
+                gp[1] += sum(int(ops.dist.get((d, x), 0)) for x in mids)
+    if no_fuel:
+        plates = {int(r["id"]): r["plate_no"] for r in dash_db.rows("SELECT id, plate_no FROM vehicles")}
+        for vid, (n, m) in sorted(no_fuel.items(), key=lambda kv: -kv[1][1]):
+            nm = plates.get(vid) or f"차량 {vid}"
+            add("warn", f"{nm}: {n}일 운행(경로 {m / 1000:,.0f}km)했는데 그달 주유 기록 없음 — 그 날짜 유류비 0원 "
+                        "(기록 누락이면 주유 기록 입력, 다른 차량 번호로 입력했으면 수정 후 다시 저장)", link_vehicles)
+
     # ---------- 조립 ----------
     mgrs = _managers()
     # [S3-P2m] 고정 담당자 휴무인데 그 계정에 배송 있음 → 추가/대체 담당 지정 필요 (금액 계산 영향 없음)
@@ -374,7 +400,7 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
     if totals["cancel_loss"]:
         add("info", f"배송 취소로 받지 못한 매출 {totals['cancel_loss']:,}원 — 순매출에서 이미 빠져 이익에 반영됨 (물류비 합계에는 넣지 않음)")    
     if totals["labor_est"]:
-        add("info", f"인건비 중 {totals['labor_est']:,}원은 근무 기록이 없는 날의 예상 금액", link_month)
+        add("info", f"인건비 중 {totals['labor_est']:,}원은 예상 금액 (근무 기록 없는 날 · 오늘 이후 월급 몫·계약 시간)", link_month)
     timing["total"] = round(time.perf_counter() - started, 2)
     logger.info("cost_view %s~%s %d일 %s", frm, to, len(days), timing)
     out = {"from": frm.isoformat(), "to": to.isoformat(), "days": len(days), "today": t.isoformat(),
