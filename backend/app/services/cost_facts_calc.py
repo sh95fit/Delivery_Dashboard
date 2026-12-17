@@ -4,7 +4,7 @@ from __future__ import annotations
 import calendar
 from datetime import date, timedelta
 
-VERSION = "p8-0a-1"
+VERSION = "p8-0b-5"   # [P8-0b-5c] 운행일(경로·배송) 기준 차량비·유류비 배분 반영 — 배분 규칙이 바뀌면 올림
 COST_KEYS = ("labor", "labor_est", "ot_expected", "incentive", "extras", "vat", "vehicle", "fuel", "fuel_est")
 REF_KEYS = ("ncp_fuel", "calc_fuel", "route_m", "route_ms", "cancel_loss", "fuel_ev")
 NO_MANAGER = -1          # PK에 NULL 불가 → 계정 미지정 = -1
