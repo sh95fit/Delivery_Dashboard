@@ -59,7 +59,7 @@ export default function TrendPanel({ series, net, cost }: { series: DayPoint[]; 
     const profit = p.r - p.c;
     const rt = rateOf(p.c, p.r);
     const rows: TipRow[] = [
-      { key: "c", color: C.cost, label: "물류비", value: won(p.c), sub: rt == null ? "" : `물류비율 ${rt.toFixed(1)}%`, em: true },
+      { key: "c", color: C.cost, label: "물류비", value: won(p.c), sub: rt == null ? "물류비율 — (매출 없음)" : `물류비율 ${rt.toFixed(1)}%`, em: true },
       { key: "p", color: C.profit, label: "공헌이익", value: profit < 0 ? `−${won(-profit)}` : won(profit),
         sub: p.r > 0 ? `이익률 ${((profit / p.r) * 100).toFixed(1)}%` : "" },
       ...(g === "day"
@@ -81,7 +81,7 @@ export default function TrendPanel({ series, net, cost }: { series: DayPoint[]; 
   return (
     <Panel
       title="매출·물류비 추이"
-      desc="막대 = 순매출 (아래 주황 = 물류비, 위 파랑 = 공헌이익) · 빨간 선 = 물류비율 (오른쪽 축) · 막대에 마우스를 올리면 상세가 보입니다 · 일별은 매출·비용 없는 휴무일 제외"
+      desc="막대 = 순매출 (아래 주황 = 물류비, 위 파랑 = 공헌이익) · 빨간 선 = 물류비율 (오른쪽 축) · 막대에 마우스를 올리면 상세가 보입니다 · 일별은 매출·비용 없는 휴무일 제외 (매출 없는 날은 물류비율 점 없이 선을 이어 그림)"
       right={(
         <div className="seg seg-r" role="group" aria-label="단위">
           {GRANS.map(([k, l]) => (
@@ -92,7 +92,7 @@ export default function TrendPanel({ series, net, cost }: { series: DayPoint[]; 
     >
       {items.length === 0
         ? <div className="muted small">이 기간에 매출·물류비가 없습니다.</div>
-        : <BarChart items={items} fmtAxis={moneyAxis} line={{ values: rates, color: C.rate, fmtAxis: pctAxis }} />}
+        : <BarChart items={items} fmtAxis={moneyAxis} line={{ values: rates, color: C.rate, fmtAxis: pctAxis, connect: true }} />}
       {items.length > 0 && (
         <div className="rr-legend">
           <span className="rr-lg"><i style={{ background: C.cost }} />물류비</span>

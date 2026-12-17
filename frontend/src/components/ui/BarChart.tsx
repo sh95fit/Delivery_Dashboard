@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 export type BarSeg = { key: string; color: string; value: number };
 export type BarItem = { key: string; tick: string; label: string; segs: BarSeg[]; tip: ReactNode };
 export type TipRow = { key: string; label: string; value: string; sub?: string; color?: string; em?: boolean };
-export type LineSpec = { values: Array<number | null>; color: string; fmtAxis: (v: number) => string };
+export type LineSpec = { values: Array<number | null>; color: string; fmtAxis: (v: number) => string; connect?: boolean };   // [P8-0b-5b] connect = 빈 값 건너뛰고 이어 그림
 
 export function scaleOf(maxV: number, integer = false): { max: number; ticks: number[] } {
   if (maxV <= 0) return { max: 1, ticks: [0] };
@@ -74,7 +74,7 @@ export default function BarChart({ items, fmtAxis, integer = false, line }: {
   if (line) {
     let cur: string[] = [];
     line.values.forEach((v, i) => {
-      if (v == null) { if (cur.length) paths.push(cur.join(" ")); cur = []; }
+      if (v == null) { if (!line.connect && cur.length) { paths.push(cur.join(" ")); cur = []; } }
       else cur.push(`${lx(i).toFixed(2)},${(100 - ly(v)).toFixed(2)}`);
     });
     if (cur.length) paths.push(cur.join(" "));

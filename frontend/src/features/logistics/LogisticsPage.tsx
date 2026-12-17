@@ -114,7 +114,7 @@ function Body({ view, showDays, onShowDays }: { view: CostView; showDays: boolea
 
       <Panel
         title="일자별"
-        desc="회색 = 휴무일(일요일·공휴일·지정 휴무). 휴무일에 매출이나 비용이 있으면 \u2018휴무 운행\u2019으로 표시합니다 (특수 배송 등). 유류비·차량비는 요일과 관계없이 실제 운행(경로·배송)한 날에 들어갑니다."
+        desc="회색 = 휴무일(일요일·공휴일·지정 휴무). 휴무일에 매출이나 비용이 있으면 ‘휴무 운행’으로 표시합니다 (특수 배송 등). 유류비·차량비는 요일과 관계없이 실제 운행(경로·배송)한 날에 들어갑니다."
         right={
           <label className="check">
             <input type="checkbox" checked={showDays} onChange={(e) => onShowDays(e.target.checked)} />
