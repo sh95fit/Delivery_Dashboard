@@ -193,7 +193,7 @@ def month_summary(month: str) -> dict:
             for vid, x in by_v.items()}    
     by_m: dict = {}    
     alloc = allocate_month({vid: x["cost"] for vid, x in by_v.items()}, open_days, f, t,
-                           vehicle_day_weights(f, t, asg))   # [P8-0b-4] 거리 비중
+                           vehicle_day_weights(f, t, asg, open_days))   # [P8-0b-4] 거리 비중
     for d, per_vid in alloc.items():
         users = asg.users(d)
         for vid, amt in per_vid.items():
@@ -254,8 +254,10 @@ SQL_ROUTE_M = """SELECT route_date, manager_id, SUM(distance_m) AS m FROM route_
     WHERE route_date BETWEEN :f AND :t GROUP BY route_date, manager_id"""
 
 
-def vehicle_day_weights(f: date, t: date, asg: Assign) -> dict[int, dict[date, int]]:
-    """그날 그 차를 배정받은 계정들의 경로 거리 합 (month_summary 초과 주행과 같은 차량 판정)."""
+def vehicle_day_weights(f: date, t: date, asg: Assign, open_days: list[date]) -> dict[int, dict[date, int]]:
+    """그날 그 차를 배정받은 계정들의 경로 거리 합 (month_summary 초과 주행과 같은 차량 판정).
+    [P8-0b-4b] 경로 없는 날 중앙값 채우기는 영업일만 — Assign은 휴무일에도 고정 계정을 넣으므로.
+    휴무일이라도 경로 기록이 있으면 그 거리는 그대로 반영."""
     dist: dict[int, dict[date, int]] = {}
     for r in dash_db.rows(SQL_ROUTE_M, {"f": f, "t": t}):
         if r.get("manager_id") is None:
@@ -265,7 +267,7 @@ def vehicle_day_weights(f: date, t: date, asg: Assign) -> dict[int, dict[date, i
             dd = dist.setdefault(vid, {})
             dd[r["route_date"]] = dd.get(r["route_date"], 0) + int(r["m"] or 0)
     used: dict[int, list[date]] = {}
-    for d in days_between(f, t):
+    for d in sorted(set(open_days)):
         for vid, us in (asg.users(d) or {}).items():
             if vid and us:
                 used.setdefault(vid, []).append(d)
@@ -292,7 +294,7 @@ def fuel_by_day(frm: date, to: date, is_open, deductible: set[int]
     for (y, m), by_vid in per_month.items():
         mf, mt = month_bounds(f"{y}-{m:02d}")
         opened = [x for x in days_between(mf, mt) if is_open(x)]
-        weights = vehicle_day_weights(mf, mt, Assign(mf, mt))   # [P8-0b-4] 거리 비중 (경로 없는 차량 = 영업일 균등)
+        weights = vehicle_day_weights(mf, mt, Assign(mf, mt), opened)   # [P8-0b-4] 거리 비중 (경로 없는 차량 = 영업일 균등)
         for d, per in allocate_month(by_vid, opened, mf, mt, weights).items():
             if frm <= d <= to:
                 out[d] = per
