@@ -11,6 +11,7 @@ import Spinner from "@/components/ui/Spinner";
 import { useCan } from "@/layouts/perm";
 import * as api from "@/api/logistics";
 import type { CostRow, CostView } from "@/api/logistics";
+import CostMixPanel from "./CostMix";   // [P8-a-18] 물류비 구성 추이·비중
 import { daysIncl, errText } from "@/lib/form";
 import { monthRange, num, todayKst, won } from "@/lib/format";
 
@@ -78,6 +79,8 @@ function Body({ view, showDays, onShowDays }: { view: CostView; showDays: boolea
         <Card title={fc.title} sub={fc.sub}>{won(fc.value)}</Card>
         <Card title="기간" sub={`${view.from} ~ ${view.to}`}>{`${view.days}일 · 영업 ${view.open_days}일`}</Card>
       </section>
+
+      <CostMixPanel view={view} />
 
       {view.issues.length > 0 && (
         <Panel title="확인 사항">
