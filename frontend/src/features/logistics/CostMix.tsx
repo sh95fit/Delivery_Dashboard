@@ -62,7 +62,7 @@ function group(days: CostDay[], g: Gran, today: string, G: Group[]): Pt[] {
   for (const d of days) {
     const off = d.open === false;
     const fut = d.date > today;
-    if (g === "day" && off && d.net_revenue === 0 && d.cost_total === 0) continue;   // 매출·비용 없는 휴무일
+    if (g === "day" && (off || fut) && d.net_revenue === 0 && d.cost_total === 0) continue;   // [P8-0b-7] 기록 보기의 빈 미래 날짜도 숨김   // 매출·비용 없는 휴무일
     const key = g === "day" ? d.date : g === "week" ? monday(d.date) : d.date.slice(0, 7);
     const p = m.get(key) ?? { key, start: d.date, end: d.date, days: 0, open: 0, fut: 0, r: 0, c: 0, rPast: 0, cPast: 0, km: 0, g: zero(), e: zero() };
     if (d.date < p.start) p.start = d.date;
@@ -88,7 +88,7 @@ function titleOf(p: Pt, g: Gran): string {
   return g === "day" ? `${base} · 예상` : `${base} · 오늘 이후 ${p.fut}일 예상 포함`;
 }
 
-export default function CostMixPanel({ view, withEst = false }: { view: CostView; withEst?: boolean }) {
+export default function CostMixPanel({ view, withEst = false, est = "rec" }: { view: CostView; withEst?: boolean; est?: "rec" | "proxy" | "plan" }) {
   const G = withEst ? ALL : GROUPS;
   const pkey = `${view.from}|${view.to}`;
   const today = view.today;
@@ -139,7 +139,7 @@ export default function CostMixPanel({ view, withEst = false }: { view: CostView
   return (
     <Panel
       title="물류비 구성"
-      desc="막대 = 물류비 (항목별 누적) · 옅은 색 = 예상 (근무 기록 없는 인건비·연장 예상·마감 전 유류비, 오늘 이후 날짜는 전부 · '예상·추정 포함'일 때 유류비 예상 추가(마감 전)·유류비 추정(마감 후 추적 안 됨)을 따로 쌓음 · 막대를 누르면 아래에 계정별 상세) · 빨간 선 = 비용률 = 물류비 ÷ 순매출 (오늘까지, 오른쪽 축) · 일별은 매출·비용 없는 휴무일 제외. 배송지당·1식당 비용은 매출·비용 분석 화면 카드에서 봅니다."
+      desc="막대 = 물류비 (항목별 누적) · 옅은 색 = 예상 (근무 기록 없는 인건비·연장 예상·마감 전 유류비, 오늘 이후 날짜는 전부 · '추정 포함' = 유류비 추정(마감 후 추적 안 됨), '예상 포함' = 유류비 예상 추가(마감 전)를 따로 쌓음 · 막대를 누르면 아래에 계정별 상세) · 빨간 선 = 비용률 = 물류비 ÷ 순매출 (오늘까지, 오른쪽 축) · 일별은 매출·비용 없는 휴무일 제외. 배송지당·1식당 비용은 매출·비용 분석 화면 카드에서 봅니다."
       right={(
         <div className="seg seg-r" role="group" aria-label="단위">
           {GRANS.map(([k, l]) => (
@@ -155,14 +155,14 @@ export default function CostMixPanel({ view, withEst = false }: { view: CostView
             onSelect={(i) => { const k = pickKey(pts[i].key); setPick(pick === k ? null : k); }} />}
       {items.length > 0 && (
         <div className="rr-legend">
-          {G.map((x) => <span key={x.key} className="rr-lg"><i style={{ background: x.color }} />{x.label}</span>)}
+          {G.filter((x) => !EXTRA.includes(x) || tot.g[x.key] > 0).map((x) => <span key={x.key} className="rr-lg"><i style={{ background: x.color }} />{x.label}</span>)}
           <span className="rr-lg"><i style={{ background: `#64748b${FADE}` }} />옅은 색 = 예상</span>
           <span className="rr-lg"><i className="rc-lg-line" style={{ background: RATE }} />비용률</span>
         </div>
       )}
       {selPt && (
         <CostDetailPanel from={view.from} to={view.to} d1={selPt.start} d2={selPt.end}
-          title={titleOf(selPt, g)} onClose={() => setPick(null)} />
+          title={titleOf(selPt, g)} est={est} barTotal={selPt.c} onClose={() => setPick(null)} />
       )}
 
       <DataTable columns={[{ label: "항목" }, { label: "금액", num: true }, { label: "비중", num: true }, { label: "이 중 예상", num: true }, { label: "영업일당", num: true }]}>

@@ -31,7 +31,7 @@ FUTURE_KEYS = COST_KEYS + ("fuel_plan",)   # [P8-0b-6] 오늘 이후 날짜 몫 
 
 
 def _blank() -> dict:
-    return {"net_revenue": 0, **{k: 0 for k in COST_KEYS + REF_KEYS}}
+    return {"net_revenue": 0, "rev_order": 0, **{k: 0 for k in COST_KEYS + REF_KEYS}}   # [P8-0b-7] rev_order = 오늘 이후 접수 주문(참고)
 
 
 def _d(v) -> date:
@@ -316,7 +316,7 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
         d = _d(v["date"])
         for m in v.get("managers") or []:
             mid = m.get("manager_id")
-            cell(d, mid)["net_revenue"] += int(m.get("net_revenue") or 0)            
+            cell(d, mid)["rev_order" if d > t else "net_revenue"] += int(m.get("net_revenue") or 0)   # [P8-0b-7] 오늘 이후 = 접수 주문(참고), 순매출 아님
             cell(d, mid)["cancel_loss"] += int(m.get("cancel_loss") or 0)
             if m.get("manager_name"):
                 names[mid] = m["manager_name"]
@@ -450,12 +450,34 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
         name = NO_ACCOUNT if mid is None else ((mgrs.get(mid) or {}).get("name") or names.get(mid) or f"계정 {mid}")
         rows.append(_finish({**acc, "manager_name": name, "fuel_tags": fuel_tag.get(mid), "future": future.get(mid)}))   # [P8-0b-6]
     rows.sort(key=lambda x: (x["manager_id"] is None, -x["net_revenue"]))
-    totals = _finish({k: sum(r[k] for r in rows) for k in ("net_revenue",) + COST_KEYS + REF_KEYS})
+    totals = _finish({k: sum(r[k] for r in rows) for k in ("net_revenue", "rev_order") + COST_KEYS + REF_KEYS})
     totals["future"] = {k: sum((r.get("future") or {}).get(k, 0) for r in rows) for k in FUTURE_KEYS}   # [P8-0b-6]
     if totals["cancel_loss"]:
         add("info", f"배송 취소로 받지 못한 매출 {totals['cancel_loss']:,}원 — 순매출에서 이미 빠져 이익에 반영됨 (물류비 합계에는 넣지 않음)")    
     if totals["labor_est"]:
         add("info", f"인건비 중 {totals['labor_est']:,}원은 예상 금액 (근무 기록 없는 날 · 오늘 이후 월급 몫·계약 시간)", link_month)
+    # ---------- [P8-0b-7] 순매출 예상 (오늘 이후 영업일 · 요일별 최근 실적) — 화면 '예상 포함' 전용, 합계·저장 영향 없음 ----------
+    from app.services import revenue_plan_calc as rp   # 함수 안 import = 기존 방식
+    fut_open = [d for d in days if d > t and is_open(d)]
+    rev_plan = {"by_day": {}, "total": 0, "basis": [], "samples": 0, "window": None}
+    if fut_open:
+        w0 = t - timedelta(days=rp.WINDOW_DAYS - 1)
+        src = list(rev_views)
+        if w0 < frm:
+            try:
+                src += _views(w0, min(frm - timedelta(days=1), t), now)
+            except Exception:  # noqa: BLE001 - 예상만 못 만듦
+                logger.exception("순매출 예상: 이전 기간 매출 조회 실패")
+        open_w = calendar_service.open_checker(w0, t)
+        actual = {}
+        for v in src:
+            d = _d(v["date"])
+            if w0 <= d <= t and not v.get("estimated") and open_w(d):
+                actual[d] = int((v.get("summary") or {}).get("net_revenue") or 0)
+        rev_plan = rp.plan(actual, fut_open, t)
+        rev_plan["window"] = [w0.isoformat(), t.isoformat()]
+    fuel_months = [{"month": f"{y}-{mo:02d}", "closed": (y, mo) in fuel_closed}
+                   for y, mo in sorted({(d.year, d.month) for d in days})]
     timing["total"] = round(time.perf_counter() - started, 2)
     logger.info("cost_view %s~%s %d일 %s", frm, to, len(days), timing)
     out = {"from": frm.isoformat(), "to": to.isoformat(), "days": len(days), "today": t.isoformat(),
@@ -463,7 +485,7 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
             "accounts": rows,
             "by_day": [{"date": d.isoformat(), **_finish(v), "open": bool(is_open(d)), "day_note": day_note(d, bool(is_open(d)))}
                        for d, v in sorted(by_day.items())],   # [P8-0b-5a] 휴무일 표시
-            "totals": totals, "issues": issues}
+            "totals": totals, "issues": issues, "rev_plan": rev_plan, "fuel_months": fuel_months}
     if cells_out:   # [P8-0a] 날짜 × 계정 (스냅샷 저장용 · 화면 응답에는 넣지 않음)
         def _nm(mid):
             return NO_ACCOUNT if mid is None else ((mgrs.get(mid) or {}).get("name") or names.get(mid) or f"계정 {mid}")

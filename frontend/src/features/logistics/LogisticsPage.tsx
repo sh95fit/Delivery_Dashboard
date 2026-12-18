@@ -57,112 +57,144 @@ function Cells({ r }: { r: CostRow }) {
   );
 }
 
-/* [P8-0b-6] 기록 기준 ↔ 예상·추정 포함 (화면 계산만 · 저장값·분석 숫자 그대로)
- * 기록 기준 = 오늘까지 입력된 기록 (근무 기록 없는 지난 날 인건비 예상·미마감 주유 기록 포함), 오늘 이후 날짜 몫 제외
- * 예상·추정 포함 = 오늘 이후 날짜 몫 + 유류비 예상 추가(마감 전) + 유류비 추정(마감 후 추적 안 됨)
- *                 순매출 = 남은 영업일을 지금까지 영업일당 순매출로 채운 예상 (이익·비용률도 그 기준) */
-type EstMode = "rec" | "all";
-type PlanInfo = { k: number; pastOpen: number; futOpen: number; rev: number; revPlan: number };
-type Pair = { rec: CostView; all: CostView; plan: PlanInfo };
+/* [P8-0b-7] 보기 3가지 — 화면 계산만 (물류비 합계·저장값·매출-비용 분석 숫자는 기록 기준 그대로)
+ * 기록 기준 = 오늘까지 입력된 금액 · 순매출 = 오늘까지 실제 (오늘 이후 날짜 몫·접수 주문 제외)
+ * 추정 포함 = 기록 기준 + 마감된 달의 추적 안 된 유류비(fuel_proxy) · 순매출은 실제 그대로
+ * 예상 포함 = 진행 중인 달을 월말까지: 오늘 이후 비용 몫 + 유류비 예상 추가(fuel_plan) + 순매출 예상(요일별 최근 실적) */
+type EstMode = "rec" | "proxy" | "plan";
+type RevPlan = NonNullable<CostView["rev_plan"]>;
+type Pair = Record<EstMode, CostView> & { raw: CostView; rp: RevPlan; revRec: number; revPlan: number;
+  hasProxy: boolean; hasPlan: boolean; closed: string[]; open: string[] };
+const EMPTY_PLAN: RevPlan = { by_day: {}, total: 0, basis: [], samples: 0, window: null };
 const pctOf = (c: number, r: number) => (r > 0 ? Math.round((c * 1000) / r) / 10 : null);
+const futOf = (r: CostRow) => api.COST_COLS.reduce((s, [k]) => s + (r.future?.[k] ?? 0), 0);
+const VIEW_INFO: Record<EstMode, string> = {
+  rec: "지금 보기: 기록 기준 — 오늘까지 실제로 입력된 매출·비용입니다. 오늘 이후 날짜와 접수만 된 주문은 넣지 않습니다.",
+  proxy: "지금 보기: 추정 포함 — 마감된 달에 주유 기록이 없는 회사 차량(회사 충전 시설을 쓰는 전기차 등)의 유류비를 경로 기준으로 더했습니다. 매출은 실제 금액 그대로입니다.",
+  plan: "지금 보기: 예상 포함 — 진행 중인 달을 이대로 월말까지 운영했을 때의 예상입니다 (오늘 이후 비용 + 유류비 예상 + 남은 영업일 순매출 예상).",
+};
 
-function adjRow<T extends CostRow>(r: T, mode: EstMode, k: number, futureDay: boolean): T {
-  const base: CostRow = r;
+function adjRow<T extends CostRow>(r: T, mode: EstMode, futureDay: boolean, rev: number): T {
   const patch: Partial<Record<CostKey, number>> = {};
-  let cost = base.cost_total;
-  let rev = base.net_revenue;
-  if (mode === "rec") {
+  let cost = r.cost_total;
+  if (mode !== "plan") {
     for (const [key] of api.COST_COLS) {
-      const v = futureDay ? base[key] : (base.future?.[key] ?? 0);
-      if (v) { patch[key] = base[key] - v; cost -= v; }
+      const v = futureDay ? r[key] : (r.future?.[key] ?? 0);
+      if (v) { patch[key] = r[key] - v; cost -= v; }
     }
-  } else {
-    cost += (base.fuel_plan || 0) + (base.fuel_proxy || 0);
-    rev = Math.round(rev * k);
   }
-  return { ...r, ...patch, net_revenue: rev, cost_total: cost, profit: rev - cost, cost_ratio: pctOf(cost, rev) };
+  const proxy = mode === "proxy" ? r.fuel_proxy || 0 : 0;
+  const plan = mode === "plan" ? r.fuel_plan || 0 : 0;
+  cost += proxy + plan;
+  return { ...r, ...patch, fuel_proxy: proxy, fuel_plan: plan, net_revenue: rev, cost_total: cost, profit: rev - cost, cost_ratio: pctOf(cost, rev) };
 }
 
 function adjustView(v: CostView): Pair {
-  let pastOpen = 0, futOpen = 0, rev = 0;
-  for (const d of v.by_day) {
-    const open = d.open !== false;
-    if (d.date > v.today) { if (open) futOpen += 1; } else { rev += d.net_revenue; if (open) pastOpen += 1; }
+  const rp = v.rev_plan ?? EMPTY_PLAN;
+  const revRec = v.totals.net_revenue;          // 백엔드: 오늘 이후 = 0 (접수 주문은 rev_order)
+  const revPlan = revRec + rp.total;
+  const k = revRec > 0 ? revPlan / revRec : 1;
+  const planRev = v.accounts.map((a) => Math.round(a.net_revenue * k));
+  if (planRev.length && revRec > 0) {
+    let top = 0;
+    v.accounts.forEach((a, i) => { if (a.net_revenue > v.accounts[top].net_revenue) top = i; });
+    planRev[top] += revPlan - planRev.reduce((s, x) => s + x, 0);   // 반올림 차이 = 가장 큰 계정 (계정 합 = 예상 순매출)
   }
-  const revPlan = pastOpen > 0 ? rev + Math.round((rev / pastOpen) * futOpen) : rev;
-  const plan = { k: rev > 0 ? revPlan / rev : 1, pastOpen, futOpen, rev, revPlan };
   const make = (mode: EstMode): CostView => ({
     ...v,
-    accounts: v.accounts.map((a) => adjRow(a, mode, plan.k, false)),
-    by_day: v.by_day.map((d) => adjRow(d, mode, 1, d.date > v.today)),
-    totals: adjRow(v.totals, mode, plan.k, false),
+    accounts: v.accounts.map((a, i) => adjRow(a, mode, false, mode === "plan" ? planRev[i] : a.net_revenue)),
+    by_day: v.by_day.map((d) => {
+      const fut = d.date > v.today;
+      return adjRow(d, mode, fut, mode === "plan" && fut ? (rp.by_day[d.date] ?? 0) : d.net_revenue);
+    }),
+    totals: adjRow(v.totals, mode, false, mode === "plan" ? revPlan : revRec),
   });
-  return { rec: make("rec"), all: make("all"), plan };
+  const months = v.fuel_months ?? [];
+  const open = months.filter((m) => !m.closed).map((m) => m.month);
+  return { rec: make("rec"), proxy: make("proxy"), plan: make("plan"), raw: v, rp, revRec, revPlan,
+    hasProxy: (v.totals.fuel_proxy || 0) > 0,
+    hasPlan: months.length ? open.length > 0 : v.to > v.today,
+    closed: months.filter((m) => m.closed).map((m) => m.month), open };
 }
 
 function EstBasis({ pair, mode }: { pair: Pair; mode: EstMode }) {
   const r = pair.rec.totals;
-  const a = pair.all.totals;
-  const p = pair.plan;
-  const fut = api.COST_COLS.reduce((s, [k]) => s + (a.future?.[k] ?? 0), 0);
-  const rows: Array<[string, string, number, boolean]> = [
-    ["인건비 예상 (근무 기록 없는 지난 날)", "근무 기록이 없는 날 = 월급 영업일 몫·시급 계약 시간 (연장 예상 포함)", r.labor_est + r.ot_expected, true],
-    ["유류비 미마감 기록", "마감 전 달에 지금까지 입력한 주유 기록 (마감하면 확정)", r.fuel_est, true],
-    ["오늘 이후 날짜 몫", "월급 영업일 몫·계약 시간 기준 (오늘 이후, 매출 없음)", fut, false],
-    ["유류비 예상 추가 (마감 전 달)", "차량별 한 달 예상 − 입력한 주유 기록 (0 미만 = 0) · 한 달 예상 = 지금까지 운행일 NAVER 유류비 + 남은 영업일 × 지금까지 운행 비율 × 운행일 하루 평균 (전기차 = 거리 ÷ 전비 × 충전 단가)", a.fuel_plan || 0, false],
-    ["유류비 추정 (마감 후 추적 안 됨)", "마감된 달에 주유 기록이 없는 회사 차량의 운행일 경로 × NAVER 유류비 (전기차 = 회사 충전 시설 이용으로 보고 충전 단가) · 경로 없는 운행일 = 그 차 하루 평균", a.fuel_proxy || 0, false],
-    ["순매출 예상", `남은 영업일 ${p.futOpen}일 × 지금까지 영업일당 순매출 (영업일 ${p.pastOpen}일 평균) · 이익·비용률 예상에만`, p.revPlan - p.rev, false],
+  const raw = pair.raw.totals;
+  const rp = pair.rp;
+  const rpTxt = rp.basis.length ? rp.basis.map((b) => `${b.wd} ${b.days}일 × ${won(b.avg)} (${b.how})`).join(" · ") : "남은 영업일 없음";
+  const ALL: EstMode[] = ["rec", "proxy", "plan"];
+  const rows: Array<[string, string, number, EstMode[]]> = [
+    ["근무 기록 미입력 인건비", "오늘까지 근무 기록이 없는 날 = 계약 조건(월급 영업일 몫·시급 계약 시간, 연장 예상 포함)으로 계산 — 근무 기록을 넣으면 실제 금액으로 바뀜", r.labor_est + r.ot_expected, ALL],
+    ["유류비 마감 전 입력분", "진행 중인 달에 지금까지 입력한 주유 기록 — 월 마감하면 확정 유류비", r.fuel_est, ALL],
+    ["유류비 추정 (마감된 달)", "마감됐는데 주유 기록이 없는 회사 차량의 운행일 경로 × NAVER 유류비 (전기차 = 회사 충전 시설 이용으로 보고 거리 ÷ 전비 × 충전 단가) = 추적 안 된 비용", raw.fuel_proxy || 0, ["proxy"]],
+    ["오늘 이후 비용 몫", "오늘 이후 날짜에 배정된 월급 영업일 몫·시급 계약 시간·차량 기간 비용", futOf(raw), ["plan"]],
+    ["유류비 예상 추가 (진행 중인 달)", "차량별 월말 예상 − 지금까지 입력한 주유 기록 (0 미만 = 0) · 월말 예상 = 지금까지 운행일 NAVER 유류비 + 남은 영업일 × 운행 비율 × 하루 평균", raw.fuel_plan || 0, ["plan"]],
+    ["순매출 예상 (남은 영업일)", `요일별 최근 실적 평균 — ${rpTxt}`, rp.total, ["plan"]],
   ];
+  const head = (m: EstMode, l: string) => ({ label: mode === m ? `${l} ◀ 지금` : l });
   return (
-    <Panel title="예상·추정 기준" desc={mode === "rec" ? "지금 보기 = 기록 기준 · 아래 '제외' 항목이 빠져 있음" : "지금 보기 = 예상·추정 포함 · 물류비 합계·분석 화면 숫자는 기록 기준 그대로"}>
-      <DataTable columns={[{ label: "항목" }, { label: "기준" }, { label: "금액", num: true }, { label: "기록 기준" }, { label: "예상·추정 포함" }]}>
-        {rows.map(([nm, basis, amt, inRec]) => (
+    <Panel title="보기 기준 — 무엇이 들어가나요?" desc="물류비 합계·매출-비용 분석의 숫자는 항상 '기록 기준'입니다. 추정·예상은 따로 관리하고 이 화면에서만 더해 봅니다.">
+      <DataTable columns={[{ label: "항목" }, { label: "산출 기준" }, { label: "금액", num: true }, head("rec", "기록 기준"), head("proxy", "추정 포함"), head("plan", "예상 포함")]}>
+        {rows.map(([nm, basis, amt, inc]) => (
           <tr key={nm}>
             <td>{nm}</td>
             <td className="small muted">{basis}</td>
             <td className="num">{amt ? num(amt) : "-"}</td>
-            <td>{inRec ? <Chip tone="neutral">포함</Chip> : <Chip tone="caution">제외</Chip>}</td>
-            <td><Chip tone="neutral">포함</Chip></td>
+            {ALL.map((m) => <td key={m}>{inc.includes(m) ? <Chip tone="neutral">포함</Chip> : <span className="muted">-</span>}</td>)}
           </tr>
         ))}
       </DataTable>
       <p className="small muted">
-        물류비 {won(r.cost_total)} → {won(a.cost_total)} · 비용률 {r.cost_ratio ?? "-"}% → {a.cost_ratio ?? "-"}% (예상 순매출 기준)
-        · 차량별 근거 = 확인 사항의 '유류비 예상/추정' 줄 · 계정 칩 = 회사 충전 추정·주유 기록 없음 추정·유류비 예상·자차·차량 미판정
+        유류비 마감 {pair.closed.join(", ") || "없음"} · 마감 전 {pair.open.join(", ") || "없음"}
+        {" · "}물류비 기록 {won(r.cost_total)}
+        {pair.hasProxy ? ` → 추정 포함 ${won(pair.proxy.totals.cost_total)}` : ""}
+        {pair.hasPlan ? ` → 월말 예상 ${won(pair.plan.totals.cost_total)}` : ""}
+        {(raw.rev_order || 0) > 0 ? ` · 참고: 오늘 이후 이미 접수된 주문 ${won(raw.rev_order || 0)} (예상과 비교용, 순매출 아님)` : ""}
       </p>
     </Panel>
   );
 }
 
-/* [S3-P2e · P8-0b-6] 유류비 카드 = 기록(마감 + 미마감) · 포함 보기면 예상·추정 따로 */
-function fuelCard(view: CostView, all: boolean) {
-  const t = view.totals;
+/* [S3-P2e · P8-0b-7] 유류비 카드 = 기록(마감 + 마감 전 입력) + 보기별 추정/예상 */
+function fuelCard(t: CostRow, mode: EstMode) {
   const rec = t.fuel + t.fuel_est;
-  const plus = all ? (t.fuel_plan || 0) + (t.fuel_proxy || 0) : 0;
-  const parts = [t.fuel ? `마감 ${won(t.fuel)}` : "", t.fuel_est ? `미마감 기록 ${won(t.fuel_est)}` : "",
-    all && t.fuel_plan ? `예상 추가 ${won(t.fuel_plan)}` : "", all && t.fuel_proxy ? `추정 ${won(t.fuel_proxy)}` : ""].filter(Boolean).join(" · ");
-  return { title: all ? "유류비 (예상·추정 포함)" : "유류비 (기록)", value: rec + plus,
-    sub: `${parts || "기록 없음"} · 참고 NCP ${won(t.ncp_fuel)}` };
+  const extra = mode === "proxy" ? t.fuel_proxy || 0 : mode === "plan" ? t.fuel_plan || 0 : 0;
+  const parts = [t.fuel ? `마감 ${won(t.fuel)}` : "", t.fuel_est ? `마감 전 입력 ${won(t.fuel_est)}` : "",
+    extra ? `${mode === "proxy" ? "추정" : "예상 추가"} ${won(extra)}` : ""].filter(Boolean).join(" + ");
+  return { title: mode === "rec" ? "유류비 (기록)" : mode === "proxy" ? "유류비 (추정 포함)" : "유류비 (월말 예상)",
+    value: rec + extra, sub: `${parts || "기록 없음"} · 참고 NCP ${won(t.ncp_fuel)}` };
 }
 
 function Body({ pair, mode, showDays, onShowDays }: { pair: Pair; mode: EstMode; showDays: boolean; onShowDays: (v: boolean) => void }) {
   const view = pair[mode];
   const t = view.totals;
-  const all = mode === "all";
-  const est = t.labor_est + t.ot_expected + t.fuel_est;
-  const fc = fuelCard(view, all);
+  const rec = pair.rec.totals;
+  const pend = rec.labor_est + rec.ot_expected + rec.fuel_est;
+  const fc = fuelCard(t, mode);
+  const futDays = pair.rp.basis.reduce((s, b) => s + b.days, 0);
+  const upto = view.today < view.to ? `${view.today}까지 실제 · ` : "";
+  const revCard = mode === "plan"
+    ? { title: "순매출 (월말 예상)", sub: `오늘까지 실제 ${won(pair.revRec)} + 남은 영업일 ${futDays}일 예상 ${won(pair.rp.total)}` }
+    : { title: "순매출 (실제)", sub: mode === "proxy" ? `${upto}추정은 비용에만 — 매출은 실제 금액` : `${upto}부가세 제외${t.cancel_loss ? ` · 배송 취소 −${won(t.cancel_loss)} 반영` : ""}` };
+  const costCard = mode === "rec"
+    ? { title: "물류비 (기록 기준)", sub: pend ? `확정 ${won(t.cost_total - pend)} + 기록 대기 ${won(pend)} (근무 기록 미입력 인건비·마감 전 주유)` : "모두 확정된 기록" }
+    : mode === "proxy"
+      ? { title: "물류비 (추정 포함)", sub: `기록 ${won(rec.cost_total)} + 추적 안 된 유류비 ${won(t.fuel_proxy || 0)}` }
+      : { title: "물류비 (월말 예상)", sub: `기록 ${won(rec.cost_total)} + 오늘 이후 ${won(futOf(pair.raw.totals))} + 유류비 예상 ${won(t.fuel_plan || 0)}` };
+  const tag = mode === "rec" ? "" : mode === "proxy" ? " (추정 포함)" : " (월말 예상)";
   return (
     <>
+      <p className="small muted mt">{VIEW_INFO[mode]}</p>
       <section className="stat-grid mt">
-        <Card title={all ? "순매출 (예상)" : "순매출"} sub={all ? `남은 영업일 ${pair.plan.futOpen}일 예상 포함` : t.cancel_loss ? `부가세 제외 · 배송 취소 −${won(t.cancel_loss)} 반영` : "부가세 제외"}>{won(t.net_revenue)}</Card>
-        <Card title={all ? "물류비 (예상·추정 포함)" : "물류비 (기록 기준)"} sub={all ? `기록 기준 ${won(pair.rec.totals.cost_total)}` : est ? `기록 없는 날 인건비 예상·미마감 유류비 ${won(est)} 포함` : "확정"}>{won(t.cost_total)}</Card>
-        <Card title={all ? "이익 (예상)" : "이익"} sub="순매출 − 물류비">{won(t.profit)}</Card>
-        <Card title={all ? "비용률 (예상)" : "비용률"} sub="물류비 ÷ 순매출">{ratio(t)}</Card>
+        <Card title={revCard.title} sub={revCard.sub}>{won(t.net_revenue)}</Card>
+        <Card title={costCard.title} sub={costCard.sub}>{won(t.cost_total)}</Card>
+        <Card title={`이익${tag}`} sub="순매출 − 물류비">{won(t.profit)}</Card>
+        <Card title={`비용률${tag}`} sub="물류비 ÷ 순매출 (낮을수록 좋음)">{ratio(t)}</Card>
         <Card title={fc.title} sub={fc.sub}>{won(fc.value)}</Card>
         <Card title="기간" sub={`${view.from} ~ ${view.to}`}>{`${view.days}일 · 영업 ${view.open_days}일`}</Card>
       </section>
 
-      <CostMixPanel view={view} withEst={mode === "all"} />
+      <CostMixPanel view={view} withEst={mode !== "rec"} est={mode} />
       <EstBasis pair={pair} mode={mode} />
 
       {view.issues.length > 0 && (
@@ -178,7 +210,7 @@ function Body({ pair, mode, showDays, onShowDays }: { pair: Pair; mode: EstMode;
 
       <Panel
         title="계정별"
-        desc="단위 원. 매출은 부가세 제외, 비용은 실제 부담액(부가세 공제 차량만 공급가액). 정규직 월급은 영업일(일요일·공휴일 제외)로 나눕니다. 유류비는 차량별 한 달 금액을 그 차가 실제 운행한 날(경로 또는 배송이 있는 날, 요일·공휴일 무관)의 주행거리 비중으로 나누고, 경로 기록이 없는 운행일은 그 차의 평소 하루 거리(중앙값)로 계산합니다. 차량 기간 비용은 영업일로 나눈 뒤 운행하지 않은 날의 몫을 같은 달 그 차의 운행일로 옮깁니다. 하루 금액은 그날 그 차로 실제 운행한 계정이 똑같이 나눕니다. '예상' 칸은 근무 기록이 없거나 유류비 마감 전인 금액입니다. '유류비 예상 추가'(마감 전 달)·'유류비 추정'(마감 후 주유 기록 없는 회사 차량)은 물류비 합계와 따로 관리하는 참고 칸이며, 위 '예상·추정 포함'에서만 더해집니다 (기준은 '예상·추정 기준' 표). 자차는 유류비가 인건비에 포함돼 추정하지 않습니다. 부가세 칸은 계약에 부가세 적용인 인력의 인건비+인센티브+특수 수당 × 10%로, 근무표 총지급액과 같은 기준입니다(연장 예상 제외). 맨 오른쪽 4칸(주행 km·주행 시간·NCP 예상 유류비·오피넷 기준)은 지도에 저장된 실제 경로 기준 참고값으로 물류비 합계에 넣지 않습니다. 주행 시간은 NAVER 예상 운전 시간(정차 시간 제외). NCP 예상 유류비는 차량 연비(없으면 NAVER 기본 14km/L), 오피넷 기준은 주행거리 ÷ 차량 연비 × 그날 오피넷 단가이며, 둘 다 연비를 넣거나 바꾸면 지난 날짜도 새 연비로 다시 계산됩니다."
+        desc="단위 원. 매출은 부가세 제외, 비용은 실제 부담액(부가세 공제 차량만 공급가액). 정규직 월급은 영업일(일요일·공휴일 제외)로 나눕니다. 유류비는 차량별 한 달 금액을 그 차가 실제 운행한 날(경로 또는 배송이 있는 날, 요일·공휴일 무관)의 주행거리 비중으로 나누고, 경로 기록이 없는 운행일은 그 차의 평소 하루 거리(중앙값)로 계산합니다. 차량 기간 비용은 영업일로 나눈 뒤 운행하지 않은 날의 몫을 같은 달 그 차의 운행일로 옮깁니다. 하루 금액은 그날 그 차로 실제 운행한 계정이 똑같이 나눕니다. '예상' 칸은 근무 기록이 없거나 유류비 마감 전인 금액입니다. '유류비 예상 추가'(마감 전 달)·'유류비 추정'(마감 후 주유 기록 없는 회사 차량)은 물류비 합계와 따로 관리하는 참고 칸이며, 위 보기 탭의 '추정 포함'(마감된 달)·'예상 포함'(진행 중인 달)에서만 더해집니다 (기준은 '보기 기준' 표). 자차는 유류비가 인건비에 포함돼 추정하지 않습니다. 부가세 칸은 계약에 부가세 적용인 인력의 인건비+인센티브+특수 수당 × 10%로, 근무표 총지급액과 같은 기준입니다(연장 예상 제외). 맨 오른쪽 4칸(주행 km·주행 시간·NCP 예상 유류비·오피넷 기준)은 지도에 저장된 실제 경로 기준 참고값으로 물류비 합계에 넣지 않습니다. 주행 시간은 NAVER 예상 운전 시간(정차 시간 제외). NCP 예상 유류비는 차량 연비(없으면 NAVER 기본 14km/L), 오피넷 기준은 주행거리 ÷ 차량 연비 × 그날 오피넷 단가이며, 둘 다 연비를 넣거나 바꾸면 지난 날짜도 새 연비로 다시 계산됩니다."
       >
         {view.accounts.length === 0 ? (
           <p className="muted">이 기간에 매출·비용이 없습니다.</p>
@@ -256,6 +288,7 @@ export default function LogisticsPage() {
   const [showDays, setShowDays] = useState(false);
   const [estMode, setEstMode] = useState<EstMode>("rec");   // [P8-0b-6] 기록 기준 ↔ 예상·추정 포함
   const pair = useMemo(() => (view ? adjustView(view) : null), [view]);
+  const em: EstMode = !pair ? "rec" : (estMode === "proxy" && !pair.hasProxy) || (estMode === "plan" && !pair.hasPlan) ? "rec" : estMode;   // [P8-0b-7] 해당 없는 보기 = 기록 기준
 
   const [qf, qt] = mode === "month" ? monthRange(month) : range;
 
@@ -296,8 +329,13 @@ export default function LogisticsPage() {
           <div className="row-gap">
             <div className="seg">{segBtn("month", "월")}{segBtn("range", "기간")}</div>
             <div className="seg" role="group" aria-label="보기">
-              <button type="button" className={estMode === "rec" ? "on" : undefined} onClick={() => setEstMode("rec")}>기록 기준</button>
-              <button type="button" className={estMode === "all" ? "on" : undefined} onClick={() => setEstMode("all")}>예상·추정 포함</button>
+              <button type="button" className={em === "rec" ? "on" : undefined} onClick={() => setEstMode("rec")}>기록 기준</button>
+              <button type="button" className={em === "proxy" ? "on" : undefined} disabled={!pair?.hasProxy}
+                title={pair?.hasProxy ? "마감된 달의 추적 안 된 유류비(회사 충전 등)를 더해 봄" : "이 기간에는 마감됐는데 기록 없는 유류비가 없습니다"}
+                onClick={() => setEstMode("proxy")}>추정 포함</button>
+              <button type="button" className={em === "plan" ? "on" : undefined} disabled={!pair?.hasPlan}
+                title={pair?.hasPlan ? "진행 중인 달을 월말까지 예상" : "이 기간은 모두 마감된 달입니다"}
+                onClick={() => setEstMode("plan")}>예상 포함</button>
             </div>
             {mode === "month" ? (
               <input type="month" className="input input-sm" value={month}
@@ -321,7 +359,7 @@ export default function LogisticsPage() {
         <>
           {error && <div className="mt"><ErrorBox message={error} /></div>}
           {loading && <Spinner label="물류비 계산 중… (1년 조회는 처음 20초 정도 걸립니다)" />}
-          {!loading && pair && <Body pair={pair} mode={estMode} showDays={showDays} onShowDays={setShowDays} />}
+          {!loading && pair && <Body pair={pair} mode={em} showDays={showDays} onShowDays={setShowDays} />}
         </>
       )}
     </PageLayout>

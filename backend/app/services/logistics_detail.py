@@ -53,7 +53,7 @@ def detail(frm: date, to: date, d1: date, d2: date) -> dict:
 
     def row(mid):
         return rows.setdefault(mid, {"manager_id": mid, "manager_name": aname.get(mid) or (ls.NO_ACCOUNT if mid is None else f"계정 {mid}"),
-                                     **{k: 0 for k in SUM_KEYS}, "_w": set(), "_v": {}, "_r": {}, "days": 0})
+                                     **{k: 0 for k in SUM_KEYS}, "_w": set(), "_v": {}, "_r": {}, "_f": {}, "days": 0})
 
     # 1) 금액 = 화면 칸 그대로
     for c in view.get("cells") or []:
@@ -63,6 +63,9 @@ def detail(frm: date, to: date, d1: date, d2: date) -> dict:
         r = row(c["manager_id"])
         for k in SUM_KEYS:
             r[k] += int(c.get(k) or 0)
+        if d > t:   # [P8-0b-7] 오늘 이후 날짜 몫 (화면 기록·추정 보기에서 뺌)
+            for k in ls.COST_KEYS + ("fuel_plan",):
+                r["_f"][k] = r["_f"].get(k, 0) + int(c.get(k) or 0)
         for w in c.get("workers") or []:
             nm = wname.get(int(w["worker_id"]), f"인력 {w['worker_id']}")
             r["_w"].add(nm + (" (동승)" if w.get("ride_along") else ""))
@@ -90,7 +93,7 @@ def detail(frm: date, to: date, d1: date, d2: date) -> dict:
     out = []
     for mid, r in rows.items():
         fin = ls._finish({k: r[k] for k in SUM_KEYS})
-        out.append({**fin, "manager_id": mid, "manager_name": r["manager_name"], "days": r["days"],
+        out.append({**fin, "manager_id": mid, "manager_name": r["manager_name"], "days": r["days"], "future": r["_f"],
                     "workers": sorted(r["_w"]),
                     "vehicles": [{"label": k, "days": v} for k, v in sorted(r["_v"].items(), key=lambda x: -x[1])],
                     "reasons": [{"text": k[0], "level": k[1], "days": v}

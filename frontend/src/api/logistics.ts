@@ -6,7 +6,7 @@ export type CostRow = Record<CostKey, number> & {
     net_revenue: number; cost_total: number; profit: number; cost_ratio: number | null;
     ncp_fuel: number; calc_fuel: number; route_m: number; route_km: number;   // S3-P2b 참고 (합계 제외)
     route_ms: number; route_min: number;                                       // S3-P2d-3 주행 시간 (NAVER 예상, 정차 제외)
-    cancel_loss: number;
+    cancel_loss: number; rev_order?: number;   // [P8-0b-7] 오늘 이후 접수 주문 (참고, 순매출 아님)
     fuel_plan: number; fuel_proxy: number;   // [P8-0b-6] 유류비 예상 추가(마감 전)·추정(마감 후 미추적) — 합계 미포함
     future?: Partial<Record<CostKey | "fuel_plan", number>> | null;   // [P8-0b-6] 오늘 이후 날짜 몫                                                       // S3-P2f 배송 취소로 받지 못한 매출 (순매출에서 이미 뺌)
 
@@ -17,6 +17,9 @@ export interface CostView {
   from: string; to: string; days: number; today: string; open_days: number;
   timing: Record<string, number>;
   accounts: CostAccount[]; by_day: CostDay[]; totals: CostRow;
+  rev_plan?: { by_day: Record<string, number>; total: number; samples: number; window?: string[] | null;
+    basis: Array<{ wd: string; how: string; avg: number; days: number }> } | null;   // [P8-0b-7] 순매출 예상 (요일별)
+  fuel_months?: Array<{ month: string; closed: boolean }>;                          // [P8-0b-7] 유류비 마감 여부
   issues: Array<{ level: "warn" | "info"; msg: string; link?: { to: string; label: string } | null }>;   // [S3-P2j] 바로가기
 }
 
