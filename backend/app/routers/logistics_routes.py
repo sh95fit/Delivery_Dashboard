@@ -9,6 +9,7 @@ from app.services import calendar_service as cal
 from app.services import logistics_service as svc
 from app.services import logistics_export
 from app.services import logistics_detail   # [P8-0b-5e]
+from app.services import logistics_explain   # [P8-0b-9]
 from app.services.excel_export import xlsx_response
 
 router = APIRouter(prefix="/logistics", tags=["logistics"])
@@ -47,3 +48,8 @@ def export_cost(frm: date = Query(..., alias="from"), to: date = Query(...), _: 
 def cost_detail(frm: date = Query(..., alias="from"), to: date = Query(...), d1: date = Query(...), d2: date = Query(...),
                 _: str = Depends(require_admin)):
     return guard(logistics_detail.detail, frm, to, d1, d2, fail="물류비 상세 조회 실패")
+
+
+@router.get("/explain")   # [P8-0b-9] 산출 상세 — 금액 = cost_view 그대로 + 산출식·근거·합계 밖 항목
+def cost_explain(frm: date = Query(..., alias="from"), to: date = Query(...), _: str = Depends(require_admin)):
+    return guard(logistics_explain.explain, frm, to, fail="물류비 산출 상세 조회 실패")
