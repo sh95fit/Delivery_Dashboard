@@ -312,14 +312,44 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
         inc_rows = f_inc.result()
 
     # ---------- 매출 (하루 카드와 같은 계산) ----------
+    # [P8-0b-8] 오늘까지 = 매출 관리와 같은 원천(판매된 모든 상품 행 · 노선 미연결 포함) → 물류비·매출 관리·분석 순매출 일치
+    # 오늘 이후 = 하루 집계 접수 주문(참고). 매출 관리 값을 못 쓰는 날(저장 대기·실패)만 하루 집계 그대로
+    sales_rev: dict = {}
+    if frm <= t:
+        from app.services import revenue_merge_calc as rm
+        from app.services import sales_service          # 함수 안 import = 순환 import 방지
+        try:
+            cur = _timed(timing, "sales", lambda: sales_service.load(frm, min(to, t), now))
+            if rm.usable(cur.get("failed")):
+                skip = list(cur.get("pending") or []) + [f["date"] for f in cur.get("failed") or [] if f.get("date")]
+                sales_rev = rm.by_day_manager(cur.get("stops") or [], skip)
+                if skip:
+                    add("warn", f"순매출: 매출 저장 대기·실패 {len(skip)}일은 하루 집계(주력 상품) 값 — 다시 조회하면 채워짐")
+            else:
+                add("warn", "순매출: 매출 관리 상품 행 조회 실패 — 하루 집계(주력 상품) 값으로 표시 (매출 관리와 다를 수 있음)")
+        except Exception:  # noqa: BLE001
+            logger.exception("물류비 순매출: 매출 관리 조회 실패 %s~%s", frm, to)
+            add("warn", "순매출: 매출 관리 조회 실패 — 하루 집계(주력 상품) 값으로 표시 (매출 관리와 다를 수 있음)")
+    unlinked = 0
     for v in rev_views:
         d = _d(v["date"])
+        day_sales = sales_rev.get(d) if d <= t else None
         for m in v.get("managers") or []:
             mid = m.get("manager_id")
-            cell(d, mid)["rev_order" if d > t else "net_revenue"] += int(m.get("net_revenue") or 0)   # [P8-0b-7] 오늘 이후 = 접수 주문(참고), 순매출 아님
-            cell(d, mid)["cancel_loss"] += int(m.get("cancel_loss") or 0)
             if m.get("manager_name"):
                 names[mid] = m["manager_name"]
+            if d > t:
+                cell(d, mid)["rev_order"] += int(m.get("net_revenue") or 0)   # [P8-0b-7] 오늘 이후 = 접수 주문(참고)
+                cell(d, mid)["cancel_loss"] += int(m.get("cancel_loss") or 0)
+            elif day_sales is None:
+                cell(d, mid)["net_revenue"] += int(m.get("net_revenue") or 0)
+                cell(d, mid)["cancel_loss"] += int(m.get("cancel_loss") or 0)
+        for mid, x in (day_sales or {}).items():
+            cell(d, mid)["net_revenue"] += x["net_revenue"]
+            cell(d, mid)["cancel_loss"] += x["cancel_loss"]
+            unlinked += x["unlinked"]
+    if unlinked:
+        add("info", f"노선 미연결 매출 {unlinked:,}원 — 배송 건에 안 붙은 주문(매출 관리 '노선 미연결'과 같음) → '{NO_ACCOUNT}' 줄에 포함")
 
     # ---------- 데일리 인센티브 · 특수 수당 (인센티브 화면 계산 그대로) ----------
     pending = 0
