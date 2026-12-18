@@ -55,6 +55,13 @@ def _recent(b: date, to: date, now: datetime) -> dict | None:
     return out
 
 
+def _gaps(a: date, b: date) -> list[dict]:
+    """[P8-a-20b] 인센티브 참고 기준이 직전 달에 있어도 잡히게 직전 달부터 읽고, 조회 달 경고만 돌려줌."""
+    prev = (a.replace(day=1) - timedelta(days=1)).replace(day=1)
+    first = a.strftime("%Y-%m")
+    return [g for g in ec.month_gaps(dash_db.rows(SQL_MONTH, {"a": prev, "b": b})) if g["month"] >= first]
+
+
 def explain(frm: date, to: date) -> dict:
     x = an._load(frm, to, "all")
     a, b, now = x["a"], x["b"], datetime.now(KST)
@@ -81,7 +88,7 @@ def explain(frm: date, to: date) -> dict:
         "no_delivery": [{"key": ac._key(r["manager_key"]), "name": _name(names, r["manager_key"]),
                          "days": int(r["days"] or 0), "cost": int(r["cost"] or 0), "est": int(r["est"] or 0)}
                         for r in dash_db.rows(SQL_NODEL, p)],
-        "gaps": ec.month_gaps(dash_db.rows(SQL_MONTH, p)),
+        "gaps": _gaps(a, b),
         "recent": _recent(b, to, now),
         "excluded": {"fuel_proxy": int(pr.get("p") or 0), "fuel_plan": int(pr.get("q") or 0)},
         "checks": ec.checks(mat, mv, cs, day_total),

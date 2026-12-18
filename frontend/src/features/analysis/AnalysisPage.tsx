@@ -9,13 +9,14 @@ import ErrorBox from "@/components/ui/ErrorBox";
 import Spinner from "@/components/ui/Spinner";
 import { useCan } from "@/layouts/perm";
 import * as api from "@/api/analysis";
-import type { AnalysisCards, DayPoint, Meal, Overview, RankRow, Special, SpecialCell } from "@/api/analysis";
+import type { AnalysisCards, DayPoint, ExplainData, Meal, Overview, RankRow, Special, SpecialCell } from "@/api/analysis";
 import { daysIncl, errText } from "@/lib/form";
 import { monthRange, num, todayKst, won } from "@/lib/format";
 import AccountDetail from "./AccountDetail";
 import PlaceTree from "./PlaceTree";
 import TrendPanel from "./TrendChart";
 import TermsPanel, { ANALYSIS_FROM_LABEL, KIND_INFO } from "./terms";
+import AnalysisExplain, { PeriodNotice } from "./AnalysisExplain";   // [P8-a-20b]
 
 /* [P8-a-2 · P8-a-4] 매출·비용 분석 — /analysis/overview·breakdown. 용어 = terms.tsx */
 type Mode = "month" | "range";
@@ -387,7 +388,7 @@ function DayPanels({ series }: { series: DayPoint[] }) {
   );
 }
 
-type Data = { ov: Overview; mgr: RankRow[]; acc: RankRow[]; reg: RankRow[] };
+type Data = { ov: Overview; mgr: RankRow[]; acc: RankRow[]; reg: RankRow[]; ex: ExplainData | null };
 
 function Lines({ items }: { items: Array<[string, ReactNode]> }) {
   return <div className="stat-lines">{items.map(([k, v]) => <div key={k}><span>{k}</span><span>{v}</span></div>)}</div>;
@@ -470,6 +471,7 @@ export default function AnalysisPage() {
   const [data, setData] = useState<Data | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [page, setPage] = useState<"sum" | "explain">("sum");   // [P8-a-20b]
   const [qf, qt] = mode === "month" ? monthRange(month) : range;
 
   useEffect(() => {
@@ -479,9 +481,9 @@ export default function AnalysisPage() {
     setError("");
     (async () => {
       try {
-        const ov = await api.getOverview(qf, qt, meal);
+        const [ov, ex] = await Promise.all([api.getOverview(qf, qt, meal), api.getExplain(qf, qt).catch(() => null)]);
         const [mg, ac, rg] = await Promise.all([api.getBreakdown("manager", qf, qt, meal), api.getBreakdown("account", qf, qt, meal), api.getBreakdown("region", qf, qt, meal)]);
-        if (alive) setData({ ov, mgr: mg.rows, acc: ac.rows, reg: rg.rows });
+        if (alive) setData({ ov, mgr: mg.rows, acc: ac.rows, reg: rg.rows, ex });
       } catch (e) {
         if (alive) { setData(null); setError(errText(e)); }
       } finally {
@@ -507,6 +509,10 @@ export default function AnalysisPage() {
       right={canView && (
         <div className="row-gap">
           <div className="seg">
+            <button type="button" className={page === "sum" ? "on" : undefined} onClick={() => setPage("sum")}>요약</button>
+            <button type="button" className={page === "explain" ? "on" : undefined} onClick={() => setPage("explain")}>산출 상세</button>
+          </div>
+          <div className="seg">
             {MEALS.map(([m, l]) => <button key={m} type="button" className={meal === m ? "on" : undefined} onClick={() => setMeal(m)}>{l}</button>)}
           </div>
           <div className="seg">{segBtn("month", "월")}{segBtn("range", "기간")}</div>
@@ -530,7 +536,9 @@ export default function AnalysisPage() {
         <>
           {error && <div className="mt"><ErrorBox message={error} /></div>}
           {loading && <Spinner label="분석 계산 중…" />}
-          {!loading && data && <Body d={data} meal={meal} />}
+          {!loading && data && <PeriodNotice ex={data.ex} from={qf} to={qt} />}
+          {!loading && data && (page === "sum" ? <Body d={data} meal={meal} />
+            : data.ex ? <AnalysisExplain ex={data.ex} /> : <ErrorBox message="산출 상세를 불러오지 못했습니다. 다시 조회해 주세요." />)}
         </>
       )}
     </PageLayout>

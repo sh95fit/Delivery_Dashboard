@@ -86,3 +86,25 @@ export const getBreakdown = (dim: Dim, from: string, to: string, meal: Meal) =>
   http<Breakdown>(`/api/analysis/breakdown?dim=${dim}&${q(from, to, meal)}`);
 export const getAccountDetail = (accountId: number, from: string, to: string, meal: Meal) =>
   http<AccountDetail>(`/api/analysis/account?account_id=${accountId}&${q(from, to, meal)}`);
+
+/* [P8-a-20] 산출 상세 — /analysis/explain (금액 = 분석 화면 그대로 · 전체 식사 기준) */
+export interface ExplainMatrixRow { kind: string; label: string; group: "direct" | "ops" | "exc"; n: number; time: number; est: number; vehicle: number; fuel: number; incentive: number; cost: number; gap: number }
+export interface ExplainCap { date: string; key: number; name: string; direct: number; limit: number; ops_before: number; kept: number; over: number }
+export interface ExplainGap { month: string; level: string; kind: string; amount: number; pct: number | null; msg: string }
+export interface ExplainRecent { from: string; to: string; days: Array<{ date: string; cost: number }>; cost: number; net_revenue: number | null; cost_rate: number | null }
+export interface ExplainData {
+  meta: { from: string; to: string; asked_from: string; asked_to: string; last: string; cap: number; notes: string[] };
+  summary: { cost: number; direct: number; ops: number; exc: number; ops_unalloc: number; moved: number };
+  matrix: ExplainMatrixRow[];
+  moved: Array<{ kind: string; label: string; cost: number }>;
+  kinds: Kind[];
+  caps: ExplainCap[];
+  unalloc: Array<{ key: number; name: string; cost: number; kinds: Array<{ kind: string; label: string; cost: number }> }>;
+  no_delivery: Array<{ key: number; name: string; days: number; cost: number; est: number }>;
+  gaps: ExplainGap[];
+  recent: ExplainRecent | null;
+  excluded: { fuel_proxy: number; fuel_plan: number };
+  checks: Array<{ name: string; left: number; right: number; diff: number }>;
+}
+export const getExplain = (from: string, to: string) =>
+  http<ExplainData>(`/api/analysis/explain?from=${from}&to=${to}`);
