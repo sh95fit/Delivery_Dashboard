@@ -12,6 +12,7 @@ import { useCan } from "@/layouts/perm";
 import * as api from "@/api/logistics";
 import type { CostKey, CostRow, CostView } from "@/api/logistics";
 import CostMixPanel from "./CostMix";   // [P8-a-18] 물류비 구성 추이·비중
+import CostExplainView from "./CostExplain";   // [P8-0b-10] 산출 상세
 import { daysIncl, errText } from "@/lib/form";
 import { monthRange, num, todayKst, won } from "@/lib/format";
 
@@ -287,6 +288,7 @@ export default function LogisticsPage() {
   const [error, setError] = useState("");
   const [showDays, setShowDays] = useState(false);
   const [estMode, setEstMode] = useState<EstMode>("rec");   // [P8-0b-6] 기록 기준 ↔ 예상·추정 포함
+  const [page, setPage] = useState<"sum" | "explain">("sum");   // [P8-0b-10] 요약 ↔ 산출 상세
   const pair = useMemo(() => (view ? adjustView(view) : null), [view]);
   const em: EstMode = !pair ? "rec" : (estMode === "proxy" && !pair.hasProxy) || (estMode === "plan" && !pair.hasPlan) ? "rec" : estMode;   // [P8-0b-7] 해당 없는 보기 = 기록 기준
 
@@ -327,6 +329,11 @@ export default function LogisticsPage() {
       right={
         canView && (
           <div className="row-gap">
+            <div className="seg" role="group" aria-label="화면">
+              <button type="button" className={page === "sum" ? "on" : undefined} onClick={() => setPage("sum")}>요약</button>
+              <button type="button" className={page === "explain" ? "on" : undefined} onClick={() => setPage("explain")}
+                title="비용 산출식·배분·추정/예상 기준·합계에 빠진 항목">산출 상세</button>
+            </div>
             <div className="seg">{segBtn("month", "월")}{segBtn("range", "기간")}</div>
             <div className="seg" role="group" aria-label="보기">
               <button type="button" className={em === "rec" ? "on" : undefined} onClick={() => setEstMode("rec")}>기록 기준</button>
@@ -359,7 +366,8 @@ export default function LogisticsPage() {
         <>
           {error && <div className="mt"><ErrorBox message={error} /></div>}
           {loading && <Spinner label="물류비 계산 중… (1년 조회는 처음 20초 정도 걸립니다)" />}
-          {!loading && pair && <Body pair={pair} mode={em} showDays={showDays} onShowDays={setShowDays} />}
+          {!loading && pair && page === "sum" && <Body pair={pair} mode={em} showDays={showDays} onShowDays={setShowDays} />}
+          {page === "explain" && <CostExplainView from={qf} to={qt} tick={tick} />}
         </>
       )}
     </PageLayout>
