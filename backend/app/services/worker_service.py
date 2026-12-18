@@ -101,6 +101,7 @@ def list_workers() -> list[dict]:
         out.append({
             "id": wid, "name": w["name"], "income_type": w["income_type"], "active": bool(w["active"]),
             "memo": w.get("memo"), "legacy_manager_id": w.get("legacy_manager_id"),
+            "backup_manager": bool(w.get("backup_manager")),   # [P8-a-21]
             "start_date": _iso(w.get("start_date")),            
             "end_date": _iso(w.get("end_date")), "last_pay_full": w.get("last_pay_full") is not False,
             "last_pay_amount": w.get("last_pay_amount"),
@@ -371,3 +372,12 @@ def delete_account(aid: int, email: str) -> None:
         check_account(conn, int(row[1]), aid, None)     # [S3-P2h-3e] 지우면 앞 이력이 길어져 겹칠 수 있음
         conn.execute(text("UPDATE worker_accounts SET deleted_at = NOW(), deleted_by = :e WHERE id = :a"),
                      {"a": aid, "e": email})
+
+
+def set_backup_manager(wid: int, on: bool, email: str) -> None:
+    """[P8-a-21] 백업 관리자 — 매출·비용 분석 분류에만 쓰임 (물류비·저장본 금액 불변, 이력 없음)."""
+    with get_dash_engine().begin() as conn:
+        res = conn.execute(text("UPDATE workers SET backup_manager = :b, updated_by = :e, updated_at = NOW() "
+                                "WHERE id = :w AND deleted_at IS NULL"), {"b": bool(on), "e": email, "w": wid})
+        if res.rowcount == 0:
+            raise ValueError("인력을 찾을 수 없습니다")

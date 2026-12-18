@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 
 from app.auth import get_current_email
 from app.deps import guard, memo, require_admin
@@ -139,4 +140,15 @@ def add_worker_vehicle_day(wid: int, body: WorkerVehicleDayIn, email: str = Depe
 @router.delete("/vehicle-days/{did}")
 def delete_worker_vehicle_day(did: int, email: str = Depends(require_admin)):
     guard(wv.delete_day, did, email, fail="삭제 실패")
+    return {"ok": True}
+
+
+# ---------- P8-a-21 백업 관리자 (분석 분류용)
+class BackupIn(BaseModel):
+    on: bool
+
+
+@router.put("/{wid}/backup")
+def set_backup(wid: int, body: BackupIn, email: str = Depends(require_admin)):
+    guard(svc.set_backup_manager, wid, body.on, email, fail="백업 관리자 저장 실패")
     return {"ok": True}

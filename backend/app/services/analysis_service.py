@@ -110,6 +110,39 @@ SQL_PROXY = ("SELECT COALESCE(SUM(fuel_proxy), 0) AS p, COALESCE(SUM(fuel_plan),
 SQL_MONTHS = ("SELECT month, alloc_version, alloc_saved_at FROM fact_cost_month "
               "WHERE month BETWEEN :a AND :b ORDER BY month")
 
+SQL_ROLE = """
+SELECT k.work_date, k.manager_key, h.pay_type, COALESCE(h.backup_manager, FALSE) AS backup
+FROM (SELECT DISTINCT work_date, manager_key FROM fact_cost_stop
+      WHERE work_date BETWEEN :a AND :b AND manager_key >= 0) k
+LEFT JOIN LATERAL (
+    SELECT w.backup_manager,
+           (SELECT r.pay_type FROM worker_pay_rates r
+            WHERE r.worker_id = a.worker_id AND r.deleted_at IS NULL AND r.effective_from <= k.work_date
+            ORDER BY r.effective_from DESC LIMIT 1) AS pay_type
+    FROM worker_accounts a
+    JOIN workers w ON w.id = a.worker_id AND w.deleted_at IS NULL
+    WHERE a.manager_id = k.manager_key AND a.deleted_at IS NULL AND a.start_date <= k.work_date
+      AND (w.end_date IS NULL OR w.end_date >= k.work_date)
+      AND NOT EXISTS (SELECT 1 FROM worker_accounts a2
+                      WHERE a2.worker_id = a.worker_id AND a2.deleted_at IS NULL
+                        AND a2.start_date > a.start_date AND a2.start_date <= k.work_date)
+    ORDER BY a.start_date DESC LIMIT 1) h ON TRUE
+"""   # [P8-a-21] 날짜·노선별 담당 인력의 백업 관리자 여부·급여 유형 (그날 예외 worker_account_overrides 미반영)
+
+
+def _roles(a: date, b: date) -> dict:
+    try:
+        return {(r["work_date"], int(r["manager_key"])): {"backup": bool(r["backup"]), "pay_type": r.get("pay_type")}
+                for r in dash_db.rows(SQL_ROLE, {"a": a, "b": b})}
+    except Exception:  # noqa: BLE001 - 못 읽으면 재분류 없이 기존 분류
+        logger.exception("백업 관리자·급여 유형 조회 실패 — 재분류 없이 계산")
+        return {}
+
+
+def _alloc(sql: str, a: date, b: date) -> list[dict]:
+    """[P8-a-21] 배분 줄 -> 백업 대기·결원(유급) 재분류 -> 공통비 상한. 저장값 그대로, 분석 계산에서만."""
+    return ac.cap_ops(ac.reclass_backup(dash_db.rows(sql, {"a": a, "b": b}), _roles(a, b)))
+
 
 def _load(frm: date, to: date, meal: str) -> dict:
     calc.check(meal=meal)
@@ -124,8 +157,11 @@ def _load(frm: date, to: date, meal: str) -> dict:
     if px or pq:
         parts = ([f"유류비 추정(마감 후 추적 안 됨) {px:,}원"] if px else []) + ([f"유류비 예상 추가(마감 전) {pq:,}원"] if pq else [])
         notes.append(" · ".join(parts) + " — 물류비·순위·단가에 미포함 (물류비 화면 '예상·추정 포함'에서 더해 봄)")
-    alloc = ac.cap_ops(dash_db.rows(SQL_ALLOC, {"a": a, "b": b}))
+    alloc = _alloc(SQL_ALLOC, a, b)
     shares, unalloc = ac.common_shares(alloc)
+    rcs = sum(int(r.get("cost_total") or 0) for r in alloc if r.get("orig_kind") and r.get("extra_kind") != "ops_over")
+    if rcs:   # [P8-a-21]
+        notes.append(f"백업 관리자 대기·결원(유급) {rcs:,}원 — 운영 공통비로 분류해 그날 전체 노선 배송 건에 나눔 (물류비 합계·저장값 불변)")
     return {"a": a, "b": b, "notes": notes, "cur": cur, "px": px + pq, "stops": calc.pick_meal(cur["stops"], meal),
             "cost_day": dash_db.rows(SQL_COST_DAY, {"a": a, "b": b}),
             "alloc": alloc, "shares": shares, "unalloc": unalloc}
@@ -171,7 +207,7 @@ def breakdown(frm: date, to: date, dim: str, meal: str = "all") -> dict:
                 names.setdefault(int(s["manager_id"]), s["manager_name"])
         rows = ac.rank_managers(x["stops"], x["alloc"], meal, names, x["shares"], x["unalloc"])
     elif dim == "region":
-        rows = ac.rank_regions(x["stops"], ac.cap_ops(dash_db.rows(SQL_ALLOC_REGION, {"a": x["a"], "b": x["b"]})), meal)
+        rows = ac.rank_regions(x["stops"], _alloc(SQL_ALLOC_REGION, x["a"], x["b"]), meal)
     else:
         rows = ac.rank_accounts(x["stops"], x["alloc"], meal, x["shares"])
         names = ss._account_names(r["key"] for r in rows if r["key"] != ac.NO_KEY)
@@ -253,7 +289,7 @@ def account_detail(frm: date, to: date, account_id: int, meal: str = "all") -> d
     rows = dash_db.rows(SQL_ACC_STOPS.format(acc=acc, meal=ml), p)
     gaps = dash_db.rows(SQL_ACC_GAPS.format(acc=acc, meal=ml), p)
     bases = dash_db.rows(SQL_ACC_BASE.format(acc=acc, meal=ml), p)
-    alloc = ac.cap_ops(dash_db.rows(SQL_ALLOC, {"a": a, "b": b}))
+    alloc = _alloc(SQL_ALLOC, a, b)
     shares, _ = ac.common_shares(alloc)
     gshare: dict = {}
     for r, sh in zip(alloc, shares):

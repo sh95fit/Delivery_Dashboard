@@ -1,0 +1,55 @@
+from datetime import date
+
+from app.services import analysis_calc as ac
+from app.services import analysis_explain_calc as ec
+
+D, E = date(2026, 11, 4), date(2026, 11, 5)
+
+
+def _r(d, mk, kind, cost):
+    stop = kind is None
+    return {"work_date": d, "manager_key": mk, "row_kind": "stop" if stop else "extra", "extra_kind": kind,
+            "account_id": 1 if stop else None, "meal": "lunch" if stop else None, "is_internal": False, "n": 1,
+            "cost_total": cost, "extra_ms": 0, "drive_ms": 0, "entry_ms": 0, "dist_m": 0, "entry_m": 0,
+            "fuel": 0, "charge": 0}
+
+
+M, H, B = ({"backup": False, "pay_type": "monthly"}, {"backup": False, "pay_type": "hourly"},
+           {"backup": True, "pay_type": "monthly"})
+ROLES = {(D, 12): B, (D, 14): M, (D, 7): H, (D, 8): M, (E, 12): B, (E, 14): M, (E, 8): M}
+ALLOC = [_r(D, 12, None, 20000), _r(D, 12, "off_route", 150000), _r(D, 14, "no_delivery", 180000),
+         _r(D, 7, "no_delivery", 30000), _r(D, 8, None, 60000),
+         _r(E, 12, "no_delivery", 180000), _r(E, 14, "no_delivery", 180000), _r(E, 8, None, 50000)]
+
+
+def test_reclass_kinds_only():
+    out = ac.reclass_backup(ALLOC, ROLES)
+    assert [r["extra_kind"] for r in out] == [None, "backup_standby", "vacancy_paid", "no_delivery", None,
+                                              "backup_standby", "no_delivery", None]
+    assert sum(r["cost_total"] for r in out) == sum(r["cost_total"] for r in ALLOC)
+    assert ac.reclass_backup(ALLOC, {}) is ALLOC
+
+
+def test_pool_shared_over_all_routes_no_cap():
+    out = ac.cap_ops(ac.reclass_backup(ALLOC, ROLES))
+    assert not [r for r in out if r["extra_kind"] == "ops_over"]
+    shares, unalloc = ac.common_shares(out)
+    assert unalloc == {}
+    assert [sum(s.values()) for s in shares[:5]] == [82500, 0, 0, 0, 247500]
+    assert sum(shares[7].values()) == 180000
+    cs = ac.cost_summary(out, "all", shares, unalloc)
+    assert (cs["direct"], cs["ops"], cs["exc"], cs["total"]) == (130000, 510000, 210000, 850000)
+
+
+def test_explain_checks_with_shift():
+    mat = ec.matrix([{"row_kind": "stop", "extra_kind": None, "n": 3, "labor": 130000, "cost_total": 130000},
+                     {"row_kind": "extra", "extra_kind": "off_route", "n": 1, "labor": 150000, "cost_total": 150000},
+                     {"row_kind": "extra", "extra_kind": "no_delivery", "n": 4, "labor": 570000, "cost_total": 570000}])
+    out = ac.cap_ops(ac.reclass_backup(ALLOC, ROLES))
+    shares, unalloc = ac.common_shares(out)
+    cs = ac.cost_summary(out, "all", shares, unalloc)
+    assert ec.moved(mat, out) == {}
+    rc = ec.reclassed(out)
+    shift = sum(r["cost"] for r in rc if r["shift"])
+    assert shift == 360000
+    assert [c["diff"] for c in ec.checks(mat, {}, cs, 850000, shift)] == [0, 0, 0, 0, 0]

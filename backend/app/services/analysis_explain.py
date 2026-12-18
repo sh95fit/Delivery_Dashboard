@@ -68,6 +68,7 @@ def explain(frm: date, to: date) -> dict:
     p = {"a": a, "b": b}
     mat = ec.matrix(dash_db.rows(SQL_KIND, p))
     mv = ec.moved(mat, x["alloc"])
+    rc = ec.reclassed(x["alloc"])   # [P8-a-21]
     cs = ac.cost_summary(x["alloc"], "all", x["shares"], x["unalloc"])
     day_total = sum(int(r.get("cost_total") or 0) for r in x["cost_day"])
     names = {ac._key(r.get("manager_key")): r.get("manager_name") for r in x["cost_day"] if r.get("manager_name")}
@@ -91,5 +92,6 @@ def explain(frm: date, to: date) -> dict:
         "gaps": _gaps(a, b),
         "recent": _recent(b, to, now),
         "excluded": {"fuel_proxy": int(pr.get("p") or 0), "fuel_plan": int(pr.get("q") or 0)},
-        "checks": ec.checks(mat, mv, cs, day_total),
+        "reclass": rc,
+        "checks": ec.checks(mat, mv, cs, day_total, sum(r["cost"] for r in rc if r["shift"])),
     }

@@ -35,7 +35,7 @@ def moved(mat: list[dict], alloc: list[dict]) -> dict:
     after: dict = {}
     for r in alloc:
         if r.get("row_kind") != "stop" and r.get("extra_kind") != "ops_over":
-            k = r.get("extra_kind") or "etc"
+            k = r.get("orig_kind") or r.get("extra_kind") or "etc"   # [P8-a-21] 재분류 전 종류 기준
             after[k] = after.get(k, 0) + _i(r.get("cost_total"))
     return {m["kind"]: m["cost"] - after.get(m["kind"], 0) for m in mat
             if m["group"] == "ops" and m["cost"] != after.get(m["kind"], 0)}
@@ -83,12 +83,29 @@ def month_gaps(rows: list[dict]) -> list[dict]:
     return out
 
 
-def checks(mat: list[dict], mv: dict, cs: dict, day_total: int) -> list[dict]:
+def checks(mat: list[dict], mv: dict, cs: dict, day_total: int, shift: int = 0) -> list[dict]:
+    """shift = [P8-a-21] 예외 비용 -> 운영 공통비로 재분류한 금액."""
     s = lambda g: sum(m["cost"] for m in mat if m["group"] == g)  # noqa: E731
     over, total = sum(mv.values()), sum(m["cost"] for m in mat)
     items = [("배송 직접비 = 카드 직접비", s("direct"), cs["direct"]),
-             ("공통비(저장) − 상한 이동 = 카드 공통비", s("ops") - over, cs["ops"]),
-             ("예외(저장) + 상한 이동 = 카드 예외 비용", s("exc") + over, cs["exc"]),
+             ("공통비(저장) − 상한 이동 + 재분류 = 카드 공통비", s("ops") - over + shift, cs["ops"]),
+             ("예외(저장) + 상한 이동 − 재분류 = 카드 예외 비용", s("exc") + over - shift, cs["exc"]),
              ("배분 합계 = 물류비(일 합계)", total, day_total),
              ("구성 합 = 줄 합계", total - sum(m["gap"] for m in mat), total)]
     return [{"name": n, "left": a, "right": b, "diff": a - b} for n, a, b in items]
+
+
+def reclassed(alloc: list[dict]) -> list[dict]:
+    """[P8-a-21] 재분류 내역: 원래 종류 -> 분석 종류, 건수·날짜 수·금액. shift = 예외↔공통비 그룹이 바뀜."""
+    g: dict = {}
+    for r in alloc:
+        o, t = r.get("orig_kind"), r.get("extra_kind")
+        if not o or t == "ops_over":
+            continue
+        e = g.setdefault((o, t), {"from": o, "from_label": ac.EXTRA_LABEL.get(o, o), "to": t,
+                                  "to_label": ac.EXTRA_LABEL.get(t, t), "shift": ac.group_of(o) != ac.group_of(t),
+                                  "n": 0, "days": set(), "cost": 0})
+        e["n"] += _i(r.get("n"))
+        e["days"].add(ac._iso(r["work_date"]))
+        e["cost"] += _i(r.get("cost_total"))
+    return [{**e, "days": len(e["days"])} for e in sorted(g.values(), key=lambda x: -x["cost"])]

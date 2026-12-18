@@ -27,8 +27,11 @@ EXTRA_LABEL = {   # [P8-a-5] 측정 구간이 이름에서 드러나게 (화면 
     "long_gap": "추가 소요 30분 초과분", "after_off": "현장 퇴근 후", "ride_along": "동승 인건비", "no_delivery": "배송 없는 날",
     "unassigned": "노선 미지정", "off_route": "월급제 운행 외 시간",
     "ops_over": "공통비 상한 초과분",
+    "backup_standby": "백업 관리자 대기", "vacancy_paid": "결원(유급)",   # [P8-a-21]
 }
-OPS_KINDS = ("prep", "return", "after_return", "wait", "off_route", "ride_along", "after_off")
+OPS_KINDS = ("prep", "return", "after_return", "wait", "off_route", "ride_along", "after_off",
+             "backup_standby", "vacancy_paid")
+POOL_KINDS = ("backup_standby", "vacancy_paid")   # [P8-a-21] 그날 전체 노선 배송 건에 나눔 · 공통비 상한 제외
 EXC_KINDS = ("long_gap", "no_delivery", "unassigned", "ops_over")
 TIME_PARTS = (("drive_ms", "운전"), ("dwell_ms", "처리"), ("extra_ms", "추가 소요"), ("entry_ms", "노선 진입"))
 SUM_KEYS = ("time_cost", "veh_cost", "fuel_cost", "inc_cost",
@@ -106,7 +109,7 @@ def cap_ops(alloc: list[dict], cap: float = OPS_CAP) -> list[dict]:
     for idx in by.values():
         d = sum(_i(alloc[i].get("cost_total")) for i in idx if alloc[i]["row_kind"] == "stop")
         ops = [i for i in idx if alloc[i]["row_kind"] != "stop" and group_of(alloc[i].get("extra_kind")) == "ops"
-               and _i(alloc[i].get("cost_total")) > 0]
+               and alloc[i].get("extra_kind") not in POOL_KINDS and _i(alloc[i].get("cost_total")) > 0]
         s = sum(_i(alloc[i].get("cost_total")) for i in ops)
         limit = int(d * cap)
         if d <= 0 or s <= limit:
@@ -133,6 +136,10 @@ def common_shares(alloc: list[dict]) -> tuple[list[dict], dict]:
     by_rd: dict = {}
     for i, r in enumerate(alloc):
         by_rd.setdefault((r["work_date"], _key(r.get("manager_key"))), []).append(i)
+    day_stops: dict = {}   # [P8-a-21] POOL_KINDS = 그날 전체 노선 배송 건
+    for i, r in enumerate(alloc):
+        if r["row_kind"] == "stop":
+            day_stops.setdefault(r["work_date"], []).append(i)
     for (_, mk), idx in by_rd.items():
         stops = [i for i in idx if alloc[i]["row_kind"] == "stop"]
         for i in idx:
@@ -142,7 +149,10 @@ def common_shares(alloc: list[dict]) -> tuple[list[dict], dict]:
             if r["row_kind"] == "stop" or group_of(k) != "ops" or not c:
                 continue
             m = r.get("meal")
-            tgt = [j for j in stops if m and alloc[j].get("meal") == m] or stops
+            if k in POOL_KINDS:
+                tgt = day_stops.get(r["work_date"], [])
+            else:
+                tgt = [j for j in stops if m and alloc[j].get("meal") == m] or stops
             if not tgt:
                 per = unalloc.setdefault(mk, {})
                 per[k] = per.get(k, 0) + c
@@ -535,3 +545,29 @@ def special_table(dates: list, stops: list[dict], cost_by: dict, kind_of) -> dic
         rows.append({"kind": k, "label": label, "total": _scell(*t),
                      "cells": [{"col": c, "label": cl, **_scell(*cols[c])} for c, cl in SPECIAL_COLS if c in cols]})
     return {"rows": rows, "total": _scell(*tot)}
+
+
+# ---------------------------------------------------------------- [P8-a-21] 백업 관리자 · 결원(유급)
+def reclass_backup(alloc: list[dict], roles: dict) -> list[dict]:
+    """종류 이름만 바꿈 (금액·줄 수 불변, 원래 종류 = orig_kind). cap_ops · common_shares 전에 호출.
+    roles = {(work_date, manager_key): {"backup": bool, "pay_type": "monthly"|"hourly"|...}}
+    - 백업 관리자 노선: 배송 없는 날(no_delivery) · 운행 외 시간(off_route) -> backup_standby
+    - 백업 관리자가 배송한 날: 월급제 노선의 배송 없는 날 -> vacancy_paid (시급제는 그대로 = 예외 비용)
+    둘 다 운영 공통비 — 그날 전체 노선 배송 건에 직접비 비중대로 나눔 (POOL_KINDS)."""
+    if not roles:
+        return alloc
+    has_stop = {(r["work_date"], _key(r.get("manager_key"))) for r in alloc if r["row_kind"] == "stop"}
+    backup_days = {d for d, k in has_stop if (roles.get((d, k)) or {}).get("backup")}
+    out = []
+    for r in alloc:
+        k, d = r.get("extra_kind"), r["work_date"]
+        role = roles.get((d, _key(r.get("manager_key")))) or {}
+        new = None
+        if r["row_kind"] != "stop":
+            if role.get("backup"):
+                if k in ("no_delivery", "off_route"):
+                    new = "backup_standby"
+            elif k == "no_delivery" and d in backup_days and role.get("pay_type") == "monthly":
+                new = "vacancy_paid"
+        out.append({**r, "extra_kind": new, "orig_kind": k} if new else r)
+    return out
