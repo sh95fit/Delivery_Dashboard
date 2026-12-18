@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app.deps import guard, require_admin
 from app.services import analysis_service as svc
+from app.services import analysis_explain   # [P8-a-20]
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
 
@@ -29,3 +30,8 @@ def get_account_detail(account_id: int = Query(...),
     """[P8-a-3] 고객사 직접비 산정 근거 (배송 건별 시간·비용·표시)."""
     return guard(svc.account_detail, from_date, to_date, account_id, meal, fail="고객사 비용 근거 조회 실패")
 
+
+@router.get("/explain")   # [P8-a-20] 산출 상세 — 금액 = 분석 화면 그대로 + 구성·상한 이동·빠진 날·입력 경고·검산
+def get_explain(from_date: date_type = Query(..., alias="from"), to_date: date_type = Query(..., alias="to"),
+                _: str = Depends(require_admin)):
+    return guard(analysis_explain.explain, from_date, to_date, fail="분석 산출 상세 조회 실패")
