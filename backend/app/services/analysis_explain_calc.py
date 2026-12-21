@@ -5,6 +5,8 @@ from app.services import analysis_calc as ac
 
 TIME_COLS = ("labor", "labor_est", "ot_expected", "extras", "vat")
 GROUP_ORDER = {"direct": 0, "ops": 1, "exc": 2}
+OFF_LABEL = {"annual": "연차·휴가", "sick": "병가", "personal": "개인 사정", "factory": "공장 휴무",
+             "holiday": "공휴일", "other": "기타"}   # [P8-a-24] frontend api/worklogs OFF_REASONS와 같게
 
 
 def _i(v) -> int:
@@ -103,8 +105,9 @@ def reclassed(alloc: list[dict]) -> list[dict]:
         if not o or t == "ops_over":
             continue
         why = r.get("vac_why")   # [P8-a-21c]
-        tl = ac.EXTRA_LABEL.get(t, t) + {"log": " · 근무 기록 있음", "nolog": " · 결근·휴무 추정"}.get(why, "")
-        e = g.setdefault((o, t, why), {"from": o, "from_label": ac.EXTRA_LABEL.get(o, o), "to": t,
+        off = r.get("vac_off") if why == "off" else None   # [P8-a-24]
+        tl = ac.EXTRA_LABEL.get(t, t) + (f" · 휴무 지정({OFF_LABEL.get(off, off)})" if off else {"log": " · 근무 기록 있음", "nolog": " · 결근·휴무 추정"}.get(why, ""))
+        e = g.setdefault((o, t, why, off), {"from": o, "from_label": ac.EXTRA_LABEL.get(o, o), "to": t,
                                   "to_label": tl, "shift": ac.group_of(o) != ac.group_of(t),
                                   "n": 0, "days": set(), "cost": 0})
         e["n"] += _i(r.get("n"))

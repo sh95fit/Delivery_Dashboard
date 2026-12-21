@@ -56,3 +56,12 @@ def test_explain_checks_with_shift():
     shift = sum(r["cost"] for r in rc if r["shift"])
     assert shift == 540000
     assert [c["diff"] for c in ec.checks(mat, {}, cs, 850000, shift)] == [0, 0, 0, 0, 0]
+
+
+def test_vac_why_off_first():
+    """[P8-a-24] 휴무 지정이 근무 기록보다 먼저."""
+    roles = {(D, 14): {"backup": False, "pay_type": "monthly", "has_log": True, "off_reason": "annual"}}
+    out = ac.reclass_backup([_r(D, 14, "no_delivery", 180000)], roles)
+    assert (out[0]["extra_kind"], out[0]["vac_why"], out[0]["vac_off"]) == ("vacancy_paid", "off", "annual")
+    rc = ec.reclassed(out)
+    assert rc[0]["to_label"] == ac.EXTRA_LABEL["vacancy_paid"] + " · 휴무 지정(연차·휴가)"

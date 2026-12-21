@@ -5,7 +5,7 @@ import Chip from "@/components/ui/Chip";
 import ErrorBox from "@/components/ui/ErrorBox";
 import type { ManagerRow } from "@/api/masters";
 import { INCOME_LABEL } from "@/api/workers";
-import { OFF_LABEL, OFF_REASONS, hmm, isWorkday, saveWorkPerson, spanOn, termOut, toMin } from "@/api/worklogs";
+import { OFF_LABEL, OFF_REASONS, hmm, isMonthly, isWorkday, saveWorkPerson, spanOn, termOut, toMin } from "@/api/worklogs";
 import type { OffReason, WorkLogDateInput, WorkMonthPerson, WorkOffInput } from "@/api/worklogs";
 import { errText } from "@/lib/form";
 import { num, todayKst } from "@/lib/format";
@@ -63,6 +63,7 @@ export default function WorkPersonModal({ person, month, lastDay, focusDay, clos
   }), [forms, init, person, lastDay, month, today, missing]);
 
   const locked = !canEdit || closed;
+  const mon = isMonthly(person);   // [P8-a-24] 월급제 = 휴무 사유만 지정
   const multi = person.contracts.filter((s) => s.contract).length > 1;   // 월 중 계약 변경자만 날짜별 지정 칸
   const anyEarly = rows.some((r) => !r.isOff && (earlyAble(r.c, r.f.punch) || r.f.early));   // 조기 출근 체크칸이 있는 달만 출근 칸을 넓힘  
   const saves = rows.filter((r) => r.dirty && !r.isOff && r.f.out !== "");
@@ -198,7 +199,7 @@ export default function WorkPersonModal({ person, month, lastDay, focusDay, clos
     >
       {error && <ErrorBox message={error} />}
       <div className="wp-tools">
-        <span className="small">지정 근무: <b>{contractsText || "계약 없음"}</b></span>
+        <span className="small">지정 근무: <b>{contractsText || (mon ? "월급제 — 근무 시각 입력 없음 · 쉰 날만 휴무 사유 지정 (물류비 금액 불변 · 결원 사유 표시용)" : "계약 없음")}</b></span>
         {closed && <Chip tone="warn">마감된 달 · 수정 불가</Chip>}
         {!canEdit && <Chip>조회 전용</Chip>}
         {!locked && <>
@@ -248,7 +249,7 @@ export default function WorkPersonModal({ person, month, lastDay, focusDay, clos
                         value={r.isOff ? "" : r.f.punch} disabled={dis}
                         onChange={(e) => set(r.d, { punch: e.target.value })}
                         onBlur={() => { if (!r.f.punch) set(r.d, { punch: defaultIn(r.c) }); }} />
-                      {!r.c && !multi && !r.isOff && <Chip tone="danger">계약 없음</Chip>}
+                      {!r.c && !multi && !r.isOff && !mon && <Chip tone="danger">계약 없음</Chip>}
                       {!r.isOff && r.pv.cin != null && toMin(r.f.punch) !== r.pv.cin && <span className="wp-note">인정 {hmm(r.pv.cin)}</span>}
                       {!r.isOff && (earlyAble(r.c, r.f.punch) || r.f.early) && (
                         <label className={`wp-note wl-early-in${r.f.early ? " on" : ""}`} title="그날 한시적으로 출근 시각을 앞당긴 경우만 체크 — 지문 시각 그대로 인정">

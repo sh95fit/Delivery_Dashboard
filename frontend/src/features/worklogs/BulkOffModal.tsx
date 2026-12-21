@@ -4,7 +4,7 @@ import Button from "@/components/ui/Button";
 import Chip from "@/components/ui/Chip";
 import ErrorBox from "@/components/ui/ErrorBox";
 import { INCOME_LABEL } from "@/api/workers";
-import { OFF_LABEL, OFF_REASONS, isWorkday, saveWorkOffsMulti, spanOn, termOut } from "@/api/worklogs";
+import { OFF_LABEL, OFF_REASONS, isMonthly, isWorkday, saveWorkOffsMulti, spanOn, termOut } from "@/api/worklogs";
 import type { OffReason, WorkMonthPerson } from "@/api/worklogs";
 import { errText } from "@/lib/form";
 import { num } from "@/lib/format";
@@ -40,10 +40,11 @@ export default function BulkOffModal({ month, lastDay, day: firstDay, people, cl
       const log = p.days[String(d)] ?? null;
       const off = p.offs[String(d)] ?? null;
       const out = termOut(p.start_date, p.end_date, iso);
-      const work = isWorkday(c, iso);
+      const mon = isMonthly(p);   // [P8-a-24] 월급제 = 일요일 외 근무 요일로 봄
+      const work = mon ? wdOf(d) !== 0 : isWorkday(c, iso);
       const why = mode === "clear" ? (off ? null : "휴무 아님")
-        : out ?? (log ? "근무 기록 있음" : !c ? "계약 없음" : workOnly && !work ? "쉬는 요일" : null);
-      return { d, iso, c, log, off, out, work, why };
+        : out ?? (log ? "근무 기록 있음" : !c && !mon ? "계약 없음" : workOnly && !work ? "쉬는 요일" : null);
+      return { d, iso, c, log, off, out, work, why, mon };
     });
     const ok = cells.filter((x) => !x.why);
     return { p, cells, ok, fresh: ok.filter((x) => !x.off) };
@@ -95,7 +96,7 @@ export default function BulkOffModal({ month, lastDay, day: firstDay, people, cl
       return x.log ? <Chip tone="ok">근무 기록 있음</Chip>
         : x.off ? <Chip>휴무 · {OFF_LABEL[x.off.reason]}{x.off.memo ? ` · ${x.off.memo}` : ""}</Chip>
         : x.out ? <span className="muted small">{x.out}</span>
-        : !x.c ? <Chip tone="danger">계약 없음</Chip>
+        : !x.c && !x.mon ? <Chip tone="danger">계약 없음</Chip>
         : <span className="muted small">{x.work ? "근무 요일" : "쉬는 요일"}</span>;
     }
     const why: Record<string, number> = {};
@@ -180,7 +181,7 @@ export default function BulkOffModal({ month, lastDay, day: firstDay, people, cl
                     <input type="checkbox" checked={!dis && sel.has(r.p.worker_id)} disabled={dis || closed}
                       onChange={() => toggle(r.p.worker_id)} aria-label={`${r.p.name} 선택`} />
                   </td>
-                  <td><b>{r.p.name}</b> <span className="muted small">{INCOME_LABEL[r.p.income_type]}</span></td>
+                  <td><b>{r.p.name}</b> <span className="muted small">{INCOME_LABEL[r.p.income_type]}{isMonthly(r.p) ? " · 월급제" : ""}</span></td>
                   <td>{status(r)}</td>
                 </tr>
               );

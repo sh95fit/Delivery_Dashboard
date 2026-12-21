@@ -114,7 +114,9 @@ SQL_MONTHS = ("SELECT month, alloc_version, alloc_saved_at FROM fact_cost_month 
 SQL_ROLE = """
 SELECT k.work_date, k.manager_key, h.pay_type, COALESCE(h.backup_manager, FALSE) AS backup,
        EXISTS (SELECT 1 FROM work_logs l WHERE l.worker_id = h.worker_id AND l.work_date = k.work_date
-               AND l.deleted_at IS NULL) AS has_log
+               AND l.deleted_at IS NULL) AS has_log,
+       (SELECT o.reason FROM work_offs o WHERE o.worker_id = h.worker_id AND o.work_date = k.work_date
+               AND o.deleted_at IS NULL ORDER BY o.id DESC LIMIT 1) AS off_reason
 FROM (SELECT DISTINCT work_date, manager_key FROM fact_cost_stop
       WHERE work_date BETWEEN :a AND :b AND manager_key >= 0) k
 LEFT JOIN LATERAL (
@@ -135,7 +137,8 @@ LEFT JOIN LATERAL (
 
 def _roles(a: date, b: date) -> dict:
     try:
-        return {(r["work_date"], int(r["manager_key"])): {"backup": bool(r["backup"]), "pay_type": r.get("pay_type"), "has_log": bool(r.get("has_log"))}
+        return {(r["work_date"], int(r["manager_key"])): {"backup": bool(r["backup"]), "pay_type": r.get("pay_type"), "has_log": bool(r.get("has_log")),
+                 "off_reason": r.get("off_reason")}
                 for r in dash_db.rows(SQL_ROLE, {"a": a, "b": b})}
     except Exception:  # noqa: BLE001 - 못 읽으면 재분류 없이 기존 분류
         logger.exception("백업 관리자·급여 유형 조회 실패 — 재분류 없이 계산")

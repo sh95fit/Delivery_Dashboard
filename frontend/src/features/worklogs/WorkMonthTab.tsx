@@ -7,7 +7,7 @@ import ErrorBox from "@/components/ui/ErrorBox";
 import Spinner from "@/components/ui/Spinner";
 import type { ManagerRow } from "@/api/masters";
 import { INCOME_LABEL } from "@/api/workers";
-import { OFF_LABEL, getWorkMonth, hmm } from "@/api/worklogs";
+import { OFF_LABEL, getWorkMonth, hmm, isMonthly } from "@/api/worklogs";
 import type { WorkMonthView } from "@/api/worklogs";
 import { errText } from "@/lib/form";
 import { num, todayKst, won } from "@/lib/format";
@@ -143,7 +143,7 @@ export default function WorkMonthTab({ month, onMonth, managers, canEdit, onSave
                       <span className="wl-who">
                         <button type="button" className="wl-namebtn" onClick={() => setEdit({ wid: p.worker_id, day: null })}
                           title="한 달 입력 열기">{p.name}</button>
-                        <span className="muted small">{INCOME_LABEL[p.income_type]}</span>
+                        <span className="muted small">{INCOME_LABEL[p.income_type]}{isMonthly(p) ? " · 월급제" : ""}</span>
                       </span>
                       {Object.values(p.days).some((l) => l.ride_along) && (
                         <span className="wl-flags">

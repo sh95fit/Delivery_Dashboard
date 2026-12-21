@@ -38,6 +38,7 @@ class Operated:
         except Exception:  # noqa: BLE001
             self.stops_ok = False
             logger.exception("운행일 판정: 배송 조회 실패 — 경로 기록만으로 판정 %s~%s", f, t)
+        self.active = active   # [P8-a-24] 운행한 (날짜, 계정) — 시급제 결근 추정 판정
         self.by_day, self.no_vehicle = group_operated(active, asg.vehicle)
 
     def users(self, d: date) -> dict[int, list[int]]:

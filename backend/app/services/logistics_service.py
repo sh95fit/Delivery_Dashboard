@@ -123,6 +123,9 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
                 month_open[k] = [x for x in month_days(d) if is_open(x)]
             return month_open[k]
 
+        asg = Assign(frm, to)   # [P8-a-24] 인건비(시급제 결근 추정)·차량비·유류비가 같이 씀
+        ops = Operated(frm, to, asg)
+        act = {(_d(x), int(m)) for x, m in ops.active}
         # ---------- 인건비 ----------
         workers = dash_db.rows("""SELECT id, name, active, start_date, end_date, last_pay_full, last_pay_amount
             FROM workers WHERE deleted_at IS NULL""")
@@ -138,6 +141,7 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
                                  WHERE deleted_at IS NULL AND mode = 'replace' AND work_date BETWEEN :a AND :b ORDER BY id""", p):
             owned.setdefault((o["worker_id"], o["work_date"]), int(o["manager_id"]))
         missing: dict[str, list[str]] = {}
+        absent: dict[str, list[str]] = {}   # [P8-a-24] 시급제: 근무 기록·노선 배송 모두 없는 지난 근무일 = 결근 추정 0원
         unpaid: dict[str, list[str]] = {}   # [P8-0c-2] 근무 마감 달 기록 없는 근무일 = 지급 없음
         wclosed = {r["month"] for r in dash_db.rows(
             "SELECT month FROM month_closings WHERE reopened_at IS NULL AND month BETWEEN :a AND :b",
@@ -169,6 +173,9 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
                 a = effective_on(accs.get(wid, []), d, "start_date")
                 # 인센티브와 같은 순서: 담당 지정 → 근무 기록의 그날 계정 → 고정 계정
                 mid = owned.get((wid, d)) or (lg or {}).get("manager_id") or (a["manager_id"] if a else None)
+                if res["kind"] == "missing" and mid is not None and ops.stops_ok and (d, int(mid)) not in act:
+                    absent.setdefault(w["name"], []).append(f"{d.month}/{d.day}")   # [P8-a-24]
+                    continue
                 c = cell(d, mid)
                 actual = res["kind"] == "actual" or (res["kind"] == "monthly" and d <= t)   # [P8-0b-5d] 오늘 이후 월급 몫 = 예상
                 c["labor" if actual else "labor_est"] += res["cost"]
@@ -191,6 +198,11 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
             more = f" 외 {len(ds) - 5}일" if len(ds) > 5 else ""
             add("warn", f"{name}: 근무 기록 미입력 {len(ds)}일({', '.join(ds[:5])}{more}) — 계약 시간으로 예상 계산 "
                         "(입사 전 날짜면 인력 › 기본 정보의 입사일 확인)", link_month)
+        for name, ds in absent.items():   # [P8-a-24]
+            more = f" 외 {len(ds) - 5}일" if len(ds) > 5 else ""
+            txt = ", ".join(ds[:5])
+            add("info", f"{name}: 근무 기록·노선 배송 모두 없는 지난 근무일 {len(ds)}일({txt}{more}) — 결근 추정 0원 "
+                        "(근무했으면 근무 기록 입력 · 백업이 대신 배송한 날이면 정상)", link_month)
         for name, ds in unpaid.items():   # [P8-0c-2]
             more = f" 외 {len(ds) - 5}일" if len(ds) > 5 else ""
             add("info", f"{name}: 근무 마감된 달 기록 없는 근무일 {len(ds)}일({', '.join(ds[:5])}{more}) — 근무표와 같게 0원 "
@@ -227,8 +239,7 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
             WHERE deleted_at IS NULL AND expense_date BETWEEN :a AND :b""", p)
         deductible = {r["id"] for r in dash_db.rows("SELECT id FROM vehicles WHERE vat_deductible")}
         evs = {r["id"] for r in dash_db.rows("SELECT id FROM vehicles WHERE fuel_type = 'ev'")}   # [P8-a-6] 충전비 = fuel·fuel_est 중 전기차 몫 (참고 칸 fuel_ev)
-        asg = Assign(frm, to)
-        ops = Operated(frm, to, asg)   # [P8-0b-5] 차량비·유류비 = 그날 그 차로 실제 운행(경로·배송)한 계정만
+        # [P8-a-24] asg · ops = 인건비 계산 앞에서 생성 ·   # [P8-0b-5] 차량비·유류비 = 그날 그 차로 실제 운행(경로·배송)한 계정만
         if not ops.stops_ok:
             add("warn", "운행일 판정: 운영 DB 배송 조회 실패 — 경로 기록만으로 판정 "
                         "(경로 없는 배송일의 차량비·유류비가 같은 달 다른 운행일로 옮겨질 수 있음)")

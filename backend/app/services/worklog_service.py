@@ -50,6 +50,11 @@ def _hourly(r: dict | None) -> bool:
     return r is not None and r.get("pay_type") == "hourly"
 
 
+def _monthly(r: dict | None) -> bool:
+    """[P8-a-24] 월급제(정규직)도 월 표에 표시 — 휴무 지정용 (근무 시각 입력·근무표 대상 아님)."""
+    return r is not None and r.get("pay_type") == "monthly"
+
+
 def contract_out(r: dict | None) -> dict | None:
     if not _hourly(r):
         return None
@@ -128,7 +133,7 @@ def month_view(month: date) -> dict:
         rs, mine, off = rates.get(w["id"], []), logs.get(w["id"], []), offs.get(w["id"], [])
         cands = _spans(rs, "effective_from", first, last)
         term = work_term(w)
-        if not mine and not off and not (in_term(first, last, term) and any(_hourly(c) for c in cands)):
+        if not mine and not off and not (in_term(first, last, term) and any(_hourly(c) or _monthly(c) for c in cands)):
             continue
         al = allow.get(w["id"], ZERO_ALLOW)
         s = month_summary(mine, rs, _allow_sum(al))
@@ -140,6 +145,7 @@ def month_view(month: date) -> dict:
             "worker_id": w["id"], "name": w["name"], "income_type": w["income_type"], "active": bool(w["active"]),
             "sheet": SHEET_OF.get(w["income_type"]),
             "start_date": _iso(w.get("start_date")), "end_date": _iso(w.get("end_date")),            
+            "pay_type": (effective_on(rs, last, "effective_from") or {}).get("pay_type"),   # [P8-a-24]
             "contract": contract_out(effective_on(rs, last, "effective_from")),
             # 월 표 팝업: 날짜마다 그날 계약·고정 계정을 고르기 위한 이력
             "contracts": [{"from": _iso(r["effective_from"]), "contract": contract_out(r)} for r in cands],

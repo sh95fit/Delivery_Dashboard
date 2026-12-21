@@ -29,7 +29,7 @@ export interface PaySet { supply: number; vat: number; total: number }
 export interface WorkMonthPerson {
   worker_id: number; name: string; income_type: IncomeType; active: boolean;
   start_date: string | null; end_date: string | null;   // [S2-P4d-2b] 근무 대상 기간 (서버 month_view)
-  sheet: "labor" | "business" | null; contract: WorkContract | null; contracts: ContractSpan[]; accounts: AccountSpan[];
+  sheet: "labor" | "business" | null; pay_type?: "hourly" | "monthly" | null; contract: WorkContract | null; contracts: ContractSpan[]; accounts: AccountSpan[];
   days: Record<string, WorkLog>; offs: Record<string, WorkOff>; missing_days: number[];
   summary: { days: number; nocontract: number; paid_min: number; ot_min: number; base: number; ot_allow: number; weekend_days: number; weekend_min: number };
   pay: { sheet: PaySet; ot_allow: number | null; expected: PaySet | null };
@@ -106,6 +106,8 @@ export const reopenMonth = (month: string, reason: string) =>
 /** 근무 요일 판정 (서버 is_workday와 같은 규칙): 월=1 … 일=64 */
 export const dayBit = (iso: string) => 1 << ((new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7);
 export const isWorkday = (c: WorkContract | null, iso: string) => !!c && (c.work_days & dayBit(iso)) !== 0;
+/** [P8-a-24] 월급제(정규직) — 월 표에서 휴무만 지정 */
+export const isMonthly = (p: { pay_type?: string | null }) => p.pay_type === "monthly";
 
 /** [S2-P4d-2b] 근무 대상 기간 밖이면 사유 (서버 employed와 같은 규칙: 입사일·퇴사일 당일은 포함) */
 export const termOut = (start: string | null, end: string | null, iso: string): "입사 전" | "퇴사 뒤" | null =>
