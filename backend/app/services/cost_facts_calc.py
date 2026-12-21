@@ -78,3 +78,19 @@ def check(rows: list[dict], totals: dict) -> dict:
         if d:
             out[k] = d
     return out
+
+
+def diff_rows(saved: list[dict], new: list[dict]) -> int:
+    """[P8-0c-1] 저장본 vs 지금 계산 — 값이 다른 (날짜, 계정, 칸) 수. 0 = 그대로.
+    지난 달에 나중에 들어온 입력(차량 기간 비용·주유·담당 지정 등)을 찾아 다시 저장하는 데 씀."""
+    keys = COST_KEYS + REF_KEYS + ("cost_total",)
+
+    def idx(rows):
+        return {(r["work_date"], int(r["manager_key"])): r for r in rows}
+
+    a, b = idx(saved), idx(new)
+    n = 0
+    for k in a.keys() | b.keys():
+        x, y = a.get(k) or {}, b.get(k) or {}
+        n += sum(1 for c in keys if int(x.get(c) or 0) != int(y.get(c) or 0))
+    return n

@@ -138,6 +138,10 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
                                  WHERE deleted_at IS NULL AND mode = 'replace' AND work_date BETWEEN :a AND :b ORDER BY id""", p):
             owned.setdefault((o["worker_id"], o["work_date"]), int(o["manager_id"]))
         missing: dict[str, list[str]] = {}
+        unpaid: dict[str, list[str]] = {}   # [P8-0c-2] 근무 마감 달 기록 없는 근무일 = 지급 없음
+        wclosed = {r["month"] for r in dash_db.rows(
+            "SELECT month FROM month_closings WHERE reopened_at IS NULL AND month BETWEEN :a AND :b",
+            {"a": frm.replace(day=1), "b": to})}
         wdetail: dict[tuple[date, int | None], list[dict]] = {}   # [P8-0b-2a] 계정×일 인력별 내역 (cells_out 전용)
         no_acc: dict[str, int] = {}
         no_acc_days: dict[str, list[date]] = {}        
@@ -158,6 +162,9 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
                 if res is None:
                     if lg is not None and effective_on(rs, d, "effective_from") is None:
                         nocontract.add(w["name"])
+                    continue
+                if res["kind"] == "missing" and d.replace(day=1) in wclosed:   # [P8-0c-2] 근무표 확정 = 실제 지급
+                    unpaid.setdefault(w["name"], []).append(f"{d.month}/{d.day}")
                     continue
                 a = effective_on(accs.get(wid, []), d, "start_date")
                 # 인센티브와 같은 순서: 담당 지정 → 근무 기록의 그날 계정 → 고정 계정
@@ -184,6 +191,10 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
             more = f" 외 {len(ds) - 5}일" if len(ds) > 5 else ""
             add("warn", f"{name}: 근무 기록 미입력 {len(ds)}일({', '.join(ds[:5])}{more}) — 계약 시간으로 예상 계산 "
                         "(입사 전 날짜면 인력 › 기본 정보의 입사일 확인)", link_month)
+        for name, ds in unpaid.items():   # [P8-0c-2]
+            more = f" 외 {len(ds) - 5}일" if len(ds) > 5 else ""
+            add("info", f"{name}: 근무 마감된 달 기록 없는 근무일 {len(ds)}일({', '.join(ds[:5])}{more}) — 근무표와 같게 0원 "
+                        "(근무했으면 마감 해제 후 근무 기록 입력)", link_month)
         for name, amt in no_acc.items():
             ds = no_acc_days.get(name) or [frm]
             more = f" 외 {len(ds) - 5}일" if len(ds) > 5 else ""

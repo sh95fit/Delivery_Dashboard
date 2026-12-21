@@ -68,6 +68,12 @@ def _alloc():
     return out
 
 
+def _stale(first):
+    """[P8-0c-1] ANALYSIS_FROM ~ 지지난달: 저장본 ≠ 지금 계산이면 다시 저장 → 다음 배분 단계가 그 달 배분도 다시 저장"""
+    r = cfs.refresh_stale(cas.ANALYSIS_FROM, first - timedelta(days=1))
+    return {"saved": [(x["month"], x["changed_cells"]) for x in r["saved"]], "same": len(r["same"]), "failed": r["failed"]}
+
+
 def run_once(now=None) -> dict:
     now = now or datetime.now(KST)
     today = now.date()
@@ -76,6 +82,7 @@ def run_once(now=None) -> dict:
     _step("revenue", lambda: _revenue(first, today, now), out)
     _step("returns", lambda: rrs.fill(first, today - timedelta(days=1)), out)
     _step("cost", lambda: _cost(first, today), out)
+    _step("cost_stale", lambda: _stale(first), out)
     _step("alloc", _alloc, out)
     logger.info("facts run %s", out)
     return out
