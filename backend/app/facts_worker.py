@@ -4,7 +4,9 @@ route_collector(경로 수집)와 분리. 하루 1번 FACTS_RUN_HOUR(기본 2시
 1) 매출 스냅샷 (fact_stop_day 등) 지난달 1일~그저께 — 배분의 배송 건 원천
 2) 복귀 구간 (route_returns) 지난달 1일~어제 — 새 지점만 NAVER
 3) 물류비 스냅샷 (fact_cost_day) 지난달 · 이번 달 (cost_facts_calc.needs_save 규칙)
-4) 비용 배분 (fact_cost_stop) — 비용이 배분보다 나중에 저장됐거나 배분 버전이 다른 달
+1-1) [P8-0c-3] 35일 지난 매출 저장일 — 운영 DB 주문 합계와 다르면 다시 저장 (하루 최대 31일)
+3-1) [P8-0c-1] 지지난달 이전 물류비 — 저장본 ≠ 지금 계산이면 다시 저장
+4) 비용 배분 (fact_cost_stop) — 비용·매출이 배분보다 나중에 저장됐거나 배분 버전이 다른 달
 오늘 돌았는지 = 이번 달 fact_cost_month.saved_at(KST 날짜) → 재시작해도 하루 1번. 단계 실패는 다음 단계를 막지 않음
     python -m app.facts_worker --once     # 지금 1회 실행
 """
@@ -32,7 +34,9 @@ RUN_HOUR = int(os.environ.get("FACTS_RUN_HOUR", "2"))
 TICK_SEC = int(os.environ.get("FACTS_TICK_SEC", "600"))
 ENABLED = os.environ.get("FACTS_WORKER_ENABLED", "1") == "1"
 
-SQL_MONTHS = "SELECT month, saved_at, alloc_version, alloc_saved_at FROM fact_cost_month"
+SQL_MONTHS = ("SELECT m.month, m.saved_at, m.alloc_version, m.alloc_saved_at, "   # [P8-0c-3] 그 달 매출 저장 시각
+              "(SELECT MAX(d.saved_at) FROM fact_day d WHERE d.work_date >= m.month "
+              "AND d.work_date < m.month + INTERVAL '1 month') AS rev_saved_at FROM fact_cost_month m")
 SQL_SAVED_ON = "SELECT (saved_at AT TIME ZONE 'Asia/Seoul')::date AS saved_on FROM fact_cost_month WHERE month = :m"
 
 
@@ -80,6 +84,7 @@ def run_once(now=None) -> dict:
     first = fs.prev_month_first(today)
     out = {"at": now.isoformat(timespec="seconds")}
     _step("revenue", lambda: _revenue(first, today, now), out)
+    _step("revenue_old", lambda: rfs.recheck_old(now), out)   # [P8-0c-3]
     _step("returns", lambda: rrs.fill(first, today - timedelta(days=1)), out)
     _step("cost", lambda: _cost(first, today), out)
     _step("cost_stale", lambda: _stale(first), out)

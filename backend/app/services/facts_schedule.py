@@ -23,6 +23,13 @@ def alloc_targets(rows, version: str, since: date) -> list:
         if m < since:
             continue
         a, s = r.get("alloc_saved_at"), r.get("saved_at")
-        if r.get("alloc_version") != version or a is None or (s is not None and a < s):
+        rv = r.get("rev_saved_at")   # [P8-0c-3] 그 달 매출 스냅샷 마지막 저장
+        if (r.get("alloc_version") != version or a is None or (s is not None and a < s)
+                or (rv is not None and a < rv)):
             out.append(m)
     return sorted(out)
+
+
+def stale_days(have, src: dict, saved: dict) -> list:
+    """[P8-0c-3] 저장된 날 중 운영 DB 주문 합계(판매−환불) ≠ 저장된 상품 행 합계. 최근 날짜부터."""
+    return sorted((d for d in have if int(src.get(d) or 0) != int(saved.get(d) or 0)), reverse=True)

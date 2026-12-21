@@ -190,6 +190,48 @@ def ensure_range(frm: date, to: date, now: datetime | None = None, force: bool =
     return {"saved": saved, "failed": failed, "live": live, "pending": pending}
 
 
+# ---------------------------------------------------------------- [P8-0c-3] 오래된 저장일 재확인
+SQL_ORDER_DAYS = ("SELECT delivery_date AS d, COALESCE(SUM(total_amount), 0) AS t FROM orders "
+                  "WHERE delivery_date BETWEEN :a AND :b AND deleted_at IS NULL GROUP BY delivery_date")
+SQL_LINE_DAYS = ("SELECT work_date AS d, COALESCE(SUM(CASE WHEN is_refund::int = 1 THEN -amount_vat ELSE amount_vat END), 0) AS t "
+                 "FROM fact_sale_line WHERE work_date BETWEEN :a AND :b GROUP BY work_date")
+RECHECK_DAYS = 400
+RECHECK_LIMIT = 31
+
+
+def recheck_old(now: datetime | None = None, limit: int = RECHECK_LIMIT, dry_run: bool = False) -> dict:
+    """[P8-0c-3] REFRESH_DAYS보다 오래된 저장일 — 운영 DB 주문 합계와 저장된 상품 행 합계가 다르면 그날 다시 저장.
+    뒤늦은 환불·주문 수정·삭제가 매출 관리·분석 저장본에 반영되게 (세금계산서 대사). 배송 담당만 바뀐 경우는 감지 못 함."""
+    from app.services import facts_schedule as fs
+    now = now or datetime.now(KST)
+    today = now.date()
+    a, b = today - timedelta(days=RECHECK_DAYS), today - timedelta(days=REFRESH_DAYS + 1)
+
+    def k(v):
+        return date.fromisoformat(str(v)[:10])
+
+    with get_engine().connect() as conn:
+        src = {k(r["d"]): int(r["t"] or 0) for r in conn.execute(text(SQL_ORDER_DAYS), {"a": a, "b": b}).mappings()}
+    have = [k(r["work_date"]) for r in dash_db.rows(
+        "SELECT work_date FROM fact_day WHERE work_date BETWEEN :a AND :b", {"a": a, "b": b})]
+    saved = {k(r["d"]): int(r["t"] or 0) for r in dash_db.rows(SQL_LINE_DAYS, {"a": a, "b": b})}
+    diff = fs.stale_days(have, src, saved)
+    out = {"from": a.isoformat(), "to": b.isoformat(), "checked": len(have),
+           "diff": [(d.isoformat(), src.get(d, 0) - saved.get(d, 0)) for d in diff],
+           "saved": [], "failed": [], "pending": max(len(diff) - limit, 0)}
+    if dry_run or not diff:
+        return out
+    ctx = price_ctx(log=False)
+    for d in diff[:limit]:
+        try:
+            r = save_day(d, now, ctx)
+            out["saved"].append((r["date"], r["lines_diff"]))
+        except Exception as e:  # noqa: BLE001
+            logger.exception("매출 재확인 저장 실패 %s", d)
+            out["failed"].append({"date": d.isoformat(), "error": str(e)})
+    return out
+
+
 # ---------------------------------------------------------------- [P7-2b-2] 판매된 모든 상품 행 + 가격 유형
 # 라인업 외 상품(곱빼기·프레시밀 v1/v2·액티비아·기타)까지. 판매 − 환불 합계 = orders.total_amount (13개월 검증)
 SQL_SALE_LINES = """

@@ -58,7 +58,7 @@ def save_month(first, v: dict | None = None) -> dict:
             "cost_total": int(v["totals"]["cost_total"]), "seconds": (v.get("timing") or {}).get("total")}
 
 
-SQL_SAVED_ROWS = (f"SELECT work_date, manager_key, {', '.join(_K)}, cost_total FROM fact_cost_day "
+SQL_SAVED_ROWS = (f"SELECT work_date, manager_key, {', '.join(_K)}, cost_total, net_revenue_ref FROM fact_cost_day "
                   "WHERE work_date BETWEEN :a AND :b")
 
 
