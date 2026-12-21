@@ -14,6 +14,7 @@ from sqlalchemy import bindparam, text
 from app.database import get_engine
 
 from app.services import analysis_calc as ac
+from app.services import analysis_est_calc as aec   # [P8-a-22]
 from app.services import analysis_place as ap
 from app.services import business_days as bdays
 from app.services import calendar_service, dash_db
@@ -139,6 +140,24 @@ def _roles(a: date, b: date) -> dict:
         return {}
 
 
+SQL_EST = ("SELECT work_date, manager_key, manager_name, fuel_proxy, fuel_plan, route_m FROM fact_cost_day "
+           "WHERE work_date BETWEEN :a AND :b AND (fuel_proxy <> 0 OR fuel_plan <> 0)")   # [P8-a-22]
+
+
+def _est(x: dict, meal: str):
+    """[P8-a-22] 유류비 추정·예상 나누기 (전체 식사 탭만). 실패해도 기본 화면은 그대로."""
+    if meal != "all" or not x.get("px"):
+        return None
+    if "est" not in x:
+        try:
+            x["est"] = aec.build(dash_db.rows(SQL_EST, {"a": x["a"], "b": x["b"]}), x["alloc"])
+        except Exception:  # noqa: BLE001
+            logger.exception("유류비 추정·예상 나누기 실패")
+            x["notes"].append("유류비 추정·예상 나누기 실패 — 포함 보기 사용 불가")
+            x["est"] = None
+    return x["est"]
+
+
 def _alloc(sql: str, a: date, b: date) -> list[dict]:
     """[P8-a-21] 배분 줄 -> 백업 대기·결원(유급) 재분류 -> 공통비 상한. 저장값 그대로, 분석 계산에서만."""
     return ac.cap_ops(ac.reclass_backup(dash_db.rows(sql, {"a": a, "b": b}), _roles(a, b)))
@@ -156,7 +175,7 @@ def _load(frm: date, to: date, meal: str) -> dict:
     px, pq = int(pr.get("p") or 0), int(pr.get("q") or 0)
     if px or pq:
         parts = ([f"유류비 추정(마감 후 추적 안 됨) {px:,}원"] if px else []) + ([f"유류비 예상 추가(마감 전) {pq:,}원"] if pq else [])
-        notes.append(" · ".join(parts) + " — 물류비·순위·단가에 미포함 (물류비 화면 '예상·추정 포함'에서 더해 봄)")
+        notes.append(" · ".join(parts) + " — 기본 화면 미포함 · 오른쪽 위 '추정·예상 포함'에서 더해 봄 (전체 식사 탭)")
     alloc = _alloc(SQL_ALLOC, a, b)
     shares, unalloc = ac.common_shares(alloc)
     rcs = sum(int(r.get("cost_total") or 0) for r in alloc if r.get("orig_kind") and r.get("extra_kind") != "ops_over")
@@ -192,7 +211,8 @@ def overview(frm: date, to: date, meal: str = "all") -> dict:
     ovr = calendar_service.overrides(a, b)   # [P8-a-7] 영업 유형별 = 식사 탭과 무관하게 전체 기준
     special = ac.special_table(dates, x["cur"]["stops"], ac.cost_by_day(x["cost_day"], x["alloc"], "all"),
                                lambda d: ac.day_kind(d, ovr.get(d), bdays.holiday_name(d)))
-    return {"meta": _meta(x, meal), "cards": _cards_merged(ac.use_live_meals(ac.cards(rev, day_total, cs, meal), x["stops"]), x, meal), "kinds": cs["kinds"], "special": special,
+    est = aec.view(_est(x, meal))   # [P8-a-22]
+    return {"est": est, "meta": _meta(x, meal), "cards": _cards_merged(ac.use_live_meals(ac.cards(rev, day_total, cs, meal), x["stops"]), x, meal), "kinds": cs["kinds"], "special": special,
             "series": ac.series(dates, rev_by_day, ac.cost_by_day(x["cost_day"], x["alloc"], meal, x["shares"]),
                                 is_open)}
 
@@ -220,6 +240,11 @@ def breakdown(frm: date, to: date, dim: str, meal: str = "all") -> dict:
     except Exception:  # noqa: BLE001
         logger.exception("통합 배송 건 계산 실패 (%s)", dim)
         x["notes"].append("통합 배송 건 계산 실패 — 배송 건은 통합 전 기준")
+    est = _est(x, meal)   # [P8-a-22] 노선 = 날짜×노선 그대로 · 고객사 = 배송 건 이동 거리 비중
+    if est and dim in ("manager", "account"):
+        src = est["by_mgr"] if dim == "manager" else est["by_acc"]
+        for r in rows:
+            r["est"] = int(src.get(r["key"], 0))
     return {"meta": _meta(x, meal), "dim": dim, "rows": rows}
 
 

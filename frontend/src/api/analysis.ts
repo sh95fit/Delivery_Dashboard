@@ -25,7 +25,7 @@ export interface DayPoint {
 export interface SpecialCell { n: number; net: number; cost: number; avg_net: number | null; avg_cost: number | null; contribution: number; rate: number | null }
 export interface SpecialRow { kind: string; label: string; total: SpecialCell; cells: Array<SpecialCell & { col: string; label: string }> }
 export interface Special { rows: SpecialRow[]; total: SpecialCell }
-export interface Overview { meta: AnalysisMeta; cards: AnalysisCards; kinds: Kind[]; series: DayPoint[]; special: Special }
+export interface Overview { meta: AnalysisMeta; cards: AnalysisCards; kinds: Kind[]; series: DayPoint[]; special: Special; est?: EstView | null }
 export interface RankRow {
   key: number; name: string | null; net_revenue: number; stops: number;
   direct: number; ops: number; exc: number; internal_cost: number; dist_m: number; drive_ms: number; fuel: number; charge: number;
@@ -34,7 +34,7 @@ export interface RankRow {
   unit_total: number | null; unit_direct: number | null; dist_km: number; drive_min: number;
   // [P8-a-10 · 12 · 13] stops = 실제로 간 횟수(통합) · raw_stops = 통합 전 · unit_n = 단가 분모(실제 방문 횟수)
   // equiv_n = 공유 주소 중복 없는 방문 수(합계 줄) · meals = 식수(취소 제외, 1식당 단가 분모)
-  raw_stops?: number; unit_n?: number; equiv_n?: number; meals?: number; merged?: number; shared?: number; adj?: number; places?: Place[];
+  raw_stops?: number; unit_n?: number; equiv_n?: number; meals?: number; merged?: number; shared?: number; adj?: number; places?: Place[]; est?: number;
 }
 /* [P8-a-10] 배송지 트리 — 도로명 주소 묶음 → 층별 배송지(members) · 날짜별 통합 건(day_rows) */
 export interface PlaceMember { name: string; account: string; own: boolean; n: number; meals: number; direct: number }
@@ -110,3 +110,10 @@ export interface ExplainData {
 }
 export const getExplain = (from: string, to: string) =>
   http<ExplainData>(`/api/analysis/explain?from=${from}&to=${to}`);
+
+/* [P8-a-22] 유류비 추정(마감 후 미추적)·예상(마감 전) — 물류비 합계 밖 참고 금액 */
+export interface EstBasis { key: number; name: string | null; days: number; proxy: number; plan: number; km: number; per_km: number | null }
+export interface EstView {
+  total: number; proxy: number; plan: number; by_day: Record<string, number>;
+  internal: number; common: number; acc_sum: number; mgr_diff: number; basis: EstBasis[];
+}
