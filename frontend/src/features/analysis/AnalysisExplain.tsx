@@ -20,6 +20,8 @@ const MEASURE: Record<string, string> = {
   long_gap: "배송 간격이 30분 넘게 길어진 초과분",
   no_delivery: "근무(급여)는 있는데 배송이 없는 날의 그날 비용",
   unassigned: "노선(계정)에 연결 안 된 비용",
+  backup_standby: "백업 관리자의 배송 없는 날 + 배송한 날 운행 외 시간 (그날 전체 노선에 나눔)",
+  vacancy_paid: "백업이 배송한 날, 월급제 노선의 배송 없는 날 (그날 전체 노선에 나눔)",
 };
 type NumKey = "n" | "time" | "est" | "vehicle" | "fuel" | "incentive" | "cost";
 const tot = (rows: ExplainMatrixRow[], k: NumKey) => rows.reduce((a, r) => a + r[k], 0);
@@ -71,13 +73,15 @@ export default function AnalysisExplain({ ex }: { ex: ExplainData }) {
   const ok = ex.checks.every((c) => c.diff === 0);
   const groups = (["direct", "ops", "exc"] as const).map((g) => ({ g, rows: ex.matrix.filter((r) => r.group === g) }));
   const nd = ex.no_delivery.reduce((a, r) => a + r.cost, 0);
+  const rc = ex.reclass ?? [];   // [P8-a-21]
+  const shift = rc.filter((r) => r.shift).reduce((a, r) => a + r.cost, 0);
   return (
     <>
       <p className="small muted">산출 상세는 식사 탭과 관계없이 전체 기준 · 금액은 요약 화면과 같은 계산 (저장값·순위 불변)</p>
       <section className="stat-grid stat-grid-wide">
         <Card title="물류비" sub={<Chip tone={ok ? "ok" : "danger"}>{ok ? "검산 일치" : "검산 차이"}</Chip>}>{won(s.cost)}</Card>
         <Card title="배송 직접비" sub={`물류비의 ${pct(s.direct, s.cost)}`}>{won(s.direct)}</Card>
-        <Card title="운영 공통비" sub={`${pct(s.ops, s.cost)} · 상한 초과 ${won(s.moved)} 예외로 이동`}>{won(s.ops)}</Card>
+        <Card title="운영 공통비" sub={`${pct(s.ops, s.cost)} · 상한 초과 ${won(s.moved)} 예외로 이동${shift ? ` · 백업·결원 ${won(shift)} 포함` : ""}`}>{won(s.ops)}</Card>
         <Card title="예외 비용" sub={`${pct(s.exc, s.cost)} · 상한 초과분 포함`}>{won(s.exc)}</Card>
       </section>
 
@@ -92,6 +96,7 @@ export default function AnalysisExplain({ ex }: { ex: ExplainData }) {
           ) : null)}
           <Sums label="합계 (저장)" rows={ex.matrix} total={total} cls="sum" />
         </DataTable>
+        {shift > 0 && <p className="small">위 표는 저장값입니다. 분석 화면은 백업 관리자 대기·결원(유급) {won(shift)}을 예외 비용 '배송 없는 날'에서 운영 공통비로 옮겨 계산합니다 (③ 참고). 백업 관리자의 운행 외 시간은 공통비 안에서 이름·배분 범위만 바뀝니다.</p>}
         {s.moved > 0 && <p className="small">위 표는 저장값입니다. 분석 화면은 여기서 공통비 {won(s.moved)}을 예외 비용 '공통비 상한 초과분'으로 옮겨 계산합니다 (② 참고) → 공통비 {won(s.ops)} · 예외 비용 {won(s.exc)}.</p>}
       </Panel>
 
@@ -110,7 +115,19 @@ export default function AnalysisExplain({ ex }: { ex: ExplainData }) {
         )}
       </Panel>
 
-      <Panel title="③ 배송 없는 날 비용 (예외 비용)" desc="근무(급여)는 있는데 그 노선 배송 건이 없는 날 — 그날 비용 전체를 예외 비용으로 두고 고객사에 나누지 않습니다.">
+      <Panel title="③ 백업 관리자 · 결원(유급) — 분석 분류" desc="백업 관리자(설정 › 인력에서 지정)는 평소 대기하다 연차·부재 노선을 대신 배송합니다. 하루 비용은 배송 여부와 관계없이 같고 분류만 바뀝니다. 대기(배송 없는 날·운행 외 시간) → '백업 관리자 대기'. 백업이 배송한 날 월급제 노선의 배송 없는 날 → '결원(유급)' (대신 배송했으므로 겹친 비용). 시급제는 일한 만큼만 받으므로 옮기지 않습니다. 두 항목 모두 운영 공통비로, 그날 전체 노선 배송 건에 직접비 비중대로 나누고 공통비 상한에서 뺍니다 · 저장값·물류비 합계 불변.">
+        {rc.length === 0 ? <p className="muted small">재분류 없음 — 백업 관리자가 지정되지 않았거나 이 기간 해당 비용이 없습니다.</p> : (
+          <DataTable columns={[{ label: "저장 종류" }, { label: "분석 종류" }, { label: "일수", num: true }, { label: "건", num: true }, { label: "금액", num: true }, { label: "그룹" }]}>
+            {rc.map((r) => (
+              <tr key={`${r.from}-${r.to}`}><td>{r.from_label}</td><td>{r.to_label}</td><td className="num">{num(r.days)}</td><td className="num">{num(r.n)}</td>
+                <td className="num"><b>{num(r.cost)}</b></td><td>{r.shift ? <Chip tone="warn">예외 → 공통비</Chip> : <Chip tone="neutral">공통비 그대로</Chip>}</td></tr>
+            ))}
+            <tr className="sum"><td colSpan={4}>예외 → 공통비로 옮긴 금액</td><td className="num">{num(shift)}</td><td /></tr>
+          </DataTable>
+        )}
+      </Panel>
+
+      <Panel title="④ 배송 없는 날 비용 (저장 기준)" desc="근무(급여)는 있는데 그 노선 배송 건이 없는 날의 그날 비용 (저장값). 이 중 ③의 백업 관리자 대기·결원(유급)은 운영 공통비로 계산하고, 나머지(백업이 배송하지 않은 날·시급제)만 예외 비용으로 두어 고객사에 나누지 않습니다.">
         {ex.no_delivery.length === 0 ? <p className="muted small">없음</p> : (
           <DataTable columns={[{ label: "노선(계정)" }, { label: "일수", num: true }, { label: "금액", num: true }, { label: "하루 평균", num: true },
             { label: "그중 예상 인건비", num: true }, { label: "비중", num: true }]}>
@@ -124,7 +141,7 @@ export default function AnalysisExplain({ ex }: { ex: ExplainData }) {
         {ex.unalloc.length > 0 && <p className="small"><Chip tone="warn">배분 불가</Chip> 나눌 배송 건이 없는 공통비: {ex.unalloc.map((u) => `${u.name} ${won(u.cost)}`).join(" · ")}</p>}
       </Panel>
 
-      <Panel title="④ 이 화면 합계에 안 들어간 금액" desc="데이터 정합성을 위해 따로 관리 — 물류비·순위·단가에 넣지 않습니다.">
+      <Panel title="⑤ 이 화면 합계에 안 들어간 금액" desc="데이터 정합성을 위해 따로 관리 — 물류비·순위·단가에 넣지 않습니다.">
         <DataTable columns={[{ label: "항목" }, { label: "금액", num: true }, { label: "이유 · 어디서 보나" }]}>
           {ex.recent && <tr><td>최근 {ex.recent.from} ~ {ex.recent.to} 물류비</td><td className="num">{num(ex.recent.cost)}</td><td>비용 배분(배송 건 단위) 전 — 물류비 화면에는 포함</td></tr>}
           {ex.recent?.net_revenue != null && <tr><td>같은 기간 순매출</td><td className="num">{num(ex.recent.net_revenue)}</td><td>매출 관리·물류비 화면에는 포함</td></tr>}
@@ -134,7 +151,7 @@ export default function AnalysisExplain({ ex }: { ex: ExplainData }) {
         {ex.gaps.map((g, i) => <p key={i} className="small"><Chip tone="warn">입력 확인</Chip> {g.msg}</p>)}
       </Panel>
 
-      <Panel title="⑤ 검산">
+      <Panel title="⑥ 검산">
         <DataTable columns={[{ label: "항목" }, { label: "왼쪽", num: true }, { label: "오른쪽", num: true }, { label: "차이", num: true }]}>
           {ex.checks.map((c) => (
             <tr key={c.name}><td>{c.name}</td><td className="num">{num(c.left)}</td><td className="num">{num(c.right)}</td>

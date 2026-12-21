@@ -27,6 +27,7 @@ export interface WorkerRow {
   legacy_manager_id: number | null; updated_at: string | null; updated_by: string | null;
   start_date: string | null;   // [S2-P4d-2] 입사일 (비우면 제한 없음)  
   end_date: string | null; last_pay_full: boolean; last_pay_amount: number | null;   // [S2-P0c] 퇴사일 · 정규직 마지막 달
+  backup_manager?: boolean;   // [P8-a-21] 백업 관리자 (분석 분류용)
   rate: WorkerRate | null; account: WorkerAccount | null;
   vehicle: WorkerVehicleNow | null; vehicle_day: WorkerVehicleToday | null;   // [S3-P2h-3b-1] 고정 차량 · 오늘 대체
 }
@@ -49,6 +50,7 @@ export const listWorkers = () => http<{ items: WorkerRow[] }>("/api/workers");
 export const getWorker = (id: number) => http<WorkerDetail>(`/api/workers/${id}`);
 export const createWorker = (body: WorkerInput) => post<Ok>("/api/workers", body);
 export const updateWorker = (id: number, body: WorkerInput) => put<Ok>(`/api/workers/${id}`, body);
+export const setWorkerBackup = (id: number, on: boolean) => put<Ok>(`/api/workers/${id}/backup`, { on });   // [P8-a-21]
 export const addWorkerRate = (id: number, body: WorkerRateInput) => post<Ok>(`/api/workers/${id}/rates`, body);
 export const deleteWorkerRate = (rid: number) => del<Ok>(`/api/workers/rates/${rid}`);
 export const assignWorkerAccount = (id: number, body: WorkerAccountInput) =>

@@ -92,6 +92,7 @@ export interface ExplainMatrixRow { kind: string; label: string; group: "direct"
 export interface ExplainCap { date: string; key: number; name: string; direct: number; limit: number; ops_before: number; kept: number; over: number }
 export interface ExplainGap { month: string; level: string; kind: string; amount: number; pct: number | null; msg: string }
 export interface ExplainRecent { from: string; to: string; days: Array<{ date: string; cost: number }>; cost: number; net_revenue: number | null; cost_rate: number | null }
+export interface ExplainReclass { from: string; from_label: string; to: string; to_label: string; shift: boolean; n: number; days: number; cost: number }   // [P8-a-21]
 export interface ExplainData {
   meta: { from: string; to: string; asked_from: string; asked_to: string; last: string; cap: number; notes: string[] };
   summary: { cost: number; direct: number; ops: number; exc: number; ops_unalloc: number; moved: number };
@@ -104,6 +105,7 @@ export interface ExplainData {
   gaps: ExplainGap[];
   recent: ExplainRecent | null;
   excluded: { fuel_proxy: number; fuel_plan: number };
+  reclass: ExplainReclass[];   // [P8-a-21] 백업 관리자 대기·결원(유급) 재분류
   checks: Array<{ name: string; left: number; right: number; diff: number }>;
 }
 export const getExplain = (from: string, to: string) =>

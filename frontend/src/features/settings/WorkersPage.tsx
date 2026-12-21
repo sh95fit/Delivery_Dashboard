@@ -11,7 +11,7 @@ import { nowHms } from "@/components/ui/SaveNote";
 import { useCan } from "@/layouts/perm";
 import { listManagers } from "@/api/masters";
 import type { ManagerRow } from "@/api/masters";
-import { INCOME_LABEL, listWorkers, needsName, otText, rateText, workText } from "@/api/workers";
+import { INCOME_LABEL, listWorkers, needsName, otText, rateText, setWorkerBackup, workText } from "@/api/workers";
 import type { WorkerRow } from "@/api/workers";
 import { errText } from "@/lib/form";
 import { num } from "@/lib/format";
@@ -87,6 +87,20 @@ export default function WorkersPage() {
         a.name.localeCompare(b.name, "ko", { numeric: true }));
   }, [rows, view, q]);
 
+  async function toggleBackup(r: WorkerRow) {   // [P8-a-21]
+    const on = !r.backup_manager;
+    const msg = on
+      ? `${r.name}님을 백업 관리자로 지정할까요?\n\n매출·비용 분석에서만 분류가 바뀝니다 (물류비 금액·저장본 불변 · 이력 없음 → 전체 기간에 적용).\n· 배송 없는 날·운행 외 시간 → 운영 공통비 '백업 관리자 대기'\n· 이 사람이 배송한 날, 월급제 노선의 배송 없는 날 → 운영 공통비 '결원(유급)'`
+      : `${r.name}님의 백업 관리자 지정을 해제할까요?\n분석에서 해당 비용이 다시 '배송 없는 날'(예외 비용)·'운행 외 시간'으로 돌아갑니다.`;
+    if (!window.confirm(msg)) return;
+    try {
+      await setWorkerBackup(r.id, on);
+      await reload();
+      setLastSaved({ id: r.id, at: nowHms() });
+    } catch (e) {
+      setError(errText(e));
+    }
+  }
   const nameTodo = rows.filter((r) => r.active && needsName(r)).length;
   const noRate = rows.filter((r) => r.active && !r.rate).length;
   const noVehicle = rows.filter((r) => r.active && !r.vehicle).length;  
@@ -131,7 +145,7 @@ export default function WorkersPage() {
                 </div>
             ) : <div className="muted small">표시할 인력이 없습니다.</div>    
         ) : (
-          <DataTable columns={["이름", "구분", "계약(현재)", "지정 근무", "초과수당", "부가세", "고정 계정", "고정 차량", "상태", "관리"]}>
+          <DataTable columns={["이름", "구분", "계약(현재)", "지정 근무", "초과수당", "부가세", "고정 계정", "고정 차량", "백업", "상태", "관리"]}>
             {shown.map((r) => {
               const saved = lastSaved?.id === r.id;
               const cls = [r.active ? "" : "off", saved ? "row-new" : ""].filter(Boolean).join(" ");
@@ -159,6 +173,9 @@ export default function WorkersPage() {
                       <div className="muted small">오늘 {r.vehicle_day.plate_no ?? "차량 없음"} · {r.vehicle_day.reason_label}</div>
                     )}
                   </td>
+                  <td>{canEdit
+                    ? <label className="check" title="백업 관리자 — 연차·부재 노선 대신 배송 (분석 분류용)"><input type="checkbox" checked={!!r.backup_manager} onChange={() => { void toggleBackup(r); }} />{r.backup_manager ? "백업" : ""}</label>
+                    : r.backup_manager ? <Chip tone="neutral">백업</Chip> : <span className="muted">-</span>}</td>
                   <td>{r.active ? <Chip tone="ok">활성</Chip> : <Chip>비활성</Chip>}</td>
                   <td><Button size="sm" onClick={() => setSel(r.id)}>{canEdit || canAdd || canDel ? "편집" : "보기"}</Button></td>
                 </tr>

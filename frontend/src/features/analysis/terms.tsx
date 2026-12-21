@@ -15,8 +15,10 @@ export const KIND_INFO: Record<string, KindInfo> = {
   ride_along: { label: "동승 인건비", group: "ops", span: "동승 근무자의 그날 인건비", cost: "인건비 그대로" },
   after_off: { label: "현장 퇴근 후", group: "ops", span: "현장 퇴근일 때 마지막 완료 → 퇴근 기록", cost: "0원 (기록만)" },
   long_gap: { label: "추가 소요 30분 초과분", group: "exc", span: "배송 건 추가 소요(실제 간격 − 정상 소요) 중 30분을 넘는 부분 (30분까지는 그 배송 건 직접비)", cost: "시간비·차량비" },
-  no_delivery: { label: "배송 없는 날", group: "exc", span: "근무·비용은 있는데 배송 건이 없는 날의 그 노선 비용 전체", cost: "그날 비용 전체" },
+  no_delivery: { label: "배송 없는 날", group: "exc", span: "근무·비용은 있는데 배송 건이 없는 날의 그 노선 비용 전체 (백업 관리자 대기·결원(유급)은 운영 공통비)", cost: "그날 비용 전체" },
   unassigned: { label: "노선 미지정", group: "exc", span: "노선(계정)이 지정되지 않은 근무자의 비용", cost: "그날 비용 전체" },
+  backup_standby: { label: "백업 관리자 대기", group: "ops", span: "백업 관리자(설정 › 인력)의 배송 없는 날 비용 + 배송한 날의 운행 외 시간. 그날 전체 노선 배송 건에 직접비 비중대로 나눔 · 공통비 상한 제외", cost: "그날 대기 몫" },
+  vacancy_paid: { label: "결원(유급)", group: "ops", span: "백업 관리자가 배송한 날, 월급제 정규 노선의 배송 없는 날 비용 (연차·부재 — 대신 배송해 겹친 비용). 그날 전체 노선 배송 건에 나눔 · 시급제 제외", cost: "그날 비용 전체" },
   ops_over: { label: "공통비 상한 초과분", group: "exc", span: "그날 노선 운영 공통비가 배송 직접비의 1.5배를 넘는 부분 (배송이 1~2건뿐인 날 월급제 운행 외 시간이 몇 건에 몰리는 경우)", cost: "넘는 부분 (운영 공통비에서 옮김)" },
 };
 const DIRECT: Array<[string, string]> = [
