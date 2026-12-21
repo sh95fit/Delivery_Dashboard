@@ -89,11 +89,17 @@ const fmtMin = (m: number) => {
   return r >= 60 ? `${Math.floor(r / 60)}시간 ${r % 60}분` : `${r}분`;
 };
 
-/** [P8-a-22b] 총 소요 = 첫 출발(첫 배송지 완료 − 출발지→첫 배송지 NAVER 운전 시간) → 마지막 배송지 완료.
- *  전체 탭에 석식이 섞인 노선은 중식 회차만 (점심~저녁 사이 공백 제외) */
-function spanMin(r: { depart: string | null; last: number; lastL: number; dinner: number }, tab: string): number {
+/** [P8-a-22d] 소요 = 출발 → 마지막 배송지 완료. 출발 = 첫 배송지 완료 − 출발지→첫 배송지 NAVER 운전 시간 (route_legs 첫 구간)
+ *  전체 = 그날 첫 출발 → 석식까지 마지막 완료 (중식~석식 공백 포함) · 중식 = 첫 출발 → 중식 마지막 완료
+ *  석식 = 석식 출발(석식 첫 구간 역산) → 석식 마지막 완료. 탭별 배송지·출발은 DashboardPage(pickMeal)가 넘김 */
+const SPAN_TIP: Record<string, string> = {
+  all: "총 소요 = 첫 출발(첫 배송지 완료 − 출발지→첫 배송지 운전 시간) → 마지막 배송지 완료 (석식이 있으면 석식 마지막까지 · 중식~석식 사이 공백 포함)",
+  lunch: "중식 소요 = 첫 출발(역산) → 중식 마지막 배송지 완료",
+  dinner: "석식 소요 = 석식 출발(석식 첫 배송지 완료 − 출발지→첫 배송지 운전 시간) → 석식 마지막 배송지 완료",
+};
+function spanMin(r: { depart: string | null; last: number; lastL: number; dinner: number }, _tab: string): number {
   if (!r.depart) return 0;
-  const end = tab === "all" && r.dinner > 0 ? r.lastL : r.last;
+  const end = r.last;
   const d = Date.parse(r.depart);
   return end && Number.isFinite(d) && end > d ? (end - d) / 60000 : 0;
 }
@@ -779,13 +785,13 @@ export default function MapSection({
                       {!r.hasLine ? " · 경로선 없음" : ""}
                     </div>
                     {r.depart && (() => {
-                      const lunchOnly = mealTab === "all" && r.dinner > 0;
-                      const end = lunchOnly ? r.lastL : r.last;
+                      const both = mealTab === "all" && r.dinner > 0;
                       const t = spanMin(r, mealTab);
+                      const tip = (SPAN_TIP[mealTab] ?? SPAN_TIP.all) + (both && r.lastL ? ` · 중식 마지막 완료 ${hhmm(new Date(r.lastL).toISOString())}` : "");
                       return (
-                        <div className="rl-meta" title="총 소요 = 첫 출발(첫 배송지 완료 − 출발지→첫 배송지 운전 시간) → 마지막 배송지 완료"
+                        <div className="rl-meta" title={tip}
                           style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
-                          <span>{hhmm(r.depart)} → {end ? hhmm(new Date(end).toISOString()) : "-"}{lunchOnly ? " (중식)" : ""}{r.done < r.stops ? " 진행 중" : ""}</span>
+                          <span>{hhmm(r.depart)} → {r.last ? hhmm(new Date(r.last).toISOString()) : "-"}{r.done < r.stops ? " 진행 중" : ""}</span>
                           {t > 0 && <b>{fmtMin(t)}</b>}
                         </div>
                       );
@@ -814,12 +820,12 @@ export default function MapSection({
             </Chip>
             {sr && sr.distance_m > 0 && <Chip>총 {(sr.distance_m / 1000).toFixed(1)}km</Chip>}
             {selRow && spanMin(selRow, mealTab) > 0 && (() => {
-              const lunchOnly = mealTab === "all" && selRow.dinner > 0;
-              const end = lunchOnly ? selRow.lastL : selRow.last;
-              return <Chip title="첫 출발(추정) → 마지막 배송지 완료">총 소요 {fmtMin(spanMin(selRow, mealTab))}{end ? ` (~${hhmm(new Date(end).toISOString())} 완료${lunchOnly ? " · 중식" : ""})` : ""}{selRow.done < selRow.stops ? " 진행 중" : ""}</Chip>;
+              const both = mealTab === "all" && selRow.dinner > 0;
+              const lbl = mealTab === "lunch" ? "중식 소요" : mealTab === "dinner" ? "석식 소요" : "총 소요";
+              return <Chip title={SPAN_TIP[mealTab] ?? SPAN_TIP.all}>{lbl} {fmtMin(spanMin(selRow, mealTab))}{selRow.last ? ` (~${hhmm(new Date(selRow.last).toISOString())} 완료)` : ""}{both && selRow.lastL ? ` · 중식 ~${hhmm(new Date(selRow.lastL).toISOString())}` : ""}{selRow.done < selRow.stops ? " 진행 중" : ""}</Chip>;
             })()}
             {sr && sr.duration_ms > 0 && <Chip title="NAVER 경로 운전 시간 합 (정차·대기 제외)">운전 {fmtMin(sr.duration_ms / 60000)}</Chip>}
-            {sr?.depart_at && <Chip>첫 출발 {hhmm(sr.depart_at)}</Chip>}
+            {sr?.depart_at && <Chip>{mealTab === "dinner" ? "석식 출발" : "첫 출발"} {hhmm(sr.depart_at)}</Chip>}
             {phase !== "preview" && selRow && <Chip tone="ok">완료 {num(selRow.done)}</Chip>}
             {phase !== "preview" && selRow && (
               <Chip tone="danger">미완료 {num(selRow.stops - selRow.done)}</Chip>
