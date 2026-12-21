@@ -241,15 +241,22 @@ function monthEnd(iso: string): string {
   return d.toISOString().slice(0, 10);
 }
 
+/* [P8-a-22b] 1일 시작 = 같은 개월 수만큼 앞으로 (1개월 = 전월, 여러 달 = 직전 N개월) */
+function shiftMonth(iso: string, k: number): string {
+  const d = new Date(`${iso.slice(0, 7)}-01T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + k);
+  return d.toISOString().slice(0, 10);
+}
+
 function prevRange(from: string, to: string): [string, string, string] {
-  if (from.endsWith("-01") && from.slice(0, 7) === to.slice(0, 7)) {
-    const d = new Date(`${from}T00:00:00Z`);
-    d.setUTCMonth(d.getUTCMonth() - 1);
-    const pf = d.toISOString().slice(0, 10);
-    const pe = monthEnd(pf);
-    if (to === monthEnd(to)) return [pf, pe, "전월"];
-    const cand = `${pf.slice(0, 7)}-${to.slice(8)}`;
-    return [pf, cand < pe ? cand : pe, "전월 같은 기간"];
+  if (from.endsWith("-01")) {
+    const span = (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5, 7)) - Number(from.slice(5, 7)) + 1;
+    const pf = shiftMonth(from, -span);
+    const pe = monthEnd(shiftMonth(to, -span));
+    const name = span === 1 ? "전월" : `직전 ${span}개월`;
+    if (to === monthEnd(to)) return [pf, pe, name];
+    const cand = `${pe.slice(0, 8)}${to.slice(8)}`;
+    return [pf, cand < pe ? cand : pe, `${name} 같은 기간`];
   }
   const n = daysIncl(from, to);
   return [addDays(from, -n), addDays(from, -1), "직전 같은 일수"];
@@ -264,6 +271,11 @@ const CMP_ROWS: Array<[string, (c: AnalysisCards) => number | null, CmpFmt]> = [
 ];
 const fmtV = (v: number | null, f: CmpFmt) =>
   v == null ? "-" : f === "pct" ? `${v}%` : f === "km" ? `${v.toFixed(1)}km` : f === "won" ? won(v) : num(v);
+
+/* [P8-a-22b] 두 기간 일수가 다르면 합계 항목은 하루 평균으로 비교 (비율·단가는 그대로) */
+const SUM_ROWS = new Set(["순매출", "물류비", "공헌이익", "배송 건", "이동 거리", "유류비(주유)", "충전비(전기차)"]);
+const perDayV = (v: number | null, d: number, f: CmpFmt) =>
+  v == null || !d ? null : f === "km" ? Math.round((v / d) * 10) / 10 : Math.round(v / d);
 
 function fmtD(a: number | null, b: number | null, f: CmpFmt): string {
   if (a == null || b == null) return "-";
@@ -291,7 +303,13 @@ function ComparePanel({ cur, from, to, meal }: { cur: Overview; from: string; to
       .catch((e) => { if (alive) setErr(errText(e)); });
     return () => { alive = false; };
   }, [pf, pt, meal]);
-  const desc = prev ? `${label} ${prev.meta.from} ~ ${prev.meta.to}과 비교 · 같은 식사 탭 기준` : `${label} ${pf} ~ ${pt}과 비교`;
+  const curDays = daysIncl(cur.meta.from, cur.meta.to);
+  const prevDays = prev ? daysIncl(prev.meta.from, prev.meta.to) : 0;
+  const clipped = !!prev && prev.meta.from > pf;
+  const perDay = !!prev && curDays !== prevDays;
+  const desc = prev
+    ? `${label} ${prev.meta.from} ~ ${prev.meta.to}(${prevDays}일)과 비교 · 이번 ${cur.meta.from} ~ ${cur.meta.to}(${curDays}일) · 같은 식사 탭 기준${perDay ? " · 일수가 달라 합계 항목은 하루 평균으로 비교" : ""}`
+    : `${label} ${pf} ~ ${pt}과 비교`;
   return (
     <Panel title="비교 기간" desc={desc}>
       {err ? <p className="muted">비교 불가: {err}</p> : !prev ? <p className="muted">비교 기간 계산 중…</p> : (
@@ -299,14 +317,16 @@ function ComparePanel({ cur, from, to, meal }: { cur: Overview; from: string; to
           <DataTable columns={[{ label: "지표" }, { label: "이번 기간", num: true }, { label: "비교 기간", num: true },
             { label: "증감", num: true }, { label: "증감률", num: true }]}>
             {CMP_ROWS.map(([name, get, f]) => {
-              const a = get(cur.cards);
-              const b = get(prev.cards);
+              const sum = perDay && SUM_ROWS.has(name);
+              const a = sum ? perDayV(get(cur.cards), curDays, f) : get(cur.cards);
+              const b = sum ? perDayV(get(prev.cards), prevDays, f) : get(prev.cards);
               return (
-                <tr key={name}><td>{name}</td><td className="num">{fmtV(a, f)}</td><td className="num">{fmtV(b, f)}</td>
+                <tr key={name}><td>{name}{sum ? <span className="muted small"> (하루 평균)</span> : null}</td><td className="num">{fmtV(a, f)}</td><td className="num">{fmtV(b, f)}</td>
                   <td className="num">{fmtD(a, b, f)}</td><td className="num">{fmtR(a, b, f)}</td></tr>
               );
             })}
           </DataTable>
+          {clipped && <p className="small mt"><Chip tone="caution">확인</Chip> 비교 기간 {pf} ~ {addDays(prev.meta.from, -1)}은 비용 신뢰 시작일({prev.meta.analysis_from}) 이전이라 빠졌습니다 — {prev.meta.from}부터 {prevDays}일만 비교합니다.</p>}
           {prev.meta.notes.length > 0 && <p className="small muted mt">비교 기간 확인 사항: {prev.meta.notes.join(" · ")}</p>}
         </>
       )}

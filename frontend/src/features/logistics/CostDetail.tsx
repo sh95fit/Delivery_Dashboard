@@ -12,13 +12,13 @@ import { num, won } from "@/lib/format";
 /* [P8-0b-5e · P8-0b-7] 막대 클릭 → 계정별 상세. 금액 = 화면 보기(기록/추정/예상)와 같은 기준 */
 type Est = "rec" | "proxy" | "plan";
 const hm = (min: number) => (min ? `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}` : "-");
-const FUEL_LABEL: Record<Est, string> = { rec: "유류비 (기록)", proxy: "유류비 (추정 포함)", plan: "유류비 (예상 포함)" };
-const EXTRA_LABEL: Record<Est, string> = { rec: "", proxy: "추정", plan: "예상 추가" };
+const FUEL_LABEL: Record<Est, string> = { rec: "유류비 (기록)", proxy: "유류비 (추정 포함)", plan: "유류비 (추정·예상 포함)" };
+const EXTRA_LABEL: Record<Est, string> = { rec: "", proxy: "추정", plan: "추정·예상" };
 
 function adj(r: CostDetailRow, est: Est) {
   const cut = est !== "plan";   // 기록·추정 = 오늘 이후 날짜 몫 제외
   const v = (k: CostKey) => r[k] - (cut ? (r.future?.[k] ?? 0) : 0);
-  const extra = est === "proxy" ? r.fuel_proxy || 0 : est === "plan" ? r.fuel_plan || 0 : 0;
+  const extra = est === "rec" ? 0 : (r.fuel_proxy || 0) + (est === "plan" ? r.fuel_plan || 0 : 0);   // [P8-a-22b]
   const cost = api.COST_COLS.reduce((s, [k]) => s + v(k), 0) + extra;
   return { labor: v("labor") + v("labor_est") + v("ot_expected"), inc: v("incentive") + v("extras"), vat: v("vat"),
     veh: v("vehicle"), fuel: v("fuel") + v("fuel_est"), extra, cost };

@@ -32,6 +32,7 @@ type Entry = { marker: any; group: StopGroup };
 type Row = {
   id: number; name: string; color: string; stops: number; done: number; meals: number; dinner: number;
   km: number; min: number; hasLine: boolean; hasOrder: boolean;
+  depart: string | null; last: number; lastL: number;   // [P8-a-22b]
 };
 type SortKey = "name" | "todo" | "stops";
 
@@ -87,6 +88,15 @@ const fmtMin = (m: number) => {
   const r = Math.round(m);
   return r >= 60 ? `${Math.floor(r / 60)}시간 ${r % 60}분` : `${r}분`;
 };
+
+/** [P8-a-22b] 총 소요 = 첫 출발(첫 배송지 완료 − 출발지→첫 배송지 NAVER 운전 시간) → 마지막 배송지 완료.
+ *  전체 탭에 석식이 섞인 노선은 중식 회차만 (점심~저녁 사이 공백 제외) */
+function spanMin(r: { depart: string | null; last: number; lastL: number; dinner: number }, tab: string): number {
+  if (!r.depart) return 0;
+  const end = tab === "all" && r.dinner > 0 ? r.lastL : r.last;
+  const d = Date.parse(r.depart);
+  return end && Number.isFinite(d) && end > d ? (end - d) / 60000 : 0;
+}
 
 function loadNaverMaps(): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -362,12 +372,16 @@ export default function MapSection({
       if (s.manager_id == null) continue;
       const it = m.get(s.manager_id) ?? {
         id: s.manager_id, name: s.manager_name ?? String(s.manager_id), color: safeColor(s.manager_color),
-        stops: 0, done: 0, meals: 0, dinner: 0, km: 0, min: 0, hasLine: false, hasOrder: false,
+        stops: 0, done: 0, meals: 0, dinner: 0, km: 0, min: 0, hasLine: false, hasOrder: false, depart: null, last: 0, lastL: 0,
       };
       if (!s.cancelled) it.stops += 1;     // [S3-P2f] 배송 취소는 완료/전체 수에서 뺌
       if (!s.cancelled && isDinner(s)) it.dinner += 1;   // [D2-c] 석식 배송지 수
       it.meals += s.meals ?? 0;
       if (s.delivered_at) it.done += 1;
+      if (s.delivered_at && !s.cancelled) {   // [P8-a-22b] 마지막 완료 (중식만 따로)
+        const t = Date.parse(s.delivered_at);
+        if (Number.isFinite(t)) { it.last = Math.max(it.last, t); if (!isDinner(s)) it.lastL = Math.max(it.lastL, t); }
+      }
       if (stopNo(s, order) != null) it.hasOrder = true;       
       m.set(s.manager_id, it);
     }
@@ -377,6 +391,7 @@ export default function MapSection({
       it.km = (r.distance_m ?? 0) / 1000;
       it.min = (r.duration_ms ?? 0) / 60000;
       it.hasLine = hasLine(r);
+      it.depart = r.depart_at ?? null;
     }
     return [...m.values()];
   }, [stops, effectiveRoutes, order]);
@@ -759,7 +774,8 @@ export default function MapSection({
                     <div className="rl-meta">
                       {num(r.meals)}식{(() => { const d = effectiveRoutes.find((x) => x.manager_id === r.id)?.depart_at; return d ? ` · 출발 ${hhmm(d)}` : ""; })()}
                       {r.hasLine && r.km > 0 ? ` · ${r.km.toFixed(1)}km` : ""}
-                      {r.hasLine && r.min > 0 ? ` · ${fmtMin(r.min)}` : ""}
+                      {(() => { const t = spanMin(r, mealTab); return t > 0 ? ` · 총 ${fmtMin(t)}${mealTab === "all" && r.dinner > 0 ? "(중식)" : ""}${r.done < r.stops ? " 진행 중" : ""}` : ""; })()}
+                      {r.hasLine && r.min > 0 ? ` · 운전 ${fmtMin(r.min)}` : ""}
                       {!r.hasLine ? " · 경로선 없음" : ""}
                     </div>
                   </button>
@@ -785,7 +801,8 @@ export default function MapSection({
               {selRow?.name ?? sr?.manager_name ?? selectedManagerId}
             </Chip>
             {sr && sr.distance_m > 0 && <Chip>총 {(sr.distance_m / 1000).toFixed(1)}km</Chip>}
-            {sr && sr.duration_ms > 0 && <Chip>예상 {fmtMin(sr.duration_ms / 60000)}</Chip>}
+            {selRow && spanMin(selRow, mealTab) > 0 && <Chip title="첫 출발(추정) → 마지막 배송지 완료">총 소요 {fmtMin(spanMin(selRow, mealTab))}{selRow.done < selRow.stops ? " (진행 중)" : ""}</Chip>}
+            {sr && sr.duration_ms > 0 && <Chip title="NAVER 경로 운전 시간 합 (정차·대기 제외)">운전 {fmtMin(sr.duration_ms / 60000)}</Chip>}
             {sr?.depart_at && <Chip>첫 출발 {hhmm(sr.depart_at)}</Chip>}
             {phase !== "preview" && selRow && <Chip tone="ok">완료 {num(selRow.done)}</Chip>}
             {phase !== "preview" && selRow && (
