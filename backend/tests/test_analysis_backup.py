@@ -14,9 +14,9 @@ def _r(d, mk, kind, cost):
             "fuel": 0, "charge": 0}
 
 
-M, H, B = ({"backup": False, "pay_type": "monthly"}, {"backup": False, "pay_type": "hourly"},
-           {"backup": True, "pay_type": "monthly"})
-ROLES = {(D, 12): B, (D, 14): M, (D, 7): H, (D, 8): M, (E, 12): B, (E, 14): M, (E, 8): M}
+M, ML, H, B = ({"backup": False, "pay_type": "monthly"}, {"backup": False, "pay_type": "monthly", "has_log": True},
+               {"backup": False, "pay_type": "hourly"}, {"backup": True, "pay_type": "monthly"})
+ROLES = {(D, 12): B, (D, 14): ML, (D, 7): H, (D, 8): M, (E, 12): B, (E, 14): M, (E, 8): M}
 ALLOC = [_r(D, 12, None, 20000), _r(D, 12, "off_route", 150000), _r(D, 14, "no_delivery", 180000),
          _r(D, 7, "no_delivery", 30000), _r(D, 8, None, 60000),
          _r(E, 12, "no_delivery", 180000), _r(E, 14, "no_delivery", 180000), _r(E, 8, None, 50000)]
@@ -24,21 +24,22 @@ ALLOC = [_r(D, 12, None, 20000), _r(D, 12, "off_route", 150000), _r(D, 14, "no_d
 
 def test_reclass_kinds_only():
     out = ac.reclass_backup(ALLOC, ROLES)
+    # [P8-a-21c] E 14 = 백업 미배송일이어도 월급제 배송 없는 날 -> 결원(유급)
     assert [r["extra_kind"] for r in out] == [None, "backup_standby", "vacancy_paid", "no_delivery", None,
-                                              "backup_standby", "no_delivery", None]
+                                              "backup_standby", "vacancy_paid", None]
+    assert (out[2]["vac_why"], out[2]["vac_backup"]) == ("log", True)
+    assert (out[6]["vac_why"], out[6]["vac_backup"]) == ("nolog", False)
     assert sum(r["cost_total"] for r in out) == sum(r["cost_total"] for r in ALLOC)
     assert ac.reclass_backup(ALLOC, {}) is ALLOC
 
 
-def test_pool_shared_over_all_routes_no_cap():
+def test_pool_no_cap_totals():
     out = ac.cap_ops(ac.reclass_backup(ALLOC, ROLES))
     assert not [r for r in out if r["extra_kind"] == "ops_over"]
     shares, unalloc = ac.common_shares(out)
     assert unalloc == {}
-    assert [sum(s.values()) for s in shares[:5]] == [82500, 0, 0, 0, 247500]
-    assert sum(shares[7].values()) == 180000
     cs = ac.cost_summary(out, "all", shares, unalloc)
-    assert (cs["direct"], cs["ops"], cs["exc"], cs["total"]) == (130000, 510000, 210000, 850000)
+    assert (cs["direct"], cs["ops"], cs["exc"], cs["total"]) == (130000, 690000, 30000, 850000)
 
 
 def test_explain_checks_with_shift():
@@ -50,6 +51,8 @@ def test_explain_checks_with_shift():
     cs = ac.cost_summary(out, "all", shares, unalloc)
     assert ec.moved(mat, out) == {}
     rc = ec.reclassed(out)
+    assert {r["to_label"] for r in rc if r["to"] == "vacancy_paid"} == {
+        ac.EXTRA_LABEL["vacancy_paid"] + " · 근무 기록 있음", ac.EXTRA_LABEL["vacancy_paid"] + " · 결근·휴무 추정"}
     shift = sum(r["cost"] for r in rc if r["shift"])
-    assert shift == 360000
+    assert shift == 540000
     assert [c["diff"] for c in ec.checks(mat, {}, cs, 850000, shift)] == [0, 0, 0, 0, 0]

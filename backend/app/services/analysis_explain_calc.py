@@ -102,8 +102,10 @@ def reclassed(alloc: list[dict]) -> list[dict]:
         o, t = r.get("orig_kind"), r.get("extra_kind")
         if not o or t == "ops_over":
             continue
-        e = g.setdefault((o, t), {"from": o, "from_label": ac.EXTRA_LABEL.get(o, o), "to": t,
-                                  "to_label": ac.EXTRA_LABEL.get(t, t), "shift": ac.group_of(o) != ac.group_of(t),
+        why = r.get("vac_why")   # [P8-a-21c]
+        tl = ac.EXTRA_LABEL.get(t, t) + {"log": " · 근무 기록 있음", "nolog": " · 결근·휴무 추정"}.get(why, "")
+        e = g.setdefault((o, t, why), {"from": o, "from_label": ac.EXTRA_LABEL.get(o, o), "to": t,
+                                  "to_label": tl, "shift": ac.group_of(o) != ac.group_of(t),
                                   "n": 0, "days": set(), "cost": 0})
         e["n"] += _i(r.get("n"))
         e["days"].add(ac._iso(r["work_date"]))

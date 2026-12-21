@@ -552,7 +552,8 @@ def reclass_backup(alloc: list[dict], roles: dict) -> list[dict]:
     """종류 이름만 바꿈 (금액·줄 수 불변, 원래 종류 = orig_kind). cap_ops · common_shares 전에 호출.
     roles = {(work_date, manager_key): {"backup": bool, "pay_type": "monthly"|"hourly"|...}}
     - 백업 관리자 노선: 배송 없는 날(no_delivery) · 운행 외 시간(off_route) -> backup_standby
-    - 백업 관리자가 배송한 날: 월급제 노선의 배송 없는 날 -> vacancy_paid (시급제는 그대로 = 예외 비용)
+    - [P8-a-21c] 월급제 노선의 배송 없는 날 -> vacancy_paid (백업 배송 여부 무관 · 시급제는 그대로 = 예외 비용)
+      사유 vac_why = 그날 근무 기록 있음(log) / 없음(nolog = 결근·휴무 추정), vac_backup = 백업 관리자가 배송한 날
     둘 다 운영 공통비 — 그날 전체 노선 배송 건에 직접비 비중대로 나눔 (POOL_KINDS)."""
     if not roles:
         return alloc
@@ -567,7 +568,11 @@ def reclass_backup(alloc: list[dict], roles: dict) -> list[dict]:
             if role.get("backup"):
                 if k in ("no_delivery", "off_route"):
                     new = "backup_standby"
-            elif k == "no_delivery" and d in backup_days and role.get("pay_type") == "monthly":
+            elif k == "no_delivery" and role.get("pay_type") == "monthly":
                 new = "vacancy_paid"
-        out.append({**r, "extra_kind": new, "orig_kind": k} if new else r)
+        if new == "vacancy_paid":
+            out.append({**r, "extra_kind": new, "orig_kind": k,
+                        "vac_why": "log" if role.get("has_log") else "nolog", "vac_backup": d in backup_days})
+        else:
+            out.append({**r, "extra_kind": new, "orig_kind": k} if new else r)
     return out

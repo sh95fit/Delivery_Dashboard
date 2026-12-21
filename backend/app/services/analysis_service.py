@@ -112,11 +112,13 @@ SQL_MONTHS = ("SELECT month, alloc_version, alloc_saved_at FROM fact_cost_month 
               "WHERE month BETWEEN :a AND :b ORDER BY month")
 
 SQL_ROLE = """
-SELECT k.work_date, k.manager_key, h.pay_type, COALESCE(h.backup_manager, FALSE) AS backup
+SELECT k.work_date, k.manager_key, h.pay_type, COALESCE(h.backup_manager, FALSE) AS backup,
+       EXISTS (SELECT 1 FROM work_logs l WHERE l.worker_id = h.worker_id AND l.work_date = k.work_date
+               AND l.deleted_at IS NULL) AS has_log
 FROM (SELECT DISTINCT work_date, manager_key FROM fact_cost_stop
       WHERE work_date BETWEEN :a AND :b AND manager_key >= 0) k
 LEFT JOIN LATERAL (
-    SELECT w.backup_manager,
+    SELECT w.backup_manager, a.worker_id,
            (SELECT r.pay_type FROM worker_pay_rates r
             WHERE r.worker_id = a.worker_id AND r.deleted_at IS NULL AND r.effective_from <= k.work_date
             ORDER BY r.effective_from DESC LIMIT 1) AS pay_type
@@ -133,7 +135,7 @@ LEFT JOIN LATERAL (
 
 def _roles(a: date, b: date) -> dict:
     try:
-        return {(r["work_date"], int(r["manager_key"])): {"backup": bool(r["backup"]), "pay_type": r.get("pay_type")}
+        return {(r["work_date"], int(r["manager_key"])): {"backup": bool(r["backup"]), "pay_type": r.get("pay_type"), "has_log": bool(r.get("has_log"))}
                 for r in dash_db.rows(SQL_ROLE, {"a": a, "b": b})}
     except Exception:  # noqa: BLE001 - 못 읽으면 재분류 없이 기존 분류
         logger.exception("백업 관리자·급여 유형 조회 실패 — 재분류 없이 계산")
@@ -180,7 +182,7 @@ def _load(frm: date, to: date, meal: str) -> dict:
     shares, unalloc = ac.common_shares(alloc)
     rcs = sum(int(r.get("cost_total") or 0) for r in alloc if r.get("orig_kind") and r.get("extra_kind") != "ops_over")
     if rcs:   # [P8-a-21]
-        notes.append(f"백업 관리자 대기·결원(유급) {rcs:,}원 — 운영 공통비로 분류해 그날 전체 노선 배송 건에 나눔 (물류비 합계·저장값 불변)")
+        notes.append(f"백업 관리자 대기·결원(유급, 월급제 배송 없는 날 전부) {rcs:,}원 — 운영 공통비로 분류해 그날 전체 노선 배송 건에 나눔 (물류비 합계·저장값 불변)")
     return {"a": a, "b": b, "notes": notes, "cur": cur, "px": px + pq, "stops": calc.pick_meal(cur["stops"], meal),
             "cost_day": dash_db.rows(SQL_COST_DAY, {"a": a, "b": b}),
             "alloc": alloc, "shares": shares, "unalloc": unalloc}
