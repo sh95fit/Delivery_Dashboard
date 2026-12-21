@@ -106,8 +106,13 @@ def reclassed(alloc: list[dict]) -> list[dict]:
             continue
         why = r.get("vac_why")   # [P8-a-21c]
         off = r.get("vac_off") if why == "off" else None   # [P8-a-24]
-        tl = ac.EXTRA_LABEL.get(t, t) + (f" · 휴무 지정({OFF_LABEL.get(off, off)})" if off else {"log": " · 근무 기록 있음", "nolog": " · 결근·휴무 추정"}.get(why, ""))
-        e = g.setdefault((o, t, why, off), {"from": o, "from_label": ac.EXTRA_LABEL.get(o, o), "to": t,
+        bk = bool(r.get("vac_backup")) if t == "vacancy_paid" else False   # [P8-a-24b] 그날 백업 배송 발생
+        if t == "vacancy_paid":   # [P8-a-24b] 배송 없음 → 휴무 지정 = 유급 휴무 · 없으면 결원 · 백업 배송 여부
+            tl = ((f"유급 휴무 · {OFF_LABEL.get(off, off)}" if off else ac.EXTRA_LABEL.get(t, t))
+                  + (" · 백업 대체 배송" if bk else " · 대체 배송 없음"))
+        else:
+            tl = ac.EXTRA_LABEL.get(t, t)
+        e = g.setdefault((o, t, why, off, bk), {"from": o, "from_label": ac.EXTRA_LABEL.get(o, o), "to": t,
                                   "to_label": tl, "shift": ac.group_of(o) != ac.group_of(t),
                                   "n": 0, "days": set(), "cost": 0})
         e["n"] += _i(r.get("n"))

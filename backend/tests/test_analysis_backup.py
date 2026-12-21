@@ -27,8 +27,8 @@ def test_reclass_kinds_only():
     # [P8-a-21c] E 14 = 백업 미배송일이어도 월급제 배송 없는 날 -> 결원(유급)
     assert [r["extra_kind"] for r in out] == [None, "backup_standby", "vacancy_paid", "no_delivery", None,
                                               "backup_standby", "vacancy_paid", None]
-    assert (out[2]["vac_why"], out[2]["vac_backup"]) == ("log", True)
-    assert (out[6]["vac_why"], out[6]["vac_backup"]) == ("nolog", False)
+    assert (out[2]["vac_why"], out[2]["vac_backup"]) == ("absent", True)   # [P8-a-24b] 기록 있어도 휴무 없으면 결원
+    assert (out[6]["vac_why"], out[6]["vac_backup"]) == ("absent", False)
     assert sum(r["cost_total"] for r in out) == sum(r["cost_total"] for r in ALLOC)
     assert ac.reclass_backup(ALLOC, {}) is ALLOC
 
@@ -52,7 +52,7 @@ def test_explain_checks_with_shift():
     assert ec.moved(mat, out) == {}
     rc = ec.reclassed(out)
     assert {r["to_label"] for r in rc if r["to"] == "vacancy_paid"} == {
-        ac.EXTRA_LABEL["vacancy_paid"] + " · 근무 기록 있음", ac.EXTRA_LABEL["vacancy_paid"] + " · 결근·휴무 추정"}
+        ac.EXTRA_LABEL["vacancy_paid"] + " · 백업 대체 배송", ac.EXTRA_LABEL["vacancy_paid"] + " · 대체 배송 없음"}
     shift = sum(r["cost"] for r in rc if r["shift"])
     assert shift == 540000
     assert [c["diff"] for c in ec.checks(mat, {}, cs, 850000, shift)] == [0, 0, 0, 0, 0]
@@ -64,4 +64,4 @@ def test_vac_why_off_first():
     out = ac.reclass_backup([_r(D, 14, "no_delivery", 180000)], roles)
     assert (out[0]["extra_kind"], out[0]["vac_why"], out[0]["vac_off"]) == ("vacancy_paid", "off", "annual")
     rc = ec.reclassed(out)
-    assert rc[0]["to_label"] == ac.EXTRA_LABEL["vacancy_paid"] + " · 휴무 지정(연차·휴가)"
+    assert rc[0]["to_label"] == "유급 휴무 · 연차·휴가 · 대체 배송 없음"

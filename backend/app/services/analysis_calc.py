@@ -549,10 +549,9 @@ def special_table(dates: list, stops: list[dict], cost_by: dict, kind_of) -> dic
 
 # ---------------------------------------------------------------- [P8-a-21] 백업 관리자 · 결원(유급)
 def _vac_why(role: dict) -> str:
-    """[P8-a-24] 결원 사유 순서: 휴무 지정(work_offs) -> 근무 기록 있음 -> 기록 없음(결근·휴무 추정)."""
-    if role.get("off_reason"):
-        return "off"
-    return "log" if role.get("has_log") else "nolog"
+    """[P8-a-24b] 배송 없는 날만 들어옴 (배송 있으면 직접비 = 대상 아님).
+    휴무 지정(work_offs) 있으면 off(유급 휴무), 없으면 absent(결원). 월급제는 근무 기록 저장 불가라 기록은 보지 않음."""
+    return "off" if role.get("off_reason") else "absent"
 
 
 def reclass_backup(alloc: list[dict], roles: dict) -> list[dict]:
@@ -560,7 +559,7 @@ def reclass_backup(alloc: list[dict], roles: dict) -> list[dict]:
     roles = {(work_date, manager_key): {"backup": bool, "pay_type": "monthly"|"hourly"|...}}
     - 백업 관리자 노선: 배송 없는 날(no_delivery) · 운행 외 시간(off_route) -> backup_standby
     - [P8-a-21c] 월급제 노선의 배송 없는 날 -> vacancy_paid (백업 배송 여부 무관 · 시급제는 그대로 = 예외 비용)
-      사유 vac_why = [P8-a-24] 휴무 지정(off · vac_off = 사유) → 근무 기록 있음(log) → 없음(nolog = 결근·휴무 추정), vac_backup = 백업 관리자가 배송한 날
+      사유 vac_why = [P8-a-24b] 배송 없음 → 휴무 지정(off · vac_off = 사유) / 없음(absent = 결원), vac_backup = 백업 관리자가 배송한 날
     둘 다 운영 공통비 — 그날 전체 노선 배송 건에 직접비 비중대로 나눔 (POOL_KINDS)."""
     if not roles:
         return alloc

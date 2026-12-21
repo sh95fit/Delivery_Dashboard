@@ -173,7 +173,10 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
                 a = effective_on(accs.get(wid, []), d, "start_date")
                 # 인센티브와 같은 순서: 담당 지정 → 근무 기록의 그날 계정 → 고정 계정
                 mid = owned.get((wid, d)) or (lg or {}).get("manager_id") or (a["manager_id"] if a else None)
-                if res["kind"] == "missing" and mid is not None and ops.stops_ok and (d, int(mid)) not in act:
+                # [P8-a-24b] 시급제 지난 근무일 · 근무 기록 없음 + (노선 배송 없음 또는 그날 담당이 다른 사람) = 결근 추정 0원
+                if res["kind"] == "missing" and mid is not None and ops.stops_ok and (
+                        (d, int(mid)) not in act
+                        or (asg.day(d).get(int(mid)) or {}).get("worker_id") not in (None, wid)):
                     absent.setdefault(w["name"], []).append(f"{d.month}/{d.day}")   # [P8-a-24]
                     continue
                 c = cell(d, mid)
@@ -201,8 +204,8 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
         for name, ds in absent.items():   # [P8-a-24]
             more = f" 외 {len(ds) - 5}일" if len(ds) > 5 else ""
             txt = ", ".join(ds[:5])
-            add("info", f"{name}: 근무 기록·노선 배송 모두 없는 지난 근무일 {len(ds)}일({txt}{more}) — 결근 추정 0원 "
-                        "(근무했으면 근무 기록 입력 · 백업이 대신 배송한 날이면 정상)", link_month)
+            add("info", f"{name}: 근무 기록 없고 본인 배송도 없는 지난 근무일 {len(ds)}일({txt}{more}) — 결근 추정 0원 "
+                        "(근무했으면 근무 기록 입력 · 백업·대체 담당이 배송한 날이면 정상)", link_month)
         for name, ds in unpaid.items():   # [P8-0c-2]
             more = f" 외 {len(ds) - 5}일" if len(ds) > 5 else ""
             add("info", f"{name}: 근무 마감된 달 기록 없는 근무일 {len(ds)}일({', '.join(ds[:5])}{more}) — 근무표와 같게 0원 "
