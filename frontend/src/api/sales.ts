@@ -28,6 +28,7 @@ export interface Overview {
   meta: SalesMeta; gran: SalesGran; meal: SalesMeal; totals: SalesTotals; series: SalesBucket[];
   compare?: { from: string; to: string; totals: SalesTotals; pending?: string[]; failed?: SalesMeta["failed"] }; // [P7-2a-1]
   cmp_basis?: CmpBasis;
+  dinner_note?: string | null;   // [P8-b-1e-4b]
 }
 export interface DimRow extends Partial<SalesTotals> {
   unlinked_stops?: number; // [P7-2c-5] 노선 미연결 행 건수
@@ -35,9 +36,10 @@ export interface DimRow extends Partial<SalesTotals> {
   qty?: number; internal_qty?: number; group?: string; meal?: "lunch" | "dinner" | "mix";   // 라인업
   cmp_net_revenue?: number; delta?: number; delta_rate?: number | null; cmp_avg_net?: number | null;
   only_prev?: boolean;
+  dinner_in?: number;   // [P8-b-1e-4b] 석식 상품 매출 중 중식 배송 기록에 붙은 금액 (표시 전용)
 }
 export interface Breakdown {
-  meta: SalesMeta; dim: SalesDim; meal: SalesMeal; rows: DimRow[]; compare?: { from: string; to: string };
+  meta: SalesMeta; dim: SalesDim; meal: SalesMeal; rows: DimRow[]; compare?: { from: string; to: string }; dinner_note?: string | null;
 }
 
 export type SalesQuery = { from: string; to: string; meal: SalesMeal; cmp_from?: string; cmp_to?: string; unit?: string; cmp?: string };

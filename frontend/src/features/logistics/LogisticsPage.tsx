@@ -221,7 +221,7 @@ function Body({ pair, mode, showDays, onShowDays }: { pair: Pair; mode: EstMode;
           <DataTable columns={[{ label: "계정" }, ...COLUMNS]}>
             {view.accounts.map((a) => (
               <tr key={a.manager_id ?? "none"}>
-                <td>{a.manager_name}{(a.fuel_tags || []).map((x) => <span key={x}> <Chip tone={x.includes("없음") || x.includes("미판정") ? "caution" : "neutral"}>{x}</Chip></span>)}</td>
+                <td>{a.manager_name}{(a.fuel_tags || []).map((x) => <span key={x}> <Chip tone={x.includes("없음") || x.includes("미판정") ? "caution" : "neutral"}>{x}</Chip></span>)}{a.dinner_in ? <span> <Chip tone="neutral" title="[P8-b-1e-4b] 석식 상품 매출 중 이 계정의 중식 배송 기록에 붙은 금액 (상품 행 기준 참고값 · 순매출에 이미 포함 · 2026-11-29 이전은 석식 운행 노선 기록 없음)">석식 포함 {won(a.dinner_in)}</Chip></span> : null}</td>
                 <Cells r={a} />
               </tr>
             ))}

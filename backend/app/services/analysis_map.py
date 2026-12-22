@@ -13,6 +13,7 @@ from datetime import date, timedelta
 from app.services import analysis_calc as ac
 from app.services import analysis_map_calc as mc
 from app.services import analysis_links as links   # [P8-b-1c]
+from app.services import analysis_basis as basis   # [P8-b-1e-4b]
 from app.services import analysis_service as an
 from app.services import calendar_service, dash_db
 from app.services import sales_calc as calc
@@ -76,6 +77,26 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
         q["accounts"] = sorted(({"key": k, "name": "고객사 미연결" if k == mc.NO_KEY else acc_name.get(k, f"고객사 {k}"), **v}
                                 for k, v in q["accounts"].items()), key=lambda v: -v["rev"])
         q["route_name"] = mgr_name.get(q["route"]) if q["route"] is not None else None
+    unrec_rev = 0   # [P8-b-1e-4b] 노선 보기 = 2026-11-29 이전 석식 매출을 석식 운행 노선으로 (점·격자·지도 합계 불변)
+    if meal == "all" and a <= basis.UNTIL:
+        try:
+            adds, un = {}, 0
+            for mv in basis._legacy(a, min(b, basis.UNTIL))["moves"]:
+                if mv["key"] == basis.bc.UNREC_KEY:
+                    un += int(mv["net"])
+                    continue
+                adds[int(mv["key"])] = adds.get(int(mv["key"]), 0) + int(mv["net"])
+            for k, v in adds.items():
+                routes.setdefault(k, {"rev": 0, "cost": 0, "est": 0, "n": 0, "dist_m": 0, "addr": set()})["rev"] += v
+            unrec_rev = un
+            if un:
+                x["notes"].append(f"노선 보기: 2026-11-29 이전 석식 매출 {un:,}원은 석식 운행 기록이 없어 노선에서 뺌 "
+                                  f"(배송지 점·격자는 그대로) — '{basis.bc.UNREC_NAME}'")
+        except Exception:  # noqa: BLE001 - 보정 실패 = 배송 기록 기준 노선
+            logger.exception("지도 노선 석식 보정 실패")
+            x["notes"].append("노선 보기 석식 보정 실패 — 배송 기록 기준 노선 매출로 표시")
+    else:
+        basis._meal_note(x, meal)
     by_id = {q["address_id"]: q for q in pts}
     rts = mc.route_rows(routes, by_id, use_est, avg, days)
     for r in rts:
@@ -99,11 +120,11 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
                     "avg_ratio": round(avg * 100, 2) if avg else None, "points": len(pts), "days": days,
                     "n": sum(q["n"] for q in pts), "unmapped_cost": info["unmapped_cost"],
                     "est_unplaced": info["est_unplaced"],
-                    "zero_rev": {"n": len(zero), "cost": sum(q["cost"] for q in zero)}},
+                    "zero_rev": {"n": len(zero), "cost": sum(q["cost"] for q in zero)}, "unrec_rev": unrec_rev},
         "points": pts,
         "grid": {str(s): mc.grid(pts, s, avg, days) for s in mc.GRIDS},
         "routes": rts,
-        "checks": {"cost": base + info["unmapped_cost"] - share,
+        "checks": {"route_rev": sum(r["rev"] for r in rts) + unrec_rev - R, "cost": base + info["unmapped_cost"] - share,
                    "est": (est_pts + info["est_unplaced"] - sum(int(v or 0) for v in est_acc.values())) if use_est else 0},
     }
     logger.info("analysis map %s~%s %s est=%s %.2fs 점 %d", a, b, meal, use_est, time.time() - t0, len(pts))

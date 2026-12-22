@@ -509,6 +509,17 @@ def cost_view(frm: date, to: date, cells_out: bool = False) -> dict:
     totals["future"] = {k: sum((r.get("future") or {}).get(k, 0) for r in rows) for k in FUTURE_KEYS}   # [P8-0b-6]
     if totals["cancel_loss"]:
         add("info", f"배송 취소로 받지 못한 매출 {totals['cancel_loss']:,}원 — 순매출에서 이미 빠져 이익에 반영됨 (물류비 합계에는 넣지 않음)")    
+    # [P8-b-1e-4b] 석식 상품 매출이 중식 배송 기록에 포함된 금액 — 표시 전용 (금액·합계·저장 불변, 스냅샷 저장 때 생략)
+    if not cells_out:
+        from app.services import analysis_basis   # 함수 안 import = 기존 방식
+        din = analysis_basis.dinner_in(frm, min(to, t))
+        if din and din["total"]:
+            for r in rows:
+                v = din["by_mgr"].get(-1 if r["manager_id"] is None else int(r["manager_id"]), 0)
+                if v:
+                    r["dinner_in"] = v
+            add("warn" if din["post"] else "info",
+                analysis_basis.bc.dinner_text(din) + " · 계정 태그 '석식 포함' = 상품 행(fact_sale_line) 기준 참고값")
     if totals["labor_est"]:
         add("info", f"인건비 중 {totals['labor_est']:,}원은 예상 금액 (근무 기록 없는 날 · 오늘 이후 월급 몫·계약 시간)", link_month)
     # ---------- [P8-0b-7] 순매출 예상 (오늘 이후 영업일 · 요일별 최근 실적) — 화면 '예상 포함' 전용, 합계·저장 영향 없음 ----------

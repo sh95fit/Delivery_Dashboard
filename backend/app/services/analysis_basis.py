@@ -202,3 +202,23 @@ def overview_block(x: dict, meal: str) -> dict | None:
             "est": [{"account_id": a, **v} for a, v in sorted(s["est"].items(), key=lambda t: -t[1]["amount"])],
             "months": s["months"], "judge_ratio": bc.JUDGE_RATIO, "judge_amount": bc.JUDGE_AMOUNT}
 # END analysis_basis.py
+
+
+# ---------------------------------------------------------------- [P8-b-1e-4b] 물류비·매출 관리·지도 공용 (표시 전용)
+SQL_DIN_IN = """
+SELECT l.work_date, s.manager_id, l.account_id,
+       SUM(CASE WHEN l.is_refund THEN -l.amount_ex ELSE l.amount_ex END) AS net
+FROM fact_sale_line l JOIN fact_stop_day s ON s.work_date = l.work_date AND s.stop_key = l.delivery_id
+WHERE l.meal = 'dinner' AND l.route_meal = 'lunch' AND NOT l.cancelled AND NOT l.is_internal
+  AND l.delivery_id IS NOT NULL AND l.work_date BETWEEN :a AND :b
+GROUP BY 1, 2, 3
+"""
+
+
+def dinner_in(a: date, b: date):
+    """석식 상품이 중식 배송 기록에 붙은 순매출 (fact_sale_line 기준). 실패 = None (화면은 그대로)."""
+    try:
+        return bc.dinner_in(dash_db.rows(SQL_DIN_IN, {"a": a, "b": b}))
+    except Exception:  # noqa: BLE001
+        logger.exception("석식 포함 매출 조회 실패 %s~%s", a, b)
+        return None

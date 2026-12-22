@@ -229,6 +229,23 @@ def _cmp_range(frm: date, to: date, unit, cmp, cmp_from, cmp_to):
     return r["from"], r["to"], basis
 
 
+
+def _dinner(frm: date, to: date, meal: str, dim=None, rows=None):
+    """[P8-b-1e-4b] 석식 상품이 중식 배송 기록에 붙은 매출 — 안내 문구 + 노선·고객사 행 dinner_in (표시 전용)."""
+    if dim == "lineup":
+        return None
+    from app.services import analysis_basis   # 함수 안 import = 순환 방지
+    din = analysis_basis.dinner_in(frm, to)
+    if not din or not din["total"]:
+        return None
+    if rows and meal != "dinner" and dim in ("manager", "account"):
+        src = din["by_mgr"] if dim == "manager" else din["by_acc"]
+        for r in rows:
+            k = str(r.get("key"))
+            if k.isdigit() and src.get(int(k)):
+                r["dinner_in"] = src[int(k)]
+    return analysis_basis.bc.dinner_text(din, meal)
+
 def overview(frm: date, to: date, gran: str = "day", meal: str = "all",
              cmp_from: date | None = None, cmp_to: date | None = None,
              unit: str | None = None, cmp: str | None = None) -> dict:
@@ -241,6 +258,7 @@ def overview(frm: date, to: date, gran: str = "day", meal: str = "all",
            "totals": calc.totals(stops, cur["frm"], cur["to"], is_open),
            "series": calc.series(stops, cur["frm"], cur["to"], gran, is_open)}
     calc.add_total_meals(out["totals"], cur.get("prod"), meal)   # [P7-2c-3] 총 식수
+    out["dinner_note"] = _dinner(cur["frm"], cur["to"], meal)   # [P8-b-1e-4b]
     cf, ct, basis = _cmp_range(cur["frm"], cur["to"], unit, cmp, cmp_from, cmp_to)
     if basis:
         out["cmp_basis"] = basis
@@ -284,6 +302,7 @@ def breakdown(frm: date, to: date, dim: str, meal: str = "all",
         for r in rows:
             if r["key"] != "none":
                 r["label"] = names.get(int(r["key"])) or f"고객사 {r['key']}"
+    out["dinner_note"] = _dinner(cur["frm"], cur["to"], meal, dim, rows)   # [P8-b-1e-4b]
     out["rows"] = rows
     return out
 

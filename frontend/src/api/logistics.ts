@@ -11,7 +11,7 @@ export type CostRow = Record<CostKey, number> & {
     future?: Partial<Record<CostKey | "fuel_plan", number>> | null;   // [P8-0b-6] 오늘 이후 날짜 몫                                                       // S3-P2f 배송 취소로 받지 못한 매출 (순매출에서 이미 뺌)
 
 };
-export type CostAccount = CostRow & { manager_id: number | null; manager_name: string; fuel_tags?: string[] | null };   // [P8-0b-6] 자차·회사 충전 추정 등
+export type CostAccount = CostRow & { manager_id: number | null; manager_name: string; fuel_tags?: string[] | null; dinner_in?: number | null };   // [P8-b-1e-4b] dinner_in = 석식 포함 매출(참고)   // [P8-0b-6] 자차·회사 충전 추정 등
 export type CostDay = CostRow & { date: string; open?: boolean; day_note?: string | null };   // [P8-0b-5a] 휴무일 표시
 export interface CostView {
   from: string; to: string; days: number; today: string; open_days: number;

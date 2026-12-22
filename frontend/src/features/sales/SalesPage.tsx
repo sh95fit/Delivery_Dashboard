@@ -297,6 +297,7 @@ export default function SalesPage() {
             {ov.meta.failed.length > 0 && (
               <Chip tone="danger" title={ov.meta.failed.map((f) => `${f.date ?? "-"}: ${f.error}`).join("\n")}>집계 실패 {ov.meta.failed.length}건</Chip>
             )}
+            {ov.dinner_note && <Chip tone="neutral" title={ov.dinner_note}>석식 상품 매출 일부 중식 기록 포함 (마우스 올려 확인)</Chip>}
             {busy && <span>갱신 중…</span>}
           </div>
         )}
@@ -379,6 +380,7 @@ export default function SalesPage() {
                 <span className="muted small">{num(rows.length)}개</span>
               </div>
             )}
+            {bd?.dinner_note && <p className="small muted">{bd.dinner_note}</p>}
             {!bd || bdBusy ? <Spinner /> : rows.length === 0 ? (
               <div className="muted small">{q ? "검색 결과가 없습니다." : "데이터가 없습니다."}</div>
             ) : (
@@ -395,7 +397,7 @@ export default function SalesPage() {
                   </tr>
                 ) : (
                   <tr key={r.key}>
-                    <td>{labelOf(r)}{r.only_prev && <> <Chip title="이번 기간 매출 없음">비교 기간에만</Chip></>}</td>
+                    <td>{labelOf(r)}{r.only_prev && <> <Chip title="이번 기간 매출 없음">비교 기간에만</Chip></>}{r.dinner_in ? <> <Chip tone="neutral" title="[P8-b-1e-4b] 석식 상품 매출 중 중식 배송 기록에 붙은 금액 (순매출에 포함 · 노선·식사 귀속만 다름)">석식 포함 {won(r.dinner_in)}</Chip></> : null}</td>
                     <td className="num">{won(r.net_revenue)}</td>
                     {share(r)}
                     <td className="num">

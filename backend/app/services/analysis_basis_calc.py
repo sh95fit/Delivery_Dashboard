@@ -229,4 +229,38 @@ def apply_judge(rows: list, est: dict) -> dict:
         cnt[j["state"]] += 1
     return dict(cnt)
 
+# ---------------------------------------------------------------- [P8-b-1e-4b] 다른 화면 표시용
+def dinner_in(rows: list, until=LEGACY_SPLIT_UNTIL) -> dict:
+    """석식 상품이 중식 배송 기록에 붙은 순매출 → 노선·고객사별 합 (표시 전용 · 금액 이동 없음).
+    rows = [{work_date, manager_id, account_id, net}]. until 이전 = 과거 기록(legacy), 이후 = 기록 누락(post)."""
+    by_mgr: dict = defaultdict(int)
+    by_acc: dict = defaultdict(int)
+    legacy = post = 0
+    for r in rows:
+        n = int(r.get("net") or 0)
+        if not n:
+            continue
+        if _d(r["work_date"]) <= until:
+            legacy += n
+        else:
+            post += n
+        by_mgr[_k(r.get("manager_id"))] += n
+        by_acc[_k(r.get("account_id"))] += n
+    return {"legacy": legacy, "post": post, "total": legacy + post,
+            "by_mgr": {k: v for k, v in by_mgr.items() if v}, "by_acc": {k: v for k, v in by_acc.items() if v}}
+
+
+def dinner_text(d, meal: str = "all"):
+    """화면 안내 문구 (데이터 사실만). 0원·없음 = None."""
+    if not d or not d.get("total"):
+        return None
+    parts = []
+    if d.get("legacy"):
+        where = {"lunch": "중식 탭 매출에 포함", "dinner": "석식 탭에서 빠지고 중식 탭에 포함"}.get(meal, "중식 배송 기록(노선)에 포함")
+        parts.append(f"석식 상품 매출 {d['legacy']:,}원이 {where} — 2026-11-29 이전은 배송 기록이 중식 1건뿐이라 "
+                     "석식 운행 노선을 기록으로 알 수 없음 (금액·합계는 그대로, 노선·식사 귀속만 다름)")
+    if d.get("post"):
+        parts.append(f"2026-11-30 이후 석식 상품 매출 {d['post']:,}원이 중식 배송 기록에 붙음 — 석식 배송 기록 누락 확인 필요")
+    return " · ".join(parts)
+
 # END analysis_basis_calc.py
