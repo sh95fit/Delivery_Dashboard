@@ -1,0 +1,104 @@
+"""[P8-b-1] 매출·비용 지도 조회 — 금액 = 매출·비용 분석 고객사 순위와 같은 기준. SELECT만 (저장·물류비 합계 불변).
+
+- 비용: fact_cost_stop 배송 건 줄 → analysis_service._alloc(백업 대기·결원 재분류 → 공통비 상한) → common_shares
+- 매출: fact_stop_day 배송지 순매출. 분석 화면 순매출과의 차이 = '지도 밖 매출' (노선·배송지 미연결)
+- 추정·예상(est): 순위와 같은 고객사별 금액(analysis_service._est)을 그 고객사 배송 건 이동 거리 비중으로 배송지에 나눔
+"""
+from __future__ import annotations
+
+import logging
+import time
+from datetime import date, timedelta
+
+from app.services import analysis_calc as ac
+from app.services import analysis_map_calc as mc
+from app.services import analysis_service as an
+from app.services import calendar_service, dash_db
+from app.services import sales_calc as calc
+from app.services import sales_service as ss
+
+logger = logging.getLogger(__name__)
+
+SQL_LINES = """
+SELECT c.work_date, c.manager_key, c.line_no, c.row_kind, c.extra_kind, c.stop_key, c.account_id, c.meal, c.is_internal,
+       COALESCE(c.address_id, (SELECT s.address_id FROM fact_stop_day s
+                               WHERE s.work_date = c.work_date AND s.stop_key = c.stop_key LIMIT 1)) AS address_id,
+       1 AS n, c.cost_total, c.dist_m, c.entry_m, c.drive_ms, c.entry_ms, c.extra_ms, c.fuel, c.flags
+FROM fact_cost_stop c WHERE c.work_date BETWEEN :a AND :b
+"""
+SQL_REV = """
+SELECT address_id, account_id, manager_id, meal, SUM(net_revenue) AS rev
+FROM fact_stop_day WHERE work_date BETWEEN :a AND :b AND NOT is_internal AND NOT cancelled
+GROUP BY 1, 2, 3, 4
+"""
+SQL_PLACES = """
+SELECT DISTINCT ON (address_id) address_id, address_name AS name, gu, lat, lng
+FROM fact_stop_day WHERE work_date BETWEEN :a AND :b AND address_id IS NOT NULL AND lat IS NOT NULL AND lng IS NOT NULL
+ORDER BY address_id, work_date DESC
+"""
+
+
+def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
+    t0 = time.time()
+    x = an._load(frm, to, meal)
+    a, b = x["a"], x["b"]
+    p = {"a": a, "b": b}
+    lines = an._alloc(SQL_LINES, a, b)
+    shares, unalloc = ac.common_shares(lines)
+    cs = ac.cost_summary(lines, meal, shares, unalloc)
+    places = {int(r["address_id"]): r for r in dash_db.rows(SQL_PLACES, p)}
+    est_acc = None
+    if est:
+        e = an._est(x, meal)
+        est_acc = (e or {}).get("by_acc") or None
+        if not est_acc:
+            x["notes"].append("추정·예상 없음 — 전체 식사 탭에서만, 이 기간 금액 0")
+    raw, routes, info = mc.build_points(lines, shares, places, dash_db.rows(SQL_REV, p), est_acc, meal)
+    is_open = calendar_service.open_checker(a, b)
+    days = sum(1 for i in range((b - a).days + 1) if is_open(a + timedelta(days=i)))
+    use_est = bool(est_acc)
+    pts, avg = mc.finish(raw, use_est, days)
+
+    acc_ids = {k for q in raw for k in q["accounts"] if k != mc.NO_KEY}
+    acc_name = ss._account_names(acc_ids) if acc_ids else {}
+    mgr_name = {int(r["manager_key"]): r.get("manager_name") for r in x["cost_day"] if r.get("manager_name")}
+    for s in x["stops"]:
+        if s.get("manager_id") is not None and s.get("manager_name"):
+            mgr_name.setdefault(int(s["manager_id"]), s["manager_name"])
+    for q in pts:
+        q["accounts"] = sorted(({"key": k, "name": "고객사 미연결" if k == mc.NO_KEY else acc_name.get(k, f"고객사 {k}"), **v}
+                                for k, v in q["accounts"].items()), key=lambda v: -v["rev"])
+        q["route_name"] = mgr_name.get(q["route"]) if q["route"] is not None else None
+    by_id = {q["address_id"]: q for q in pts}
+    rts = mc.route_rows(routes, by_id, use_est, avg, days)
+    for r in rts:
+        r["name"] = "계정 없음" if r["key"] == mc.NO_KEY else (mgr_name.get(r["key"]) or f"계정 {r['key']}")
+
+    rev_total = int(calc.totals(x["stops"], a, b, is_open).get("net_revenue") or 0)
+    R = sum(q["rev"] for q in pts)
+    base = sum(q["direct"] + q["common"] for q in pts)
+    est_pts = sum(q["est"] for q in pts)
+    share = cs["direct"] + cs["ops"] - cs["internal_direct"] - cs["internal_common"]
+    zero = [q for q in pts if q["rev"] <= 0]
+    band_rows = []
+    for i, lab in enumerate(mc.BAND_LABEL):
+        g = [q for q in pts if q["band"] == i]
+        band_rows.append({"band": i, "label": lab, "n": len(g), "rev": sum(q["rev"] for q in g),
+                          "excess": sum(q["excess"] for q in g)})
+    out = {
+        "meta": {**an._meta(x, meal), "est": use_est},
+        "bands": list(mc.BANDS), "band_rows": band_rows,
+        "summary": {"rev": R, "rev_total": rev_total, "off_map_rev": rev_total - R, "cost": base, "est": est_pts,
+                    "avg_ratio": round(avg * 100, 2) if avg else None, "points": len(pts), "days": days,
+                    "n": sum(q["n"] for q in pts), "unmapped_cost": info["unmapped_cost"],
+                    "est_unplaced": info["est_unplaced"],
+                    "zero_rev": {"n": len(zero), "cost": sum(q["cost"] for q in zero)}},
+        "points": pts,
+        "grid": {str(s): mc.grid(pts, s, avg, days) for s in mc.GRIDS},
+        "routes": rts,
+        "checks": {"cost": base + info["unmapped_cost"] - share,
+                   "est": (est_pts + info["est_unplaced"] - sum(int(v or 0) for v in est_acc.values())) if use_est else 0},
+    }
+    logger.info("analysis map %s~%s %s est=%s %.2fs 점 %d", a, b, meal, use_est, time.time() - t0, len(pts))
+    return out
+# END analysis_map.py

@@ -1,0 +1,205 @@
+"""[P8-b-1] 매출·비용 지도 — 순수 함수 (DB 없음, 단위 테스트 대상).
+
+- 점 = 배송지(address_id). 물류비 = 배송 직접비 + 운영 공통비 몫 (고객사 순위와 같은 기준 · 예외 비용·직원식 제외)
+- 색 = 물류비율 ÷ 기간 평균 (배수 구간 BANDS) · 정렬 = 초과 비용 = 물류비 − 순매출 × 평균 비율
+- 측정 2026-12-22 (9~11월): 평균 8.09% · 초과 비용 상위 10 = 하루 0.4~1.0건 · 건당 4.4~14.4km (중앙 1.04km)
+"""
+from __future__ import annotations
+
+from collections import Counter
+
+from app.services.cost_alloc_calc import split_int
+
+NO_KEY = -1
+BANDS = (0.5, 0.8, 1.25, 2.0)   # 대칭 배수 (½ ↔ 2배, 0.8 ↔ 1.25배)
+BAND_LABEL = ("평균의 ½ 이하", "½~0.8배", "평균 수준 (0.8~1.25배)", "1.25~2배", "2배 초과")
+GRIDS = {500: (0.0045, 0.0057), 1000: (0.009, 0.0114)}   # 위도 37.5° 근사 (도 단위)
+
+
+def _i(v) -> int:
+    return int(v or 0)
+
+
+def _k(v) -> int:
+    return NO_KEY if v is None else int(v)
+
+
+def band(mul):
+    if mul is None:
+        return None
+    for i, t in enumerate(BANDS):
+        if mul <= t:
+            return i
+    return len(BANDS)
+
+
+def _split(total: int, weights: list) -> list:
+    if not total or not weights:
+        return [0] * len(weights)
+    w = [max(int(x), 0) for x in weights]
+    if not sum(w):
+        w = [1] * len(w)
+    return split_int(int(total), w)
+
+
+def build_points(lines, shares, places, rev_rows, est_acc=None, meal="all"):
+    """lines·shares = 분석 계산 후 배분 줄과 공통비 몫(같은 순서), places = {address_id: {name, gu, lat, lng}},
+    rev_rows = [{address_id, account_id, manager_id, meal, rev}], est_acc = {고객사: 추정·예상 금액}
+    반환 (배송지 목록, 노선 {key: 합계}, info{unmapped_cost, off_map_rev, est_unplaced})"""
+    pts: dict = {}
+    routes: dict = {}
+    acc_w: dict = {}
+    info = {"unmapped_cost": 0, "off_map_rev": 0, "est_unplaced": 0}
+
+    def box(aid):
+        p = places.get(aid) or {}
+        return pts.setdefault(aid, {"address_id": aid, "name": p.get("name"), "gu": p.get("gu"),
+                                    "lat": p.get("lat"), "lng": p.get("lng"), "rev": 0, "direct": 0, "common": 0,
+                                    "est": 0, "n": 0, "dist_m": 0, "accounts": {}, "mgrs": Counter()})
+
+    def acc(x, k):
+        return x["accounts"].setdefault(k, {"rev": 0, "cost": 0, "n": 0})
+
+    def route(mk):
+        return routes.setdefault(mk, {"rev": 0, "cost": 0, "est": 0, "n": 0, "dist_m": 0, "addr": set()})
+
+    for r, sh in zip(lines, shares):
+        if r.get("row_kind") != "stop" or r.get("is_internal"):
+            continue
+        if meal != "all" and r.get("meal") != meal:
+            continue
+        c, com = _i(r.get("cost_total")), sum(sh.values())
+        aid = None if r.get("address_id") is None else int(r["address_id"])
+        if aid is None or aid not in places:
+            info["unmapped_cost"] += c + com
+            continue
+        d = _i(r.get("dist_m")) + _i(r.get("entry_m"))
+        mk, ak = _k(r.get("manager_key")), _k(r.get("account_id"))
+        x = box(aid)
+        x["direct"] += c
+        x["common"] += com
+        x["dist_m"] += d
+        acc(x, ak)["cost"] += c + com
+        rt = route(mk)
+        rt["cost"] += c + com
+        rt["dist_m"] += d
+        rt["addr"].add(aid)
+        if "cancelled" not in (r.get("flags") or []):
+            x["n"] += 1
+            acc(x, ak)["n"] += 1
+            rt["n"] += 1
+            x["mgrs"][mk] += 1
+        w = acc_w.setdefault(ak, {})
+        w[(aid, mk)] = w.get((aid, mk), 0) + d
+    for rr in rev_rows:
+        if meal != "all" and rr.get("meal") != meal:
+            continue
+        v = _i(rr.get("rev"))
+        aid = None if rr.get("address_id") is None else int(rr["address_id"])
+        if aid is None or aid not in places:
+            info["off_map_rev"] += v
+            continue
+        x = box(aid)
+        x["rev"] += v
+        acc(x, _k(rr.get("account_id")))["rev"] += v
+        route(_k(rr.get("manager_id")))["rev"] += v
+    for ak, amt in (est_acc or {}).items():
+        amt = _i(amt)
+        if not amt:
+            continue
+        w = acc_w.get(_k(ak))
+        if not w:
+            info["est_unplaced"] += amt
+            continue
+        ks = list(w)
+        for (aid, mk), v in zip(ks, _split(amt, [w[k] for k in ks])):
+            pts[aid]["est"] += v
+            routes[mk]["est"] += v
+    return list(pts.values()), routes, info
+
+
+def finish(points, use_est: bool, days: int):
+    """배수·구간·초과 비용·하루 건·건당 km. 반환 (점 목록, 평균 비율)."""
+    def cost(p):
+        return p["direct"] + p["common"] + (p["est"] if use_est else 0)
+    R = sum(p["rev"] for p in points)
+    C = sum(cost(p) for p in points)
+    avg = C / R if R > 0 else None
+    out = []
+    for p in points:
+        c, rv = cost(p), p["rev"]
+        mul = round(c / rv / avg, 2) if rv > 0 and avg else None
+        top = p["mgrs"].most_common()
+        out.append({"address_id": p["address_id"], "name": p["name"], "gu": p["gu"], "lat": p["lat"], "lng": p["lng"],
+                    "rev": rv, "direct": p["direct"], "common": p["common"], "est": p["est"], "cost": c,
+                    "ratio": round(c * 100 / rv, 1) if rv > 0 else None, "mul": mul,
+                    "band": band(mul) if rv > 0 else None,
+                    "excess": int(round(c - rv * avg)) if avg else c,
+                    "n": p["n"], "per_day": round(p["n"] / days, 2) if days else None,
+                    "dist_m": p["dist_m"], "km_per": round(p["dist_m"] / p["n"] / 1000, 2) if p["n"] else None,
+                    "route": top[0][0] if top else None, "routes": [[k, v] for k, v in top],
+                    "accounts": p["accounts"]})
+    return out, avg
+
+
+def grid(points, size: int, avg, days: int) -> list:
+    """finish 결과 점 → 격자 칸 합계 (bounds = [남, 서, 북, 동])."""
+    dlat, dlng = GRIDS[size]
+    g: dict = {}
+    for p in points:
+        if p.get("lat") is None or p.get("lng") is None:
+            continue
+        i, j = int(p["lat"] // dlat), int(p["lng"] // dlng)
+        c = g.setdefault((i, j), {"rev": 0, "cost": 0, "n": 0, "dist_m": 0, "addr": 0, "gu": Counter()})
+        for f in ("rev", "cost", "n", "dist_m"):
+            c[f] += p[f]
+        c["addr"] += 1
+        if p.get("gu"):
+            c["gu"][p["gu"]] += 1
+    out = []
+    for (i, j), c in g.items():
+        mul = round(c["cost"] / c["rev"] / avg, 2) if c["rev"] > 0 and avg else None
+        out.append({"key": f"{i}:{j}", "bounds": [i * dlat, j * dlng, (i + 1) * dlat, (j + 1) * dlng],
+                    "gu": c["gu"].most_common(1)[0][0] if c["gu"] else None, "addr": c["addr"],
+                    "rev": c["rev"], "cost": c["cost"], "n": c["n"], "mul": mul,
+                    "band": band(mul) if c["rev"] > 0 else None,
+                    "excess": int(round(c["cost"] - c["rev"] * avg)) if avg else c["cost"],
+                    "per_day": round(c["n"] / days, 2) if days else None,
+                    "km_per": round(c["dist_m"] / c["n"] / 1000, 2) if c["n"] else None})
+    return out
+
+
+def hull(coords: list) -> list:
+    """볼록 껍질 (monotone chain). coords = [(lat, lng)] → [[lat, lng], ...]"""
+    s = sorted(set(coords))
+    if len(s) <= 2:
+        return [list(p) for p in s]
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, up = [], []
+    for p in s:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], p) <= 0:
+            lo.pop()
+        lo.append(p)
+    for p in reversed(s):
+        while len(up) >= 2 and cross(up[-2], up[-1], p) <= 0:
+            up.pop()
+        up.append(p)
+    return [list(p) for p in lo[:-1] + up[:-1]]
+
+
+def route_rows(routes: dict, by_id: dict, use_est: bool, avg, days: int) -> list:
+    out = []
+    for mk, r in routes.items():
+        c, rv = r["cost"] + (r["est"] if use_est else 0), r["rev"]
+        mul = round(c / rv / avg, 2) if rv > 0 and avg else None
+        coords = [(by_id[a]["lat"], by_id[a]["lng"]) for a in r["addr"]
+                  if a in by_id and by_id[a].get("lat") is not None]
+        out.append({"key": mk, "rev": rv, "cost": c, "est": r["est"], "n": r["n"], "addr": len(r["addr"]),
+                    "per_day": round(r["n"] / days, 2) if days else None,
+                    "km_per": round(r["dist_m"] / r["n"] / 1000, 2) if r["n"] else None,
+                    "mul": mul, "band": band(mul) if rv > 0 else None,
+                    "excess": int(round(c - rv * avg)) if avg else c, "hull": hull(coords)})
+    return sorted(out, key=lambda v: -v["rev"])
+# END analysis_map_calc.py

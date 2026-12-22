@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from app.deps import guard, require_admin
 from app.services import analysis_service as svc
 from app.services import analysis_explain   # [P8-a-20]
+from app.services import analysis_map   # [P8-b-1]
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
 
@@ -35,3 +36,9 @@ def get_account_detail(account_id: int = Query(...),
 def get_explain(from_date: date_type = Query(..., alias="from"), to_date: date_type = Query(..., alias="to"),
                 _: str = Depends(require_admin)):
     return guard(analysis_explain.explain, from_date, to_date, fail="분석 산출 상세 조회 실패")
+
+
+@router.get("/map")   # [P8-b-1] 매출·비용 지도 — 배송지 점·격자·노선 (금액 = 고객사 순위 기준)
+def get_map(from_date: date_type = Query(..., alias="from"), to_date: date_type = Query(..., alias="to"),
+            meal: str = Query("all"), est: bool = Query(False), _: str = Depends(require_admin)):
+    return guard(analysis_map.map_view, from_date, to_date, meal, est, fail="지도 조회 실패")
