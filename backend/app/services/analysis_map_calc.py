@@ -63,6 +63,21 @@ def build_points(lines, shares, places, rev_rows, est_acc=None, meal="all"):
     def route(mk):
         return routes.setdefault(mk, {"rev": 0, "cost": 0, "est": 0, "n": 0, "dist_m": 0, "addr": set()})
 
+    main_v: set = set()   # [P8-b-1c] 부속 배송지 = 같은 날·노선·식사 본 배송지 방문이 있으면 방문 수에 안 셈
+    for r in lines:
+        if r.get("row_kind") == "stop" and not r.get("attached") and r.get("address_id") is not None:
+            main_v.add((int(r["address_id"]), str(r.get("work_date")), _k(r.get("manager_key")), r.get("meal")))
+    seen_v: set = set()
+
+    def visit(r, aid, mk) -> bool:
+        if not r.get("attached"):
+            return True
+        k = (aid, str(r.get("work_date")), mk, r.get("meal"))
+        if k in main_v or k in seen_v:
+            return False
+        seen_v.add(k)
+        return True
+
     for r, sh in zip(lines, shares):
         if r.get("row_kind") != "stop" or r.get("is_internal"):
             continue
@@ -84,7 +99,7 @@ def build_points(lines, shares, places, rev_rows, est_acc=None, meal="all"):
         rt["cost"] += c + com
         rt["dist_m"] += d
         rt["addr"].add(aid)
-        if "cancelled" not in (r.get("flags") or []):
+        if "cancelled" not in (r.get("flags") or []) and visit(r, aid, mk):
             x["n"] += 1
             acc(x, ak)["n"] += 1
             rt["n"] += 1

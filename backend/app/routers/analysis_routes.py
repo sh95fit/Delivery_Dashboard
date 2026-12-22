@@ -1,12 +1,16 @@
 """[P8-a-1] 매출·비용 분석 API — 권한: analysis R (permissions.RULES)."""
 from datetime import date as date_type
 
+from typing import Optional
+
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
 
 from app.deps import guard, require_admin
 from app.services import analysis_service as svc
 from app.services import analysis_explain   # [P8-a-20]
 from app.services import analysis_map   # [P8-b-1]
+from app.services import analysis_links   # [P8-b-1c]
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
 
@@ -42,3 +46,29 @@ def get_explain(from_date: date_type = Query(..., alias="from"), to_date: date_t
 def get_map(from_date: date_type = Query(..., alias="from"), to_date: date_type = Query(..., alias="to"),
             meal: str = Query("all"), est: bool = Query(False), _: str = Depends(require_admin)):
     return guard(analysis_map.map_view, from_date, to_date, meal, est, fail="지도 조회 실패")
+
+
+class LinkIn(BaseModel):   # [P8-b-1c] 묶음 설정 — same 같은 고객사 · attach 부속 배송지 · keep 묶지 않음
+    kind: str
+    account_id: Optional[int] = None
+    target_account_id: Optional[int] = None
+    address_id: Optional[int] = None
+    target_address_id: Optional[int] = None
+    label: Optional[str] = None
+    memo: Optional[str] = None
+
+
+@router.get("/links")
+def get_links(_: str = Depends(require_admin)):
+    return guard(analysis_links.list_items, fail="묶음 설정 조회 실패")
+
+
+@router.post("/links")
+def add_link(body: LinkIn, email: str = Depends(require_admin)):   # analysis U
+    return {"ok": True, "id": guard(analysis_links.add, body.kind, body.dict(), email, fail="묶음 설정 저장 실패")}
+
+
+@router.delete("/links/{item_id}")
+def delete_link(item_id: int, email: str = Depends(require_admin)):   # analysis U
+    guard(analysis_links.remove, item_id, email, fail="묶음 설정 해제 실패")
+    return {"ok": True}

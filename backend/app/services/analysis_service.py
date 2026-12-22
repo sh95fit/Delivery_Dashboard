@@ -15,6 +15,7 @@ from app.database import get_engine
 
 from app.services import analysis_calc as ac
 from app.services import analysis_est_calc as aec   # [P8-a-22]
+from app.services import analysis_links as links   # [P8-b-1c] 묶음 설정
 from app.services import analysis_place as ap
 from app.services import business_days as bdays
 from app.services import calendar_service, dash_db
@@ -234,12 +235,18 @@ def breakdown(frm: date, to: date, dim: str, meal: str = "all") -> dict:
     elif dim == "region":
         rows = ac.rank_regions(x["stops"], _alloc(SQL_ALLOC_REGION, x["a"], x["b"]), meal)
     else:
-        rows = ac.rank_accounts(x["stops"], x["alloc"], meal, x["shares"])
-        names = ss._account_names(r["key"] for r in rows if r["key"] != ac.NO_KEY)
+        lk = links.load(x["notes"])   # [P8-b-1c] 담당자가 지정한 같은 고객사 = 대표 고객사 1줄 (합계 불변)
+        rows = ac.rank_accounts(x["stops"], x["alloc"], meal, x["shares"], key=lk.acc_key)
+        names = ss._account_names([r["key"] for r in rows if r["key"] != ac.NO_KEY] + lk.member_ids())
         for r in rows:
             r["name"] = "고객사 미연결" if r["key"] == ac.NO_KEY else names.get(r["key"], f"고객사 {r['key']}")
+        ng = lk.decorate(rows, names)
+        if ng:
+            x["notes"].append(f"고객사 묶음 {ng}건 적용 — 담당자가 지정한 같은 고객사를 1줄로 표시 (합계 불변)")
     try:
         groups, ratio_of, revenue = _places(x, meal)
+        if dim == "account":
+            groups, revenue = lk.remap_places(groups, revenue)
         ap.apply_rows(dim, rows, groups, ratio_of, revenue,
                       lambda ks: ss._account_names(k for k in ks if k != ac.NO_KEY))
     except Exception:  # noqa: BLE001
@@ -247,7 +254,7 @@ def breakdown(frm: date, to: date, dim: str, meal: str = "all") -> dict:
         x["notes"].append("통합 배송 건 계산 실패 — 배송 건은 통합 전 기준")
     est = _est(x, meal)   # [P8-a-22] 노선 = 날짜×노선 그대로 · 고객사 = 배송 건 이동 거리 비중
     if est and dim in ("manager", "account"):
-        src = est["by_mgr"] if dim == "manager" else est["by_acc"]
+        src = est["by_mgr"] if dim == "manager" else lk.sum_by_rep(est["by_acc"])   # [P8-b-1c]
         for r in rows:
             r["est"] = int(src.get(r["key"], 0))
     return {"meta": _meta(x, meal), "dim": dim, "rows": rows}
@@ -307,11 +314,13 @@ def account_detail(frm: date, to: date, account_id: int, meal: str = "all") -> d
     a, b, notes = ac.clip(frm, to, datetime.now(KST).date())
     p: dict = {"a": a, "b": b}
     aid = int(account_id)
+    ids = [aid]
     if aid == ac.NO_KEY:
         acc = "c.account_id IS NULL"
     else:
-        acc = "c.account_id = :acc"
-        p["acc"] = aid
+        ids = links.load(notes).members_of(aid)   # [P8-b-1c] 묶음 대표 = 구성 고객사 전체
+        acc = "c.account_id = ANY(:accs)"
+        p["accs"] = ids
     ml = ""
     if meal != "all":
         ml = " AND c.meal = :meal"
@@ -325,10 +334,10 @@ def account_detail(frm: date, to: date, account_id: int, meal: str = "all") -> d
     for r, sh in zip(alloc, shares):
         if r["row_kind"] != "stop" or r.get("is_internal") or not ac._meal_ok(r.get("meal"), meal):
             continue
-        if ac._key(r.get("account_id")) != aid:
+        if ac._key(r.get("account_id")) not in ids:
             continue
         g = gshare.setdefault((ac._iso(r["work_date"]), int(r["manager_key"]), r.get("meal")), [0, 0])
         g[0] += sum(sh.values())
         g[1] += int(r.get("cost_total") or 0)
     return {"meta": {"from": a.isoformat(), "to": b.isoformat(), "meal": meal, "notes": notes},
-            "account_id": aid, **ac.account_detail(rows, gaps, bases, gshare)}
+            "account_id": aid, "members": ids, **ac.account_detail(rows, gaps, bases, gshare)}

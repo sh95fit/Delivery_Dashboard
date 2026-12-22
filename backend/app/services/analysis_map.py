@@ -12,6 +12,7 @@ from datetime import date, timedelta
 
 from app.services import analysis_calc as ac
 from app.services import analysis_map_calc as mc
+from app.services import analysis_links as links   # [P8-b-1c]
 from app.services import analysis_service as an
 from app.services import calendar_service, dash_db
 from app.services import sales_calc as calc
@@ -53,7 +54,12 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
         est_acc = (e or {}).get("by_acc") or None
         if not est_acc:
             x["notes"].append("추정·예상 없음 — 전체 식사 탭에서만, 이 기간 금액 0")
-    raw, routes, info = mc.build_points(lines, shares, places, dash_db.rows(SQL_REV, p), est_acc, meal)
+    lk = links.load(x["notes"])   # [P8-b-1c] 부속 배송지 → 본 배송지 점 · 고객사 묶음 (표시 기준만, 합계 불변)
+    lines = lk.remap_lines(lines, places)
+    rev_rows = lk.remap_rev(dash_db.rows(SQL_REV, p), places)
+    if est_acc:
+        est_acc = lk.sum_by_rep(est_acc)
+    raw, routes, info = mc.build_points(lines, shares, places, rev_rows, est_acc, meal)
     is_open = calendar_service.open_checker(a, b)
     days = sum(1 for i in range((b - a).days + 1) if is_open(a + timedelta(days=i)))
     use_est = bool(est_acc)
@@ -61,6 +67,7 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
 
     acc_ids = {k for q in raw for k in q["accounts"] if k != mc.NO_KEY}
     acc_name = ss._account_names(acc_ids) if acc_ids else {}
+    acc_name.update(lk.labels())   # [P8-b-1c] 묶음 대표 = 표시 이름
     mgr_name = {int(r["manager_key"]): r.get("manager_name") for r in x["cost_day"] if r.get("manager_name")}
     for s in x["stops"]:
         if s.get("manager_id") is not None and s.get("manager_name"):
