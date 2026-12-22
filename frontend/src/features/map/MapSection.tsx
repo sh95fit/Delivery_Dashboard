@@ -802,34 +802,38 @@ export default function MapSection({
                       <span className="rl-count">{phase === "preview" ? `${num(r.stops)}곳` : `${num(r.done)}/${num(r.stops)}`}{mealTab === "all" && r.dinner > 0 && <span className="rl-dn">(석식 {num(r.dinner)})</span>}</span>
                     </div>
                     {phase !== "preview" && <div className="rl-bar"><i style={{ width: `${pct}%` }} /></div>}
-                    {/* [P8-a-22f] 왼쪽 = 식수·거리·운전 / 시간 흐름(한 줄, 넘치면 …) · 오른쪽 = 진행 상태 / 소요 시간(오른쪽 아래) */}
+                    {/* [P8-a-22h] 줄마다 좌우: 1줄 = 식수·거리·운전 | 진행 중 / 마지막 시간 줄 | 소요 시간
+                        (오른쪽 칸이 위아래 줄 너비를 서로 뺏지 않게 · 전체 탭은 "총" 생략) */}
                     {(() => {
                       const both = mealTab === "all" && r.dinner > 0;
                       const t = r.depart ? spanMin(r, mealTab) : 0;
                       const going = phase !== "preview" && r.done < r.stops;
-                      const lines = flowLines(r, mealTab); const flow = lines.join(" · ");
-                      const tip = (SPAN_TIP[mealTab] ?? SPAN_TIP.all) + (flow ? ` · ${flow}` : "");
-                      const one: CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
+                      const lines = flowLines(r, mealTab);
+                      const tip = (SPAN_TIP[mealTab] ?? SPAN_TIP.all) + (lines.length ? ` · ${lines.join(" · ")}` : "");
+                      const row: CSSProperties = { display: "flex", alignItems: "baseline", gap: 6 };
+                      const one: CSSProperties = { flex: "1 1 auto", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
+                      const side: CSSProperties = { flex: "0 0 auto", whiteSpace: "nowrap" };
+                      const lbl = mealTab === "all" ? "" : `${SPAN_LBL[mealTab] ?? ""} `;
                       return (
-                        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", columnGap: 8, alignItems: "end" }}>
-                          <div style={{ minWidth: 0 }}>
-                            <div className="rl-meta" style={one} title={`운전 = NAVER 경로 운전 시간 합 (정차·처리·대기 제외)${both ? " · 중식+석식" : ""}`}>
+                        <>
+                          <div className="rl-meta" style={row} title={`운전 = NAVER 경로 운전 시간 합 (정차·처리·대기 제외)${both ? " · 중식+석식" : ""}`}>
+                            <span style={one}>
                               {num(r.meals)}식
                               {r.hasLine && r.km > 0 ? ` · ${r.km.toFixed(1)}km` : ""}
                               {r.hasLine && r.min > 0 ? ` · 운전 ${fmtShort(r.min)}` : ""}
                               {!r.hasLine ? " · 경로선 없음" : ""}
+                            </span>
+                            {going && <span style={{ ...side, color: "#b45309" }}>진행 중</span>}
+                          </div>
+                          {lines.map((x, i) => (
+                            <div key={i} className="rl-meta" style={row} title={tip}>
+                              <span style={one}>{x}</span>
+                              {i === lines.length - 1 && t > 0 && (
+                                <span style={side}>{lbl && <span className="muted">{lbl}</span>}<b>{fmtMin(t)}</b></span>
+                              )}
                             </div>
-                            {lines.map((x, i) => <div key={i} className="rl-meta" style={one} title={tip}>{x}</div>)}
-                          </div>
-                          <div style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                            {going && <div className="rl-meta" style={{ color: "#b45309" }}>진행 중</div>}
-                            {t > 0 && (
-                              <div className="rl-meta" title={tip}>
-                                <span className="muted">{SPAN_LBL[mealTab] ?? "총"} </span><b style={{ fontSize: "1.08em" }}>{fmtMin(t)}</b>
-                              </div>
-                            )}
-                          </div>
-                        </div>
+                          ))}
+                        </>
                       );
                     })()}
                   </button>
