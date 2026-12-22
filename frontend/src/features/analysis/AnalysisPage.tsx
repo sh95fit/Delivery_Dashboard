@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import PageLayout from "@/layouts/PageLayout";
 import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
@@ -9,7 +9,7 @@ import ErrorBox from "@/components/ui/ErrorBox";
 import Spinner from "@/components/ui/Spinner";
 import { useCan } from "@/layouts/perm";
 import * as api from "@/api/analysis";
-import type { AnalysisCards, DayPoint, EstView, ExplainData, Meal, Overview, RankRow, Special, SpecialCell } from "@/api/analysis";
+import type { AnalysisCards, BasisMonth, BasisView, DayPoint, EstView, ExplainData, Meal, Overview, RankRow, Special, SpecialCell } from "@/api/analysis";
 import { daysIncl, errText } from "@/lib/form";
 import { monthRange, num, todayKst, won } from "@/lib/format";
 import AccountDetail from "./AccountDetail";
@@ -108,6 +108,85 @@ function Cells({ r, exc, basis, sort }: { r: Row; exc: boolean; basis: Basis; so
   );
 }
 
+/* [P8-b-1e-3] 11-29 이전 석식 미귀속 · 판정 표시 (backend analysis_basis) */
+const PIN_STYLE: CSSProperties = { background: "repeating-linear-gradient(135deg, rgba(148,163,184,.14) 0 6px, transparent 6px 12px)" };
+const HOLD_STYLE: CSSProperties = { background: "repeating-linear-gradient(135deg,#fde68a 0 4px,#fef3c7 4px 8px)", color: "#92400e" };
+const JUDGE_STYLE: Record<string, CSSProperties> = { hold: HOLD_STYLE, note: { border: "1px dashed #94a3b8", background: "transparent" }, ok: {} };
+const MONTH_STYLE: Record<string, CSSProperties> = {
+  hold: HOLD_STYLE, provisional: { background: "#fef3c7", color: "#92400e" },
+  internal: { background: "#dbeafe", color: "#1e40af" }, fixed: { background: "#dcfce7", color: "#166534" },
+};
+const BLANK_ROW: RankRow = {
+  key: -3, name: null, net_revenue: 0, stops: 0, direct: 0, ops: 0, exc: 0, internal_cost: 0, dist_m: 0, drive_ms: 0, fuel: 0, charge: 0,
+  kinds: [], cost: 0, contribution: 0, cost_rate: null, contribution_direct: 0, cost_rate_direct: null, unit_total: null, unit_direct: null, dist_km: 0, drive_min: 0,
+};
+const UNREC_WHY = "2026-11-29까지는 배송 기록이 고객사별 하루 1건(중식)뿐이라, 석식을 따로 배송했어도 누가 운행했는지 기록이 없습니다. 석식 상품 매출은 정확하므로 금액은 보여주되 담당 노선은 추측하지 않고 이 줄에 둡니다.";
+
+function RowTags({ r }: { r: RankRow }) {
+  return (
+    <>
+      {r.moved_net ? <span className="pt-tag" title={`2026-11-29 이전 석식 상품 매출 ${r.moved_net < 0 ? "을 이 노선 중식 배송 기록에서 뺌 (이 노선이 운행하지 않은 석식)" : "을 석식 운행 기록이 있는 이 노선으로 옮김"} · 보정 전 순매출 ${won(r.orig_net ?? 0)} · 비용률(전체 기준) ${pct(r.orig_rate)} → ${pct(r.cost_rate)}`}>석식 이동 {r.moved_net > 0 ? "+" : ""}{num(r.moved_net)}</span> : null}
+      {r.judge ? <span className="pt-tag" style={JUDGE_STYLE[r.judge.state]} title={`${r.judge.reason ?? ""} · 추정 ${won(r.dinner_est ?? 0)} = 비용(추정 포함)의 ${pct(r.judge.ratio)} · '추정·예상 포함'에서 더해 봄`}>{r.judge.label}</span> : null}
+    </>
+  );
+}
+
+function BasisPanel({ bs }: { bs: BasisView | null }) {
+  if (!bs || bs.months.length === 0) return null;
+  const parts = (m: BasisMonth) => {
+    const l = m.ledger_est;
+    const xs: Array<[string, number]> = [["예상 인건비", l.labor_est], ["예상 연장", l.ot_expected], ["유류 추정", l.fuel_est], ["유류 미추적", l.fuel_proxy], ["석식 귀속 추정", m.dinner_est]];
+    const s = xs.filter(([, v]) => v).map(([k, v]) => `${k} ${num(v)}`).join(" · ");
+    return s || "-";
+  };
+  return (
+    <Panel title="월 판정 상태" desc={`불확실 금액(추정 + 미귀속)이 물류비의 ${bs.judge_ratio}% 미만이면 판정 가능, 넘어도 ${won(bs.judge_amount)} 미만이면 참고, 둘 다 넘으면 판정 보류. 필수 점검이 하나라도 안 되면 판정 보류. 외부 대사(세금계산서·급여·카드 대조) 전 최고 단계는 '내부 확정'입니다.`}>
+      <DataTable columns={[{ label: "월" }, { label: "상태" }, { label: "물류비", num: true }, { label: "불확실 금액", num: true }, { label: "비중", num: true }, { label: "불확실 내역" }, { label: "미통과 점검" }]}>
+        {bs.months.map((m) => (
+          <tr key={m.month}>
+            <td>{m.month}</td>
+            <td><span className="pt-tag" style={MONTH_STYLE[m.state]}>{m.label}</span></td>
+            <td className="num">{num(m.cost)}</td>
+            <td className="num">{num(m.uncertain)}</td>
+            <td className="num">{pct(m.judge.ratio)}</td>
+            <td className="small">{parts(m)}</td>
+            <td className="small">{m.failed.length ? m.failed.join(" · ") : "-"}</td>
+          </tr>
+        ))}
+      </DataTable>
+    </Panel>
+  );
+}
+
+function UnrecDetail({ bs, names }: { bs: BasisView | null; names: Record<number, string> }) {
+  if (!bs) return null;
+  const how = (k: string) => (k === "A" ? "석식 기록 있음 · 이동 없음" : k === "B" ? "석식 운행 노선으로 이동" : "이 줄로 (담당 미기록)");
+  return (
+    <div className="calc-box">
+      <div className="calc-title">석식 노선 미기록: 왜 따로 두나요?</div>
+      <p>{UNREC_WHY}</p>
+      <p>운행비는 실제 운행한 노선의 물류비 안에 이미 들어 있습니다(새 비용 아님). 그래서 이 줄의 비용 칸은 비어 있고 노선 합계·물류비는 보정 전과 같습니다. 2026-11-30부터는 석식이 따로 기록되어 이 줄이 생기지 않습니다.</p>
+      <table className="calc-tbl"><tbody>
+        {bs.kinds.map((k) => <tr key={k.kind}><th>{k.kind} {k.label}</th><td>{num(k.n)}건 · 고객사 {k.accounts}곳 · {how(k.kind)}</td><td className="num">{won(k.net)}</td></tr>)}
+      </tbody></table>
+      <div className="calc-step">고객사별 석식 운행 추정 직접비 (참고 · 11-30 이후 그 고객사 석식 1회 직접비 중앙값 × 석식일)</div>
+      <table className="calc-tbl"><tbody>
+        {bs.est.map((e) => <tr key={e.account_id}><th>{names[e.account_id] || `고객사 ${e.account_id}`}</th><td>{num(e.days)}일 × {won(e.unit)}{e.sampled ? "" : " (표본 없음 · 전체 중앙값)"}</td><td className="num">{won(e.amount)}</td></tr>)}
+        <tr className="sum"><th>합계</th><td /><td className="num">{won(bs.est_total)}</td></tr>
+      </tbody></table>
+    </div>
+  );
+}
+
+function DinnerAdjDetail() {
+  return (
+    <div className="calc-box">
+      <div className="calc-title">석식 운행비 조정 (노선 미상)</div>
+      <p>위 고객사들에 더한 '석식 추정'과 같은 금액을 여기서 뺍니다. 그 운행비는 이미 물류비 안(석식을 실제 운행한 노선의 공통비 등)에 있지만 어느 노선·어느 고객사 몫으로 잡혔는지 기록이 없어 다른 고객사 숫자는 건드리지 않습니다. 고객사 합계·검산은 포함 전과 같습니다.</p>
+    </div>
+  );
+}
+
 function MgrDetail({ r }: { r: RankRow }) {
   const un = unitN(r);
   const u = (v: number) => (un ? won(Math.round(v / un)) : "-");
@@ -129,16 +208,17 @@ function MgrDetail({ r }: { r: RankRow }) {
   );
 }
 
-function RankPanel({ title, desc, nameLabel, rows, exc, modes, detail, check }: {
+function RankPanel({ title, desc, nameLabel, rows, exc, modes, detail, check, warn }: {
   title: string; desc: string; nameLabel: string; rows: RankRow[]; exc: boolean; modes: Array<[Basis, string]>;
-  detail: (r: RankRow) => ReactNode; check: (s: Row) => ReactNode;
+  detail: (r: RankRow) => ReactNode; check: (s: Row) => ReactNode; warn?: ReactNode;   // [P8-b-1e-3]
 }) {
   const [sort, setSort] = useState<SortKey>("net_revenue");
   const [dir, setDir] = useState<Dir>("desc");
   const [basis, setBasis] = useState<Basis>(modes[0][0]);
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
-  const sorted = useMemo(() => [...rows].sort((a, b) => {
+  const pinned = useMemo(() => rows.filter((r) => r.unrec || r.pin), [rows]);   // [P8-b-1e-3] 고정 줄 = 정렬·순위 밖
+  const sorted = useMemo(() => rows.filter((r) => !(r.unrec || r.pin)).sort((a, b) => {
     const x = metric(a, sort, basis), y = metric(b, sort, basis);
     if (x == null || y == null) return x == null && y == null ? a.key - b.key : x == null ? 1 : -1;
     return (dir === "desc" ? y - x : x - y) || a.key - b.key;
@@ -174,14 +254,26 @@ function RankPanel({ title, desc, nameLabel, rows, exc, modes, detail, check }: 
       }
     >
       <p className="small basis-note">현재 기준: <b>{L.cost}</b> = {L.desc} · <b>{L.unit}</b> = {L.cost} ÷ 배송 건(같은 주소 통합 = 실제 방문 횟수 · 공유 주소는 비용만 식수 비중으로 나눔) · 1식당 단가 = {L.cost} ÷ 식수(취소 제외, 식수 규모가 다른 곳끼리 비교) · 비용률·공헌이익도 이 기준. 회색 열은 이 기준에 들어가지 않는 참고값 · <span className="col-sort-tag">노란 열</span> = 정렬 기준.</p>
+      {warn}
       {rows.length === 0 ? <p className="muted">이 기간에 데이터가 없습니다.</p> : (
         <>
           <DataTable columns={cols}>
             {shown.map((r) => (
               <Fragment key={r.key}>
                 <tr className={open === r.key ? "click open" : "click"} onClick={() => setOpen(open === r.key ? null : r.key)}>
-                  <td>{open === r.key ? "▾ " : "▸ "}{r.name ?? "-"}{r.stops > 0 && r.stops < 3 ? <span className="pt-tag" title="방문 3회 미만: 단가·1식당 단가가 크게 튈 수 있음">표본 적음</span> : null}{r.cost === 0 && (r.meals ?? 0) > 0 ? <span className="pt-tag" title="식수는 있는데 비용 0원 (예: 인건비가 반영되지 않은 직원식 담당) → 1식당 0원">비용 0</span> : null}</td>
+                  <td>{open === r.key ? "▾ " : "▸ "}{r.name ?? "-"}{r.stops > 0 && r.stops < 3 ? <span className="pt-tag" title="방문 3회 미만: 단가·1식당 단가가 크게 튈 수 있음">표본 적음</span> : null}{r.cost === 0 && (r.meals ?? 0) > 0 ? <span className="pt-tag" title="식수는 있는데 비용 0원 (예: 인건비가 반영되지 않은 직원식 담당) → 1식당 0원">비용 0</span> : null}<RowTags r={r} /></td>
                   <Cells r={r} exc={exc} basis={basis} sort={sort} />
+                </tr>
+                {open === r.key && <tr className="detail-row"><td colSpan={cols.length}>{detail(r)}</td></tr>}
+              </Fragment>
+            ))}
+            {pinned.map((r) => (
+              <Fragment key={`pin${r.key}`}>
+                <tr className={open === r.key ? "click open" : "click"} style={PIN_STYLE} onClick={() => setOpen(open === r.key ? null : r.key)}>
+                  <td>{open === r.key ? "▾ " : "▸ "}{r.name ?? "-"} <span className="pt-tag" title={r.unrec ? UNREC_WHY : "고객사에 더한 석식 추정과 같은 금액을 빼는 줄 (합계 불변)"}>{r.unrec ? "미귀속" : "조정"}</span></td>
+                  {r.unrec
+                    ? <><td className="num">{num(r.net_revenue)}</td><td colSpan={cols.length - 2} className="small muted">비용 기록 없음: 석식 운행비는 실제 운행한 노선 물류비 안에 이미 포함 (새 비용 아님) · 펼치면 고객사별 내역</td></>
+                    : <Cells r={r} exc={exc} basis={basis} sort={sort} />}
                 </tr>
                 {open === r.key && <tr className="detail-row"><td colSpan={cols.length}>{detail(r)}</td></tr>}
               </Fragment>
@@ -457,6 +549,19 @@ function Body({ d, meal, withEst }: { d: Data; meal: Meal; withEst: boolean }) {
   const c0 = d.ov.cards;
   const c = est ? withEstCards(c0, est.total) : c0;
   const strip = (rows: RankRow[]) => (est ? rows : rows.map((r) => ({ ...r, est: 0 })));
+  const bs = d.ov.basis ?? null;   // [P8-b-1e-3]
+  const accNames: Record<number, string> = Object.fromEntries(d.acc.map((r) => [r.key, r.name ?? ""]));
+  const accRows = ((): RankRow[] => {
+    const base = strip(d.acc);
+    if (!(withEst && meal === "all")) return base;
+    const dsum = base.reduce((s, r) => s + (r.dinner_est ?? 0), 0);
+    if (!dsum) return base;
+    return [...base.map((r) => (r.dinner_est ? { ...r, est: (r.est ?? 0) + r.dinner_est } : r)),
+      { ...BLANK_ROW, name: "석식 운행비 조정 (노선 미상)", pin: "dinner_adj", est: -dsum }];
+  })();
+  const unrec = meal === "all" ? bs?.unrec_net ?? 0 : 0;
+  const mgrNet = d.mgr.reduce((s, r) => s + r.net_revenue, 0);
+  const mgrWarn = unrec > 0 ? <p className="small" style={{ ...HOLD_STYLE, padding: "6px 10px", borderRadius: 6 }}>⚠ 이 기간 노선 매출 중 {pct(rate(unrec, mgrNet))}({won(unrec)})는 담당 노선 미기록입니다 (2026-11-29 이전 석식). 노선 간 비용률 비교는 참고용이며, 매출이 빠지거나 옮겨진 노선은 '석식 이동' 태그로 표시됩니다.</p> : null;
   const series = est ? d.ov.series.map((p) => addEstDay(p, est.by_day[p.date] ?? 0)) : d.ov.series;
   const { from, to, analysis_from } = d.ov.meta;
   const mealLabel = MEALS.find(([m]) => m === meal)?.[1] ?? "";
@@ -470,6 +575,7 @@ function Body({ d, meal, withEst }: { d: Data; meal: Meal; withEst: boolean }) {
       {notes.length > 0 && (
         <Panel title="확인 사항">{notes.map((n, i) => <p key={i} className="small"><Chip tone="neutral">안내</Chip> {n}</p>)}</Panel>
       )}
+      <BasisPanel bs={bs} />
       <h3 className="group-title">매출·이익{meal !== "all" ? ` (${mealLabel})` : ""}</h3>
       <section className="stat-grid stat-grid-wide">
         <Card title="순매출" sub={<Lines items={[["배송 건", c.stops_raw ? `${num(c.stops)}건 (통합 전 ${num(c.stops_raw)})` : `${num(c.stops)}건`], ["식수", c.meals_cancelled ? `${num(c.meals)}식 (취소 ${num(c.meals_cancelled)}식 제외)` : `${num(c.meals)}식`], ["기준", "부가세 제외 · 환불 차감"]]} />}>{won(c.net_revenue)}</Card>
@@ -490,17 +596,17 @@ function Body({ d, meal, withEst }: { d: Data; meal: Meal; withEst: boolean }) {
       <ComparePanel cur={d.ov} from={from} to={to} meal={meal} />
       <CostPanel ov={d.ov} />
       <RankPanel
-        title="노선 순위" nameLabel="노선(계정)" rows={strip(d.mgr)} exc
+        title="노선 순위" nameLabel="노선(계정)" rows={strip(d.mgr)} exc warn={mgrWarn}
         modes={[["all", "전체"], ["normal", "예외 제외"], ["direct", "직접비만"]]}
         desc="노선별 물류비와 단가. 행을 누르면 단가 3종 산출식과 운영 공통비·예외 비용 내역을 봅니다."
-        detail={(r) => <MgrDetail r={r} />}
+        detail={(r) => (r.unrec ? <UnrecDetail bs={bs} names={accNames} /> : <MgrDetail r={r} />)}
         check={(s) => `검산: 노선 합계(전체 기준) ${won(costOf(s, "all"))} ${meal === "all" ? (costOf(s, "all") === c.cost ? "= 물류비 카드 (일치)" : `≠ 물류비 카드 ${won(c.cost)}`) : "(식사 탭)"}`}
       />
       <RankPanel
-        title="고객사 순위" nameLabel="고객사" rows={strip(d.acc)} exc={false}
+        title="고객사 순위" nameLabel="고객사" rows={accRows} exc={false}
         modes={[["normal", "공통비 포함"], ["direct", "직접비만"]]}
         desc="고객사에는 예외 비용을 나누지 않습니다(직원식도 제외). 행을 누르면 배송지(주소) 트리와 배송 건별 근거, 배송 건을 누르면 그날 기준 단가와 산출식을 봅니다."
-        detail={(r) => <><PlaceTree r={r} /><div className="calc-step">배송 건별 산출 (통합 전 · 층별 배송지 1줄씩)</div><AccountDetail accountId={r.key} from={from} to={to} meal={meal} /></>}
+        detail={(r) => r.pin ? <DinnerAdjDetail /> : <><PlaceTree r={r} /><div className="calc-step">배송 건별 산출 (통합 전 · 층별 배송지 1줄씩)</div><AccountDetail accountId={r.key} from={from} to={to} meal={meal} /></>}
         check={(s) => `검산: 고객사 ${won(costOf(s, "normal"))} + 직원식 ${won(c.internal_cost)} + 예외 비용 ${won(c.exc)} + 배분 불가 공통비 ${won(c.ops_unalloc)}${est ? ` + 추정·예상(직원식·노선 공통) ${won(est.internal + est.common)}` : ""} = ${won(costOf(s, "normal") + c.internal_cost + c.exc + c.ops_unalloc + (est ? est.internal + est.common : 0))} (물류비 ${won(c.cost)}) · 배송 건 합계는 공유 주소 건이 고객사마다 표시돼 카드보다 많을 수 있음`}
       />
       <RankPanel

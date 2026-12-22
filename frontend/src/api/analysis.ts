@@ -25,7 +25,7 @@ export interface DayPoint {
 export interface SpecialCell { n: number; net: number; cost: number; avg_net: number | null; avg_cost: number | null; contribution: number; rate: number | null }
 export interface SpecialRow { kind: string; label: string; total: SpecialCell; cells: Array<SpecialCell & { col: string; label: string }> }
 export interface Special { rows: SpecialRow[]; total: SpecialCell }
-export interface Overview { meta: AnalysisMeta; cards: AnalysisCards; kinds: Kind[]; series: DayPoint[]; special: Special; est?: EstView | null }
+export interface Overview { meta: AnalysisMeta; cards: AnalysisCards; kinds: Kind[]; series: DayPoint[]; special: Special; est?: EstView | null; basis?: BasisView | null }
 export interface RankRow {
   key: number; name: string | null; net_revenue: number; stops: number;
   direct: number; ops: number; exc: number; internal_cost: number; dist_m: number; drive_ms: number; fuel: number; charge: number;
@@ -35,6 +35,8 @@ export interface RankRow {
   // [P8-a-10 · 12 · 13] stops = 실제로 간 횟수(통합) · raw_stops = 통합 전 · unit_n = 단가 분모(실제 방문 횟수)
   // equiv_n = 공유 주소 중복 없는 방문 수(합계 줄) · meals = 식수(취소 제외, 1식당 단가 분모)
   raw_stops?: number; unit_n?: number; equiv_n?: number; meals?: number; merged?: number; shared?: number; adj?: number; places?: Place[]; est?: number;
+  // [P8-b-1e-3] unrec = 석식 노선 미기록 줄 · pin = 고정 줄(조정) · moved_net = 석식 이동 · dinner_est·judge = 고객사 석식 추정·판정
+  unrec?: boolean; pin?: string; orig_net?: number; orig_rate?: number | null; moved_net?: number; moved_meals?: number; dinner_est?: number; judge?: Judge;
 }
 /* [P8-a-10] 배송지 트리 — 도로명 주소 묶음 → 층별 배송지(members) · 날짜별 통합 건(day_rows) */
 export interface PlaceMember { name: string; account: string; own: boolean; n: number; meals: number; direct: number }
@@ -116,4 +118,19 @@ export interface EstBasis { key: number; name: string | null; days: number; prox
 export interface EstView {
   total: number; proxy: number; plan: number; by_day: Record<string, number>;
   internal: number; common: number; acc_sum: number; mgr_diff: number; basis: EstBasis[];
+}
+
+/* [P8-b-1e-3] 2026-11-29 이전 석식 복원 · 판정 (backend analysis_basis) */
+export interface Judge { state: "ok" | "note" | "hold"; ratio: number | null; amount: number; label?: string; reason?: string }
+export interface BasisMonth {
+  month: string; cost: number; uncertain: number; dinner_est: number; leak: number;
+  ledger_est: { labor_est: number; ot_expected: number; fuel_est: number; fuel_proxy: number };
+  checks: Array<{ key: string; label: string; ok: boolean }>;
+  state: "hold" | "provisional" | "internal" | "fixed"; label: string; judge: Judge; failed: string[];
+}
+export interface BasisView {
+  legacy: boolean; until: string; unrec_net: number; est_total: number;
+  kinds: Array<{ kind: string; label: string; n: number; net: number; accounts: number }>;
+  est: Array<{ account_id: number; days: number; unit: number; amount: number; sampled: boolean; by_month: Record<string, number> }>;
+  months: BasisMonth[]; judge_ratio: number; judge_amount: number;
 }
