@@ -22,7 +22,7 @@ import AnalysisExplain, { PeriodNotice } from "./AnalysisExplain";   // [P8-a-20
 type Mode = "month" | "range";
 type Dir = "desc" | "asc";
 type Basis = "all" | "normal" | "direct";   // [P8-a-5] 전체=총 단가 · 예외 제외=정상 단가 · 직접비만=배송 단가
-type Row = Pick<RankRow, "net_revenue" | "stops" | "direct" | "ops" | "exc" | "dist_km" | "drive_min" | "fuel" | "charge" | "unit_n" | "raw_stops" | "merged" | "shared" | "meals" | "est">;
+type Row = Pick<RankRow, "net_revenue" | "stops" | "direct" | "ops" | "exc" | "dist_km" | "drive_min" | "fuel" | "charge" | "unit_n" | "raw_stops" | "merged" | "shared" | "meals" | "est" | "dadd">;
 type SortKey = "net_revenue" | "cost" | "cost_rate" | "contribution" | "stops" | "unit" | "dist_km" | "oil" | "charge" | "per_meal";
 
 const MAX_DAYS = 366;
@@ -58,7 +58,7 @@ function addDays(iso: string, n: number): string {
 const unitN = (r: Row) => r.unit_n ?? r.stops;
 
 function costOf(r: Row, b: Basis): number {
-  return r.direct + (b === "direct" ? 0 : r.ops + (r.est ?? 0)) + (b === "all" ? r.exc : 0);   // [P8-a-22] 추정·예상 = 직접비만 기준 제외
+  return r.direct + (b === "direct" ? 0 : r.ops + (r.est ?? 0) + (r.dadd ?? 0)) + (b === "all" ? r.exc : 0);   // [P8-b-1e-4a] dadd = 석식 귀속 추정 (합 0)   // [P8-a-22] 추정·예상 = 직접비만 기준 제외
 }
 
 function metric(r: Row, k: SortKey, b: Basis): number | null {
@@ -78,10 +78,10 @@ function sumRows(rows: RankRow[]): Row {
   const s = rows.reduce((a, r) => ({
     net_revenue: a.net_revenue + r.net_revenue, stops: a.stops + r.stops, direct: a.direct + r.direct, ops: a.ops + r.ops,
     exc: a.exc + r.exc, dist_m: a.dist_m + r.dist_m, drive_ms: a.drive_ms + r.drive_ms, fuel: a.fuel + r.fuel,
-    charge: a.charge + r.charge, est: a.est + (r.est ?? 0),
+    charge: a.charge + r.charge, est: a.est + (r.est ?? 0), dadd: a.dadd + (r.dadd ?? 0),
     unit_n: a.unit_n + (r.equiv_n ?? unitN(r)), meals: a.meals + (r.meals ?? 0), raw_stops: a.raw_stops + (r.raw_stops ?? r.stops),
-  }), { net_revenue: 0, stops: 0, direct: 0, ops: 0, exc: 0, dist_m: 0, drive_ms: 0, fuel: 0, charge: 0, unit_n: 0, raw_stops: 0, meals: 0, est: 0 });
-  return { net_revenue: s.net_revenue, stops: s.stops, direct: s.direct, ops: s.ops, exc: s.exc, fuel: s.fuel, charge: s.charge, unit_n: Math.round(s.unit_n * 1000) / 1000, raw_stops: s.raw_stops, meals: s.meals, est: s.est,
+  }), { net_revenue: 0, stops: 0, direct: 0, ops: 0, exc: 0, dist_m: 0, drive_ms: 0, fuel: 0, charge: 0, unit_n: 0, raw_stops: 0, meals: 0, est: 0, dadd: 0 });
+  return { net_revenue: s.net_revenue, stops: s.stops, direct: s.direct, ops: s.ops, exc: s.exc, fuel: s.fuel, charge: s.charge, unit_n: Math.round(s.unit_n * 1000) / 1000, raw_stops: s.raw_stops, meals: s.meals, est: s.est, dadd: s.dadd,
     dist_km: Math.round(s.dist_m / 100) / 10, drive_min: Math.round(s.drive_ms / 60000) };
 }
 
@@ -99,7 +99,7 @@ function Cells({ r, exc, basis, sort }: { r: Row; exc: boolean; basis: Basis; so
       <td className="num">{num(r.direct)}</td>
       <td className={basis === "direct" ? "num col-off" : "num"}>{num(r.ops)}</td>
       {exc && <td className={basis === "all" ? "num" : "num col-off"}>{num(r.exc)}</td>}
-      <td className={k("cost", "num col-key")}><b>{num(costOf(r, basis))}</b>{(r.est ?? 0) > 0 && basis !== "direct" ? <span className="pt-tag" title="유류비 추정·예상 포함분">+추정 {num(r.est ?? 0)}</span> : null}</td>
+      <td className={k("cost", "num col-key")}><b>{num(costOf(r, basis))}</b>{(r.est ?? 0) > 0 && basis !== "direct" ? <span className="pt-tag" title="유류비 추정·예상 포함분">+추정 {num(r.est ?? 0)}</span> : null}{r.dadd && basis !== "direct" ? <span className="pt-tag" title="2026-11-29 이전 석식 운행 추정 직접비 (합계 안 이동 · 조정 줄과 합 0)">{r.dadd > 0 ? "+" : ""}석식 추정 {num(r.dadd)}</span> : null}</td>
       <td className={k("cost_rate")}>{pct(metric(r, "cost_rate", basis))}</td>
       <td className={k("contribution")}>{signed(metric(r, "contribution", basis) ?? 0)}</td>
       <td className={k("unit", "num col-key")}><b>{numOr(metric(r, "unit", basis))}</b></td>
@@ -126,22 +126,23 @@ function RowTags({ r }: { r: RankRow }) {
   return (
     <>
       {r.moved_net ? <span className="pt-tag" title={`2026-11-29 이전 석식 상품 매출 ${r.moved_net < 0 ? "을 이 노선 중식 배송 기록에서 뺌 (이 노선이 운행하지 않은 석식)" : "을 석식 운행 기록이 있는 이 노선으로 옮김"} · 보정 전 순매출 ${won(r.orig_net ?? 0)} · 비용률(전체 기준) ${pct(r.orig_rate)} → ${pct(r.cost_rate)}`}>석식 이동 {r.moved_net > 0 ? "+" : ""}{num(r.moved_net)}</span> : null}
-      {r.judge ? <span className="pt-tag" style={JUDGE_STYLE[r.judge.state]} title={`${r.judge.reason ?? ""} · 추정 ${won(r.dinner_est ?? 0)} = 비용(추정 포함)의 ${pct(r.judge.ratio)} · '추정·예상 포함'에서 더해 봄`}>{r.judge.label}</span> : null}
+      {r.judge ? <span className="pt-tag" style={JUDGE_STYLE[r.judge.state]} title={`${r.judge.reason ?? ""} · 추정 ${won(r.dinner_est ?? 0)} = 비용(추정 포함)의 ${pct(r.judge.ratio)} · 순위의 '석식 귀속 추정 반영'에서 더해 봄`}>{r.judge.label}</span> : null}
     </>
   );
 }
 
-function BasisPanel({ bs }: { bs: BasisView | null }) {
+function BasisPanel({ bs }: { bs: BasisView | null }) {   // [P8-b-1e-4a] 월 합계 판정 · 비교 판정 분리
   if (!bs || bs.months.length === 0) return null;
-  const parts = (m: BasisMonth) => {
+  const amt = (m: BasisMonth) => {
     const l = m.ledger_est;
-    const xs: Array<[string, number]> = [["예상 인건비", l.labor_est], ["예상 연장", l.ot_expected], ["유류 추정", l.fuel_est], ["유류 미추적", l.fuel_proxy], ["석식 귀속 추정", m.dinner_est]];
-    const s = xs.filter(([, v]) => v).map(([k, v]) => `${k} ${num(v)}`).join(" · ");
-    return s || "-";
+    const xs: Array<[string, number]> = [["예상 인건비", l.labor_est], ["예상 연장", l.ot_expected], ["유류 추정", l.fuel_est], ["유류 미추적", l.fuel_proxy]];
+    return xs.filter(([, v]) => v).map(([k, v]) => `${k} ${num(v)}`).join(" · ") || "-";
   };
+  const attr = (m: BasisMonth) => [m.dinner_est ? `석식 귀속 추정 ${num(m.dinner_est)} (${pct(m.attr.cost.ratio)})` : "",
+    m.unrec_net ? `담당 미기록 매출 ${num(m.unrec_net)} (${pct(m.attr.rev.ratio)})` : ""].filter(Boolean).join(" · ") || "-";
   return (
-    <Panel title="월 판정 상태" desc={`불확실 금액(추정 + 미귀속)이 물류비의 ${bs.judge_ratio}% 미만이면 판정 가능, 넘어도 ${won(bs.judge_amount)} 미만이면 참고, 둘 다 넘으면 판정 보류. 필수 점검이 하나라도 안 되면 판정 보류. 외부 대사(세금계산서·급여·카드 대조) 전 최고 단계는 '내부 확정'입니다.`}>
-      <DataTable columns={[{ label: "월" }, { label: "상태" }, { label: "물류비", num: true }, { label: "불확실 금액", num: true }, { label: "비중", num: true }, { label: "불확실 내역" }, { label: "미통과 점검" }]}>
+    <Panel title="월 판정 상태" desc={`월 합계 판정 = 물류비 합계를 믿을 수 있나 (필수 점검 + 금액 추정: 예상 인건비·유류 추정 등). 비교 판정 = 노선·고객사 비교를 믿을 수 있나 (귀속 추정: 합계는 그대로이고 누구 몫인지만 불확실). 둘 다 ${bs.judge_ratio}% 미만 = 판정 가능 · 넘어도 ${won(bs.judge_amount)} 미만 = 참고 · 둘 다 넘음 = 판정 보류. 외부 대사(세금계산서·급여·카드 대조) 전 최고 단계는 '내부 확정'.`}>
+      <DataTable columns={[{ label: "월" }, { label: "월 합계 판정" }, { label: "물류비", num: true }, { label: "금액 추정", num: true }, { label: "비중", num: true }, { label: "금액 추정 내역" }, { label: "미통과 점검" }, { label: "비교 판정" }, { label: "귀속 추정 내역" }]}>
         {bs.months.map((m) => (
           <tr key={m.month}>
             <td>{m.month}</td>
@@ -149,8 +150,10 @@ function BasisPanel({ bs }: { bs: BasisView | null }) {
             <td className="num">{num(m.cost)}</td>
             <td className="num">{num(m.uncertain)}</td>
             <td className="num">{pct(m.judge.ratio)}</td>
-            <td className="small">{parts(m)}</td>
+            <td className="small">{amt(m)}</td>
             <td className="small">{m.failed.length ? m.failed.join(" · ") : "-"}</td>
+            <td><span className="pt-tag" style={JUDGE_STYLE[m.attr.state]}>{m.attr.label}</span></td>
+            <td className="small">{attr(m)}</td>
           </tr>
         ))}
       </DataTable>
@@ -187,6 +190,15 @@ function DinnerAdjDetail() {
   );
 }
 
+function DinnerNote({ r, days }: { r: RankRow; days: number }) {   // [P8-b-1e-4a] 고객사 상세 — 석식 운행 기록 없는 날
+  return (
+    <div className="calc-box">
+      <div className="calc-title">2026-11-29 이전 석식 운행 기록 없음 ({num(days)}일)</div>
+      <p>이 고객사는 석식 상품이 있는 날 석식을 따로 배송했지만 배송 기록은 중식 1건뿐이라, 아래 배송 건 목록에 석식 방문이 없습니다. 추정 직접비 {won(r.dinner_est ?? 0)} = {num(days)}일 × 11-30 이후 이 고객사 석식 1회 직접비 중앙값. 판정 {r.judge?.label ?? "-"} ({pct(r.judge?.ratio)}). 순위의 '석식 귀속 추정 반영'을 켜면 비용·방문 수에 더해 봅니다 (고객사 합계 불변).</p>
+    </div>
+  );
+}
+
 function MgrDetail({ r }: { r: RankRow }) {
   const un = unitN(r);
   const u = (v: number) => (un ? won(Math.round(v / un)) : "-");
@@ -203,6 +215,7 @@ function MgrDetail({ r }: { r: RankRow }) {
       </tbody></table>
       {list("ops") && <p><b>운영 공통비</b>: {list("ops")}</p>}
       {list("exc") && <p><b>예외 비용</b>: {list("exc")}</p>}
+      {r.moved_net ? <p><b>순매출 석식 보정</b>: 배송 기록 기준 {won(r.orig_net ?? 0)} → {won(r.net_revenue)} (석식 이동 {r.moved_net > 0 ? "+" : ""}{num(r.moved_net)}) · 비용률 {pct(r.orig_rate)} → {pct(r.cost_rate)} · 비용은 그대로 (2026-11-29 이전 석식 매출이 중식 배송 기록에 붙어 있던 것을 바로잡음)</p> : null}   {/* [P8-b-1e-4a] */}
       {r.internal_cost > 0 && <p className="muted">직원식 배송 부담 {won(r.internal_cost)}이 직접비·공통비 안에 포함돼 있습니다.</p>}
     </div>
   );
@@ -551,14 +564,26 @@ function Body({ d, meal, withEst }: { d: Data; meal: Meal; withEst: boolean }) {
   const strip = (rows: RankRow[]) => (est ? rows : rows.map((r) => ({ ...r, est: 0 })));
   const bs = d.ov.basis ?? null;   // [P8-b-1e-3]
   const accNames: Record<number, string> = Object.fromEntries(d.acc.map((r) => [r.key, r.name ?? ""]));
+  const [dinnerOn, setDinnerOn] = useState(false);   // [P8-b-1e-4a] 석식 귀속 추정 = 합계 안 이동 (추정·예상 토글과 별개)
+  const estDays: Record<number, number> = Object.fromEntries((bs?.est ?? []).map((e) => [e.account_id, e.days]));
+  const dinnerAvail = meal === "all" && (bs?.est_total ?? 0) > 0;
   const accRows = ((): RankRow[] => {
     const base = strip(d.acc);
-    if (!(withEst && meal === "all")) return base;
+    if (!(dinnerOn && dinnerAvail)) return base;
     const dsum = base.reduce((s, r) => s + (r.dinner_est ?? 0), 0);
     if (!dsum) return base;
-    return [...base.map((r) => (r.dinner_est ? { ...r, est: (r.est ?? 0) + r.dinner_est } : r)),
-      { ...BLANK_ROW, name: "석식 운행비 조정 (노선 미상)", pin: "dinner_adj", est: -dsum }];
+    return [...base.map((r): RankRow => {
+      if (!r.dinner_est) return r;
+      const n = estDays[r.key] ?? 0;
+      return { ...r, dadd: r.dinner_est, unit_n: unitN(r) + n, equiv_n: r.equiv_n != null ? r.equiv_n + n : undefined };
+    }), { ...BLANK_ROW, name: "석식 운행비 조정 (노선 미상)", pin: "dinner_adj", dadd: -dsum }];
   })();
+  const accWarn = dinnerAvail ? (
+    <p className="small">
+      <label className="check"><input type="checkbox" checked={dinnerOn} onChange={(e) => setDinnerOn(e.target.checked)} />석식 귀속 추정 반영 (2026-11-29 이전)</label>
+      {" "}<span className="muted">켜면 석식 운행 기록이 없는 고객사에 추정 직접비 {won(bs?.est_total ?? 0)}와 석식 방문 수를 더하고, 같은 금액을 '조정' 줄에서 뺍니다. 고객사 합계·물류비 불변 · '공통비 포함' 기준에만 반영 · 유류비 '추정·예상 포함'과 별개.</span>
+    </p>
+  ) : null;
   const unrec = meal === "all" ? bs?.unrec_net ?? 0 : 0;
   const mgrNet = d.mgr.reduce((s, r) => s + r.net_revenue, 0);
   const mgrWarn = unrec > 0 ? <p className="small" style={{ ...HOLD_STYLE, padding: "6px 10px", borderRadius: 6 }}>⚠ 이 기간 노선 매출 중 {pct(rate(unrec, mgrNet))}({won(unrec)})는 담당 노선 미기록입니다 (2026-11-29 이전 석식). 노선 간 비용률 비교는 참고용이며, 매출이 빠지거나 옮겨진 노선은 '석식 이동' 태그로 표시됩니다.</p> : null;
@@ -603,10 +628,10 @@ function Body({ d, meal, withEst }: { d: Data; meal: Meal; withEst: boolean }) {
         check={(s) => `검산: 노선 합계(전체 기준) ${won(costOf(s, "all"))} ${meal === "all" ? (costOf(s, "all") === c.cost ? "= 물류비 카드 (일치)" : `≠ 물류비 카드 ${won(c.cost)}`) : "(식사 탭)"}`}
       />
       <RankPanel
-        title="고객사 순위" nameLabel="고객사" rows={accRows} exc={false}
+        title="고객사 순위" nameLabel="고객사" rows={accRows} exc={false} warn={accWarn}
         modes={[["normal", "공통비 포함"], ["direct", "직접비만"]]}
         desc="고객사에는 예외 비용을 나누지 않습니다(직원식도 제외). 행을 누르면 배송지(주소) 트리와 배송 건별 근거, 배송 건을 누르면 그날 기준 단가와 산출식을 봅니다."
-        detail={(r) => r.pin ? <DinnerAdjDetail /> : <><PlaceTree r={r} /><div className="calc-step">배송 건별 산출 (통합 전 · 층별 배송지 1줄씩)</div><AccountDetail accountId={r.key} from={from} to={to} meal={meal} /></>}
+        detail={(r) => r.pin ? <DinnerAdjDetail /> : <>{r.dinner_est ? <DinnerNote r={r} days={estDays[r.key] ?? 0} /> : null}<PlaceTree r={r} /><div className="calc-step">배송 건별 산출 (통합 전 · 층별 배송지 1줄씩)</div><AccountDetail accountId={r.key} from={from} to={to} meal={meal} /></>}
         check={(s) => `검산: 고객사 ${won(costOf(s, "normal"))} + 직원식 ${won(c.internal_cost)} + 예외 비용 ${won(c.exc)} + 배분 불가 공통비 ${won(c.ops_unalloc)}${est ? ` + 추정·예상(직원식·노선 공통) ${won(est.internal + est.common)}` : ""} = ${won(costOf(s, "normal") + c.internal_cost + c.exc + c.ops_unalloc + (est ? est.internal + est.common : 0))} (물류비 ${won(c.cost)}) · 배송 건 합계는 공유 주소 건이 고객사마다 표시돼 카드보다 많을 수 있음`}
       />
       <RankPanel

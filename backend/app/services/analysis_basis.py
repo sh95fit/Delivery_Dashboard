@@ -93,7 +93,7 @@ def _legacy(a: date, b: date) -> dict:
     return {"items": items, "moves": bc.route_moves(items, stop_mgr, mgrs), "est": bc.est_dinner(items, post)}
 
 
-def _months(a: date, b: date, est: dict) -> list:
+def _months(a: date, b: date, est: dict, moves: list, stops: list) -> list:   # [P8-b-1e-4a] 합계 판정·비교 판정 분리
     ma, mb = max(a, ac.ANALYSIS_FROM).replace(day=1), _month_end(b)
     if ma > mb:
         return []
@@ -107,6 +107,15 @@ def _months(a: date, b: date, est: dict) -> list:
     for v in est.values():
         for ym, amt in v["by_month"].items():
             dm[ym] = dm.get(ym, 0) + int(amt)
+    um: dict = {}
+    for mv in moves:
+        if mv["key"] == bc.UNREC_KEY:
+            k = bc._d(mv["work_date"]).strftime("%Y-%m")
+            um[k] = um.get(k, 0) + int(mv["net"])
+    nm: dict = {}
+    for st in stops:
+        k = bc._d(st["work_date"]).strftime("%Y-%m")
+        nm[k] = nm.get(k, 0) + int(st.get("net_revenue") or 0)
     out, m = [], ma
     while m <= mb:
         c, ln, ym = cost.get(m) or {}, lines.get(m) or {}, m.strftime("%Y-%m")
@@ -121,9 +130,10 @@ def _months(a: date, b: date, est: dict) -> list:
         led = {"labor_est": _n(c, "labor_est"), "ot_expected": _n(c, "ot"),
                "fuel_est": _n(c, "fuel_est"), "fuel_proxy": _n(c, "proxy")}
         dinner = int(dm.get(ym, 0))
-        unc = sum(led.values()) + dinner
+        unc = sum(led.values())   # 월 합계 판정 = 금액 추정만 (석식 귀속은 attr)
         out.append({"month": ym, "cost": _n(c, "cost"), "ledger_est": led, "dinner_est": dinner, "uncertain": unc,
-                    "leak": leak.get(m, 0), "checks": checks, **bc.month_status(_n(c, "cost"), checks, unc)})
+                    "leak": leak.get(m, 0), "checks": checks, "unrec_net": um.get(ym, 0), "net": nm.get(ym, 0),
+                    "attr": bc.attr_judge(_n(c, "cost"), nm.get(ym, 0), dinner, um.get(ym, 0)), **bc.month_status(_n(c, "cost"), checks, unc)})
         m = _month_end(m) + timedelta(days=1)
     return out
 
@@ -132,7 +142,7 @@ def _calc(x: dict) -> dict:
     if "basis" not in x:
         a, b = x["a"], x["b"]
         s = _legacy(a, min(b, UNTIL)) if a <= UNTIL else {"items": [], "moves": [], "est": {}}
-        s["months"] = _months(a, b, s["est"])
+        s["months"] = _months(a, b, s["est"], s["moves"], x["cur"]["stops"])
         x["basis"] = s
     return x["basis"]
 

@@ -37,6 +37,7 @@ export interface RankRow {
   raw_stops?: number; unit_n?: number; equiv_n?: number; meals?: number; merged?: number; shared?: number; adj?: number; places?: Place[]; est?: number;
   // [P8-b-1e-3] unrec = 석식 노선 미기록 줄 · pin = 고정 줄(조정) · moved_net = 석식 이동 · dinner_est·judge = 고객사 석식 추정·판정
   unrec?: boolean; pin?: string; orig_net?: number; orig_rate?: number | null; moved_net?: number; moved_meals?: number; dinner_est?: number; judge?: Judge;
+  dadd?: number;   // [P8-b-1e-4a] 석식 귀속 추정 반영분 (조정 줄 = 음수, 합 0)
 }
 /* [P8-a-10] 배송지 트리 — 도로명 주소 묶음 → 층별 배송지(members) · 날짜별 통합 건(day_rows) */
 export interface PlaceMember { name: string; account: string; own: boolean; n: number; meals: number; direct: number }
@@ -127,6 +128,7 @@ export interface BasisMonth {
   ledger_est: { labor_est: number; ot_expected: number; fuel_est: number; fuel_proxy: number };
   checks: Array<{ key: string; label: string; ok: boolean }>;
   state: "hold" | "provisional" | "internal" | "fixed"; label: string; judge: Judge; failed: string[];
+  unrec_net: number; net: number; attr: { state: "ok" | "note" | "hold"; label: string; cost: Judge; rev: Judge };   // [P8-b-1e-4a]
 }
 export interface BasisView {
   legacy: boolean; until: string; unrec_net: number; est_total: number;

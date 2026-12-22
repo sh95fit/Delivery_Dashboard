@@ -148,6 +148,15 @@ def judge(cost, uncertain) -> dict:
     return {"state": st, "ratio": r, "amount": u}
 
 
+def attr_judge(cost, net, dinner, unrec) -> dict:
+    """[P8-b-1e-4a] 비교(귀속) 판정 — 석식 귀속 추정(비용 ÷ 물류비) · 담당 미기록 매출(÷ 노선 매출) 중 나쁜 쪽.
+    월 합계 판정(month_status)과 별개: 귀속은 합계를 바꾸지 않음."""
+    c, r = judge(cost, dinner), judge(net, unrec)
+    order = {"ok": 0, "note": 1, "hold": 2}
+    w = c if order[c["state"]] >= order[r["state"]] else r
+    return {"state": w["state"], "label": STATE_LABEL[w["state"]], "cost": c, "rev": r}
+
+
 def month_status(cost_total, checks: list, uncertain, reconciled: bool = False) -> dict:
     """월 상태. checks = [{key, label, ok}] 필수 점검 (근무 마감·배분 저장·검산 등). 외부 대사(R-3) 전 최고 = 내부 확정."""
     bad = [c for c in checks if not c.get("ok")]

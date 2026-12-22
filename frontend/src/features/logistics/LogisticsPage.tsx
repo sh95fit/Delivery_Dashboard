@@ -336,13 +336,14 @@ export default function LogisticsPage() {
               <button type="button" className={page === "explain" ? "on" : undefined} onClick={() => setPage("explain")}
                 title="비용 산출식·배분·추정/예상 기준·합계에 빠진 항목">산출 상세</button>
             </div>
-            <div className="seg">{segBtn("month", "월")}{segBtn("range", "기간")}</div>
             <div className="seg" role="group" aria-label="보기">
               <button type="button" className={em === "rec" ? "on" : undefined} onClick={() => setEstMode("rec")}>기록 기준</button>
               <button type="button" className={em === "plan" ? "on" : undefined} disabled={!pair?.hasProxy && !pair?.hasPlan}
                 title={pair?.hasProxy || pair?.hasPlan ? "마감된 달 = 추적 안 된 유류비 추정 · 진행 중인 달 = 월말까지 예상" : "이 기간에는 추정·예상할 금액이 없습니다"}
                 onClick={() => setEstMode("plan")}>추정·예상 포함</button>
             </div>
+            {/* [P8-b-1e-4a] 보기 토글 왼쪽 · 월/기간 토글은 날짜 바로 앞 */}
+            <div className="seg">{segBtn("month", "월")}{segBtn("range", "기간")}</div>
             {mode === "month" ? (
               <input type="month" className="input input-sm" value={month}
                 onChange={(e) => e.target.value && setMonth(e.target.value)} />
