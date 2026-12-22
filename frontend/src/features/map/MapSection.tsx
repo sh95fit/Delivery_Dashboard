@@ -33,6 +33,7 @@ type Row = {
   id: number; name: string; color: string; stops: number; done: number; meals: number; dinner: number;
   km: number; min: number; hasLine: boolean; hasOrder: boolean;
   depart: string | null; last: number; lastL: number;   // [P8-a-22b]
+  lastD: number; departL: string | null; departD: string | null;   // [P8-a-22g] 석식 마지막 완료 · 식사별 출발 (전체 탭)
 };
 type SortKey = "name" | "todo" | "stops";
 
@@ -100,17 +101,26 @@ const SPAN_TIP: Record<string, string> = {
 const SPAN_LBL: Record<string, string> = { all: "총", lunch: "중식", dinner: "석식" };
 /** [P8-a-22e] 시간 줄 글 — 전체 탭 석식 있음: "07:09 출발 → 중식 11:53 → 석식 14:25" / 그 외: "07:09 출발 → 12:43 완료"
  *  석식 완료가 아직 없으면 "석식 전" (중식 끝 시각에 석식 라벨이 붙지 않게) */
-function spanText(r: { depart: string | null; last: number; lastL: number; dinner: number; done: number; stops: number }, tab: string): string {
-  if (!r.depart) return "";
-  const at = (ms: number) => hhmm(new Date(ms).toISOString());
-  // [P8-a-22f] 진행 상태는 오른쪽 위로 분리 · 석식 있는 줄은 "출발" 글자 생략 (한 줄 유지)
-  const fin = r.done >= r.stops;
+/** [P8-a-22g] 운전 시간 짧게: 80 → "1h 20′", 45 → "45′" */
+const fmtShort = (m: number) => {
+  const r = Math.round(m);
+  return r >= 60 ? `${Math.floor(r / 60)}h ${String(r % 60).padStart(2, "0")}′` : `${r}′`;
+};
+/** [P8-a-22g] 시간 흐름 줄 — 전체 탭 석식 있음: ["중식 07:09 → 11:53", "석식 13:16 → 14:25"] (석식 시작 전 "석식 대기")
+ *  그 외: ["07:16 출발 → 12:43 완료"] (진행 중이면 "완료" 없이 지금까지 마지막 완료 시각) */
+function flowLines(r: Row, tab: string): string[] {
+  if (!r.depart) return [];
+  const at = (ms: number) => (ms ? hhmm(new Date(ms).toISOString()) : "-");
   if (tab === "all" && r.dinner > 0) {
-    const l = r.lastL ? ` → 중식 ${at(r.lastL)}` : "";
-    const d = r.last > r.lastL ? ` → 석식 ${at(r.last)}` : " → 석식 전";
-    return `${hhmm(r.depart)}${l}${d}`;
+    const out: string[] = [];
+    if (r.departL || r.lastL) out.push(`중식 ${hhmm(r.departL ?? r.depart)} → ${at(r.lastL)}`);
+    out.push(r.departD ? `석식 ${hhmm(r.departD)} → ${at(r.lastD)}` : "석식 대기");
+    return out;
   }
-  return `${hhmm(r.depart)} 출발${r.last ? ` → ${at(r.last)}${fin ? " 완료" : ""}` : ""}`;
+  return [`${hhmm(r.depart)} 출발${r.last ? ` → ${at(r.last)}${r.done >= r.stops ? " 완료" : ""}` : ""}`];
+}
+function spanText(r: Row, tab: string): string {
+  return flowLines(r, tab).join(" · ");
 }
 function spanMin(r: { depart: string | null; last: number; lastL: number; dinner: number }, _tab: string): number {
   if (!r.depart) return 0;
@@ -393,7 +403,7 @@ export default function MapSection({
       if (s.manager_id == null) continue;
       const it = m.get(s.manager_id) ?? {
         id: s.manager_id, name: s.manager_name ?? String(s.manager_id), color: safeColor(s.manager_color),
-        stops: 0, done: 0, meals: 0, dinner: 0, km: 0, min: 0, hasLine: false, hasOrder: false, depart: null, last: 0, lastL: 0,
+        stops: 0, done: 0, meals: 0, dinner: 0, km: 0, min: 0, hasLine: false, hasOrder: false, depart: null, last: 0, lastL: 0, lastD: 0, departL: null, departD: null,
       };
       if (!s.cancelled) it.stops += 1;     // [S3-P2f] 배송 취소는 완료/전체 수에서 뺌
       if (!s.cancelled && isDinner(s)) it.dinner += 1;   // [D2-c] 석식 배송지 수
@@ -401,7 +411,7 @@ export default function MapSection({
       if (s.delivered_at) it.done += 1;
       if (s.delivered_at && !s.cancelled) {   // [P8-a-22b] 마지막 완료 (중식만 따로)
         const t = Date.parse(s.delivered_at);
-        if (Number.isFinite(t)) { it.last = Math.max(it.last, t); if (!isDinner(s)) it.lastL = Math.max(it.lastL, t); }
+        if (Number.isFinite(t)) { it.last = Math.max(it.last, t); if (!isDinner(s)) it.lastL = Math.max(it.lastL, t); else it.lastD = Math.max(it.lastD, t); }
       }
       if (stopNo(s, order) != null) it.hasOrder = true;       
       m.set(s.manager_id, it);
@@ -412,7 +422,7 @@ export default function MapSection({
       it.km = (r.distance_m ?? 0) / 1000;
       it.min = (r.duration_ms ?? 0) / 60000;
       it.hasLine = hasLine(r);
-      it.depart = r.depart_at ?? null;
+      it.depart = r.depart_at ?? null; const ex = r as RouteSummary & { lunch_depart_at?: string | null; dinner_depart_at?: string | null }; it.departL = ex.lunch_depart_at ?? null; it.departD = ex.dinner_depart_at ?? null;   // [P8-a-22g]
     }
     return [...m.values()];
   }, [stops, effectiveRoutes, order]);
@@ -797,7 +807,7 @@ export default function MapSection({
                       const both = mealTab === "all" && r.dinner > 0;
                       const t = r.depart ? spanMin(r, mealTab) : 0;
                       const going = phase !== "preview" && r.done < r.stops;
-                      const flow = r.depart ? spanText(r, mealTab) : "";
+                      const lines = flowLines(r, mealTab); const flow = lines.join(" · ");
                       const tip = (SPAN_TIP[mealTab] ?? SPAN_TIP.all) + (flow ? ` · ${flow}` : "");
                       const one: CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
                       return (
@@ -806,10 +816,10 @@ export default function MapSection({
                             <div className="rl-meta" style={one} title={`운전 = NAVER 경로 운전 시간 합 (정차·처리·대기 제외)${both ? " · 중식+석식" : ""}`}>
                               {num(r.meals)}식
                               {r.hasLine && r.km > 0 ? ` · ${r.km.toFixed(1)}km` : ""}
-                              {r.hasLine && r.min > 0 ? ` · 운전 ${fmtMin(r.min)}` : ""}
+                              {r.hasLine && r.min > 0 ? ` · 운전 ${fmtShort(r.min)}` : ""}
                               {!r.hasLine ? " · 경로선 없음" : ""}
                             </div>
-                            {flow && <div className="rl-meta" style={one} title={tip}>{flow}</div>}
+                            {lines.map((x, i) => <div key={i} className="rl-meta" style={one} title={tip}>{x}</div>)}
                           </div>
                           <div style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                             {going && <div className="rl-meta" style={{ color: "#b45309" }}>진행 중</div>}

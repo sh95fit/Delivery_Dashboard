@@ -81,7 +81,14 @@ const DWELL_KEY = "ll.dash.dwell";   // [S3-P2d-5c] 정차 시간 임의 설정(
      return { ...d, managers };
    }
    
-   function toRoutes(raw: RouteLegsResp | null, stops: StopPoint[], meal: Meal): RouteSummary[] {
+   /** [P8-a-22g] 전체 탭: 식사별 출발 (legs_view 식사 블록 depart.at) → 지도 목록 '중식 출발→끝 / 석식 출발→끝' */
+function blockDep(m: LegsMgr, meal: string, split: boolean): string | null {
+  if (!split) return null;
+  const b = blocksOf(m).find((x) => x.meal === meal) as unknown as { depart?: { at?: string | null } | null } | undefined;
+  return b?.depart?.at ?? null;
+}
+
+function toRoutes(raw: RouteLegsResp | null, stops: StopPoint[], meal: Meal): RouteSummary[] {
      const d = pickMeal(raw, meal);
      if (!d) return [];
      const meta = new Map<number, { name?: string | null; color?: string | null }>();
@@ -111,7 +118,7 @@ const DWELL_KEY = "ll.dash.dwell";   // [S3-P2d-5c] 정차 시간 임의 설정(
          origin_latitude: d.origin.lat,
          origin_longitude: d.origin.lng,
          source: "cache",
-         depart_at: m.depart?.at ?? null,   // [P8-0b-3]
+         depart_at: m.depart?.at ?? null, lunch_depart_at: blockDep(m, "lunch", split), dinner_depart_at: blockDep(m, "dinner", split),   // [P8-0b-3] · [P8-a-22g]
        } as RouteSummary;
      });
    }   
