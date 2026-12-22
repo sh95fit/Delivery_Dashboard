@@ -16,6 +16,7 @@ from app.database import get_engine
 from app.services import analysis_calc as ac
 from app.services import analysis_est_calc as aec   # [P8-a-22]
 from app.services import analysis_links as links   # [P8-b-1c] 묶음 설정
+from app.services import analysis_basis as basis   # [P8-b-1e-2] 11-29 이전 석식 복원·월 판정
 from app.services import analysis_place as ap
 from app.services import business_days as bdays
 from app.services import calendar_service, dash_db
@@ -218,7 +219,7 @@ def overview(frm: date, to: date, meal: str = "all") -> dict:
     special = ac.special_table(dates, x["cur"]["stops"], ac.cost_by_day(x["cost_day"], x["alloc"], "all"),
                                lambda d: ac.day_kind(d, ovr.get(d), bdays.holiday_name(d)))
     est = aec.view(_est(x, meal))   # [P8-a-22]
-    return {"est": est, "meta": _meta(x, meal), "cards": _cards_merged(ac.use_live_meals(ac.cards(rev, day_total, cs, meal), x["stops"]), x, meal), "kinds": cs["kinds"], "special": special,
+    return {"basis": basis.overview_block(x, meal), "est": est, "meta": _meta(x, meal), "cards": _cards_merged(ac.use_live_meals(ac.cards(rev, day_total, cs, meal), x["stops"]), x, meal), "kinds": cs["kinds"], "special": special,
             "series": ac.series(dates, rev_by_day, ac.cost_by_day(x["cost_day"], x["alloc"], meal, x["shares"]),
                                 is_open)}
 
@@ -257,6 +258,7 @@ def breakdown(frm: date, to: date, dim: str, meal: str = "all") -> dict:
         src = est["by_mgr"] if dim == "manager" else lk.sum_by_rep(est["by_acc"])   # [P8-b-1c]
         for r in rows:
             r["est"] = int(src.get(r["key"], 0))
+    basis.decorate(x, dim, rows, meal, lk.sum_by_rep if dim == "account" else None)   # [P8-b-1e-2]
     return {"meta": _meta(x, meal), "dim": dim, "rows": rows}
 
 

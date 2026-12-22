@@ -16,7 +16,7 @@ from collections import defaultdict
 from datetime import date
 from statistics import median
 
-from app.services.analysis_calc import NO_KEY
+from app.services.analysis_calc import NO_KEY, ratio
 from app.services.cost_alloc_calc import split_int
 from app.services.route_return_calc import LEGACY_SPLIT_UNTIL
 
@@ -86,7 +86,7 @@ def route_moves(items: list, stop_mgr: dict, split_mgrs: dict) -> list:
             continue
         d, acc = it["work_date"], it["account_id"]
         src = _k(stop_mgr.get((d, it["stop_key"])))
-        tg = split_mgrs.get((d, acc)) or {} if it["kind"] == "B" else {}
+        tg = (split_mgrs.get((d, acc)) or {}) if it["kind"] == "B" else {}   # [P8-b-1e-2] B만
         ks = sorted(tg)
         if ks:
             w = [tg[k] for k in ks]
@@ -161,4 +161,63 @@ def month_status(cost_total, checks: list, uncertain, reconciled: bool = False) 
     else:
         st = "fixed"
     return {"state": st, "label": MONTH_LABEL[st], "judge": j, "failed": [c.get("label") for c in bad]}
+# ---------------------------------------------------------------- [P8-b-1e-2] 화면 연결용
+def _blank_row(k: int, name: str) -> dict:
+    return {"key": k, "name": name, "net_revenue": 0, "stops": 0, "direct": 0, "ops": 0, "exc": 0, "internal_cost": 0,
+            "meals": 0, "dist_m": 0, "drive_ms": 0, "fuel": 0, "charge": 0, "kinds": [], "cost": 0,
+            "contribution": 0, "cost_rate": None, "contribution_direct": 0, "cost_rate_direct": None,
+            "unit_total": None, "unit_direct": None, "dist_km": 0.0, "drive_min": 0}
+
+
+def _refresh(r: dict) -> None:
+    net, cost, d = int(r["net_revenue"]), int(r.get("cost") or 0), int(r.get("direct") or 0)
+    r["contribution"], r["cost_rate"] = net - cost, ratio(cost, net)
+    r["contribution_direct"], r["cost_rate_direct"] = net - d, ratio(d, net)
+
+
+def apply_moves(rows: list, moves: list) -> int:
+    """노선 순위 행(rank_managers 결과)에 매출·식수 이동 반영. 비용 칸 불변 · 순매출 합계 불변.
+    UNREC_KEY = 미기록 행(비용 없음: 운행비는 실제 운행 노선 물류비에 이미 있음). 반환 = 이동 줄 수."""
+    if not moves:
+        return 0
+    net, meals = defaultdict(int), defaultdict(int)
+    for m in moves:
+        net[m["key"]] += int(m["net"])
+        meals[m["key"]] += int(m["meals"])
+    by = {r["key"]: r for r in rows}
+    for k in net:
+        if k not in by:
+            by[k] = _blank_row(k, UNREC_NAME if k == UNREC_KEY else f"계정 {k}")
+            rows.append(by[k])
+    for k, v in net.items():
+        r = by[k]
+        if k == UNREC_KEY:
+            r["unrec"] = True
+            r["net_revenue"] += v
+            r["meals"] += meals[k]
+            r["contribution"] = r["contribution_direct"] = r["net_revenue"]
+            continue
+        r.setdefault("orig_net", int(r["net_revenue"]))
+        r.setdefault("orig_rate", ratio(int(r.get("cost") or 0), int(r["net_revenue"])))
+        r["moved_net"] = r.get("moved_net", 0) + v
+        r["moved_meals"] = r.get("moved_meals", 0) + meals[k]
+        r["net_revenue"] += v
+        r["meals"] = int(r.get("meals") or 0) + meals[k]
+        _refresh(r)
+    return len(moves)
+
+
+def apply_judge(rows: list, est: dict) -> dict:
+    """고객사 순위 행에 석식 운행 추정 직접비(dinner_est)·판정(judge). 비용 칸 불변. 반환 {상태: 건수}."""
+    cnt: dict = defaultdict(int)
+    for r in rows:
+        e = int(est.get(r["key"], 0))
+        if not e:
+            continue
+        j = judge(int(r.get("cost") or 0) + e, e)
+        r["dinner_est"] = e
+        r["judge"] = {**j, "label": STATE_LABEL[j["state"]], "reason": "2026-11-29 이전 석식 운행 기록 없음 (추정)"}
+        cnt[j["state"]] += 1
+    return dict(cnt)
+
 # END analysis_basis_calc.py
