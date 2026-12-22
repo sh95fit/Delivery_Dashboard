@@ -97,6 +97,19 @@ const SPAN_TIP: Record<string, string> = {
   lunch: "중식 소요 = 첫 출발(역산) → 중식 마지막 배송지 완료",
   dinner: "석식 소요 = 석식 출발(석식 첫 배송지 완료 − 출발지→첫 배송지 운전 시간) → 석식 마지막 배송지 완료",
 };
+const SPAN_LBL: Record<string, string> = { all: "총", lunch: "중식", dinner: "석식" };
+/** [P8-a-22e] 시간 줄 글 — 전체 탭 석식 있음: "07:09 출발 → 중식 11:53 → 석식 14:25" / 그 외: "07:09 출발 → 12:43 완료"
+ *  석식 완료가 아직 없으면 "석식 전" (중식 끝 시각에 석식 라벨이 붙지 않게) */
+function spanText(r: { depart: string | null; last: number; lastL: number; dinner: number; done: number; stops: number }, tab: string): string {
+  if (!r.depart) return "";
+  const at = (ms: number) => hhmm(new Date(ms).toISOString());
+  let body = "";
+  if (tab === "all" && r.dinner > 0) {
+    if (r.lastL) body += ` → 중식 ${at(r.lastL)}`;
+    body += r.last > r.lastL ? ` → 석식 ${at(r.last)}` : " → 석식 전";
+  } else if (r.last) body = ` → ${at(r.last)} 완료`;
+  return `${hhmm(r.depart)} 출발${body}${r.done < r.stops ? " · 진행 중" : ""}`;
+}
 function spanMin(r: { depart: string | null; last: number; lastL: number; dinner: number }, _tab: string): number {
   if (!r.depart) return 0;
   const end = r.last;
@@ -778,10 +791,10 @@ export default function MapSection({
                     </div>
                     {phase !== "preview" && <div className="rl-bar"><i style={{ width: `${pct}%` }} /></div>}
                     {/* [P8-a-22c] 1줄 = 식수·거리·운전 / 2줄 = 출발 → 마지막 완료 · 총 소요 */}
-                    <div className="rl-meta" title="운전 = NAVER 경로 운전 시간 합 (정차·처리·대기 제외)">
+                    <div className="rl-meta" title={`운전 = NAVER 경로 운전 시간 합 (정차·처리·대기 제외)${mealTab === "all" && r.dinner > 0 ? " · 중식+석식" : ""}`}>
                       {num(r.meals)}식
                       {r.hasLine && r.km > 0 ? ` · ${r.km.toFixed(1)}km` : ""}
-                      {r.hasLine && r.min > 0 ? ` · 운전 ${fmtMin(r.min)}${mealTab === "all" && r.dinner > 0 ? " (중식+석식)" : ""}` : ""}
+                      {r.hasLine && r.min > 0 ? ` · 운전 ${fmtMin(r.min)}` : ""}
                       {!r.hasLine ? " · 경로선 없음" : ""}
                     </div>
                     {r.depart && (() => {
@@ -791,8 +804,8 @@ export default function MapSection({
                       return (
                         <div className="rl-meta" title={tip}
                           style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
-                          <span>{hhmm(r.depart)} → {r.last ? hhmm(new Date(r.last).toISOString()) : "-"}{r.done < r.stops ? " 진행 중" : ""}</span>
-                          {t > 0 && <b>{fmtMin(t)}</b>}
+                          <span>{spanText(r, mealTab)}</span>
+                          {t > 0 && <b style={{ whiteSpace: "nowrap" }}>{SPAN_LBL[mealTab] ?? "총"} {fmtMin(t)}</b>}
                         </div>
                       );
                     })()}
@@ -820,9 +833,8 @@ export default function MapSection({
             </Chip>
             {sr && sr.distance_m > 0 && <Chip>총 {(sr.distance_m / 1000).toFixed(1)}km</Chip>}
             {selRow && spanMin(selRow, mealTab) > 0 && (() => {
-              const both = mealTab === "all" && selRow.dinner > 0;
               const lbl = mealTab === "lunch" ? "중식 소요" : mealTab === "dinner" ? "석식 소요" : "총 소요";
-              return <Chip title={SPAN_TIP[mealTab] ?? SPAN_TIP.all}>{lbl} {fmtMin(spanMin(selRow, mealTab))}{selRow.last ? ` (~${hhmm(new Date(selRow.last).toISOString())} 완료)` : ""}{both && selRow.lastL ? ` · 중식 ~${hhmm(new Date(selRow.lastL).toISOString())}` : ""}{selRow.done < selRow.stops ? " 진행 중" : ""}</Chip>;
+              return <Chip title={SPAN_TIP[mealTab] ?? SPAN_TIP.all}>{lbl} {fmtMin(spanMin(selRow, mealTab))} ({spanText(selRow, mealTab)})</Chip>;
             })()}
             {sr && sr.duration_ms > 0 && <Chip title="NAVER 경로 운전 시간 합 (정차·대기 제외)">운전 {fmtMin(sr.duration_ms / 60000)}</Chip>}
             {sr?.depart_at && <Chip>{mealTab === "dinner" ? "석식 출발" : "첫 출발"} {hhmm(sr.depart_at)}</Chip>}
