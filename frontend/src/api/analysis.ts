@@ -136,3 +136,31 @@ export interface BasisView {
   est: Array<{ account_id: number; days: number; unit: number; amount: number; sampled: boolean; by_month: Record<string, number> }>;
   months: BasisMonth[]; judge_ratio: number; judge_amount: number;
 }
+
+/* [P8-b-2] 매출·비용 지도 — /analysis/map (금액 = 고객사 순위 '공통비 포함' 기준 · 예외 비용·직원식 제외) */
+export interface MapAccount { key: number; name: string; rev: number; cost: number; n: number }
+export interface MapPoint {
+  address_id: number; name: string | null; gu: string | null; lat: number | null; lng: number | null;
+  rev: number; direct: number; common: number; est: number; cost: number; ratio: number | null; mul: number | null; band: number | null;
+  excess: number; n: number; per_day: number | null; dist_m: number; km_per: number | null;
+  route: number | null; route_name?: string | null; routes: Array<[number, number]>; accounts: MapAccount[];
+}
+export interface MapCell {
+  key: string; bounds: [number, number, number, number]; gu: string | null; addr: number; rev: number; cost: number; n: number;
+  mul: number | null; band: number | null; excess: number; per_day: number | null; km_per: number | null;
+}
+export interface MapRoute {
+  key: number; name: string; rev: number; cost: number; est: number; n: number; addr: number; per_day: number | null; km_per: number | null;
+  mul: number | null; band: number | null; excess: number; hull: Array<[number, number]>;
+}
+export interface MapView {
+  meta: AnalysisMeta & { est: boolean };
+  bands: number[]; band_rows: Array<{ band: number; label: string; n: number; rev: number; excess: number }>;
+  summary: {
+    rev: number; rev_total: number; off_map_rev: number; cost: number; est: number; avg_ratio: number | null; points: number; days: number;
+    n: number; unmapped_cost: number; est_unplaced: number; zero_rev: { n: number; cost: number }; unrec_rev: number;
+  };
+  points: MapPoint[]; grid: Record<string, MapCell[]>; routes: MapRoute[]; checks: { route_rev: number; cost: number; est: number };
+}
+export const getMap = (from: string, to: string, meal: Meal, est: boolean) =>
+  http<MapView>(`/api/analysis/map?${q(from, to, meal)}&est=${est}`);

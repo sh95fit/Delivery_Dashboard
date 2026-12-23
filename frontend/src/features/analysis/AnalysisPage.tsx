@@ -17,6 +17,7 @@ import PlaceTree from "./PlaceTree";
 import TrendPanel from "./TrendChart";
 import TermsPanel, { ANALYSIS_FROM_LABEL, KIND_INFO } from "./terms";
 import AnalysisExplain, { PeriodNotice } from "./AnalysisExplain";   // [P8-a-20b]
+import AnalysisMap from "./AnalysisMap";   // [P8-b-2]
 
 /* [P8-a-2 · P8-a-4] 매출·비용 분석 — /analysis/overview·breakdown. 용어 = terms.tsx */
 type Mode = "month" | "range";
@@ -665,7 +666,7 @@ export default function AnalysisPage() {
   const [data, setData] = useState<Data | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [page, setPage] = useState<"sum" | "explain">("sum");   // [P8-a-20b]
+  const [page, setPage] = useState<"sum" | "explain" | "map">("sum");   // [P8-a-20b] · [P8-b-2] 지도
   const [withEst, setWithEst] = useState(false);   // [P8-a-22]
   const [qf, qt] = mode === "month" ? monthRange(month) : range;
 
@@ -706,6 +707,7 @@ export default function AnalysisPage() {
           <div className="seg">
             <button type="button" className={page === "sum" ? "on" : undefined} onClick={() => setPage("sum")}>요약</button>
             <button type="button" className={page === "explain" ? "on" : undefined} onClick={() => setPage("explain")}>산출 상세</button>
+            <button type="button" className={page === "map" ? "on" : undefined} onClick={() => setPage("map")}>지도</button>
           </div>
           <div className="seg">
             {MEALS.map(([m, l]) => <button key={m} type="button" className={meal === m ? "on" : undefined} onClick={() => setMeal(m)}>{l}</button>)}
@@ -736,7 +738,8 @@ export default function AnalysisPage() {
           {error && <div className="mt"><ErrorBox message={error} /></div>}
           {loading && <Spinner label="분석 계산 중…" />}
           {!loading && data && <PeriodNotice ex={data.ex} from={qf} to={qt} />}
-          {!loading && data && (page === "sum" ? <Body d={data} meal={meal} withEst={withEst} />
+          {!loading && data && page === "map" && <AnalysisMap from={qf} to={qt} meal={meal} est={withEst && meal === "all"} bs={data.ov.basis ?? null} />}
+          {!loading && data && page !== "map" && (page === "sum" ? <Body d={data} meal={meal} withEst={withEst} />
             : data.ex ? <AnalysisExplain ex={data.ex} /> : <ErrorBox message="산출 상세를 불러오지 못했습니다. 다시 조회해 주세요." />)}
         </>
       )}

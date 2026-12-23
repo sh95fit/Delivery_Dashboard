@@ -129,7 +129,7 @@ function spanMin(r: { depart: string | null; last: number; lastL: number; dinner
   return end && Number.isFinite(d) && end > d ? (end - d) / 60000 : 0;
 }
 
-function loadNaverMaps(): Promise<void> {
+export function loadNaverMaps(): Promise<void> {   // [P8-b-2] 분석 지도에서 재사용
   return new Promise((resolve, reject) => {
     if (window.naver?.maps) return resolve();
     const existing = document.getElementById("naver-maps-script") as HTMLScriptElement | null;
