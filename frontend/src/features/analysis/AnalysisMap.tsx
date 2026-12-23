@@ -5,12 +5,12 @@ import DataTable from "@/components/ui/DataTable";
 import ErrorBox from "@/components/ui/ErrorBox";
 import Spinner from "@/components/ui/Spinner";
 import * as api from "@/api/analysis";
-import type { BasisView, MapBase, MapCellM, MapGu, MapPoint, MapRoute, MapView, Meal, RouteView } from "@/api/analysis";
+import type { BasisView, MapBase, MapCellM, MapGu, MapPoint, MapRoute, MapView, Meal, RouteMetric, RouteView } from "@/api/analysis";
 import { errText } from "@/lib/form";
 import { num, won } from "@/lib/format";
 import { loadNaverMaps } from "@/features/map/MapSection";
 
-/* [P8-b-2d] 매출·비용 지도 — 탭 [권역 현황 | 배송지 | 권역 분석 | 격자 | 노선]. 금액 = /analysis/map·/analysis/route 그대로 (합계·저장값 불변)
+/* [P8-b-2d · P8-b-2e] 매출·비용 지도 — 탭 [권역 현황 | 배송지 | 권역 분석 | 격자 | 노선]. 금액 = /analysis/map·/analysis/route 그대로 (합계·저장값 불변)
  * 선택 = 그림자 + 진한 색 + 흰 테두리로 띄움 · 해제 = 같은 대상 다시 클릭 · 빈 지도 클릭 · Esc · '해제' 버튼 */
 type Tab = "stat" | "points" | "gu" | "grid" | "routes";
 type StatKey = "meals" | "addr" | "accounts" | "rev" | "cost" | "ratio";
@@ -28,10 +28,25 @@ const HIGH_TYPES = ["zero", "far", "dwell", "rare", "small", "high"];
 const TYPE_COLOR: Record<string, string> = {
   zero: "#111827", far: "#dc2626", dwell: "#ea580c", rare: "#9333ea", small: "#d97706", high: "#be123c", normal: "#9ca3af", good: "#2563eb",
 };
-const DENS_COLOR = ["#e0f2fe", "#7dd3fc", "#38bdf8", "#0284c7", "#075985"];
-const STAT_COLOR = ["#eef2ff", "#c7d2fe", "#818cf8", "#4f46e5", "#312e81"];
+const DENS_COLOR = ["#a7e3c4", "#5cc8b8", "#2fa4c7", "#2c6fb8", "#253494"];   // [P8-b-2e] 낮은 구간도 보이게
+const STAT_COLOR = ["#c4b5fd", "#a78bfa", "#7c3aed", "#5b21b6", "#2e1065"];
 const RANK_COLOR = ["#b91c1c", "#f97316", "#eab308", "#60a5fa", "#1d4ed8"];
-const RANK_LABEL = ["비용 상위 20%", "20~40%", "40~60%", "60~80%", "하위 20%"];
+const RANK_LABEL = ["선택 지표 상위 20%", "20~40%", "40~60%", "60~80%", "하위 20%"];
+/* [P8-b-2e] 노선 비교 지표 · 비용 구성 */
+const RMETRICS: Array<[RouteMetric, string]> = [["per_stop", "건당 비용"], ["cost", "일 비용"], ["ratio", "물류비율"]];
+const RMETRIC_NAME: Record<RouteMetric, string> = { per_stop: "건당 비용", cost: "일 비용", ratio: "물류비율" };
+const RMETRIC_DESC: Record<RouteMetric, string> = {
+  per_stop: "건당 비용 = 그날 노선 물류비 ÷ 배송 곳 수",
+  cost: "일 비용 = 그날 노선 물류비 전체 (물류비 화면과 같음 · 인건비 비중이 커서 날짜 차이가 작음)",
+  ratio: "물류비율 = 그날 노선 물류비 ÷ 그날 배송 순매출",
+};
+const REASON_SHORT: Record<string, string> = { parts: "구성", stops_low: "건수↓", stops_high: "건수↑", rev_low: "매출↓", km: "거리", density: "분산", rare: "드문 곳" };
+type PartKey = "labor" | "incentive" | "extras" | "car" | "other";
+const PART_KEYS: PartKey[] = ["labor", "incentive", "extras", "car", "other"];
+const PART_COLOR: Record<PartKey, string> = { labor: "#64748b", incentive: "#0ea5e9", extras: "#f97316", car: "#a855f7", other: "#cbd5e1" };
+const DET: CSSProperties = { border: "1px solid #e2e8f0", borderRadius: 6, padding: "4px 8px", margin: "4px 0" };
+const SUM: CSSProperties = { cursor: "pointer", fontWeight: 600, fontSize: 13 };
+const mFmt = (m: RouteMetric, v: number | null | undefined) => (v == null ? "-" : m === "ratio" ? `${v}%` : won(Math.round(v)));
 const GRID_SIZES = ["500", "1000", "3000", "5000"] as const;
 type GridSize = (typeof GRID_SIZES)[number];
 const STATS: Array<[StatKey, string]> = [["meals", "식수"], ["addr", "배송지 수"], ["accounts", "고객사 수"], ["rev", "순매출"], ["cost", "물류비"], ["ratio", "물류비율"]];
@@ -80,7 +95,7 @@ const scale = (v: number | null, br: number[], pal: string[]) => {
   const i = br.findIndex((t) => (v ?? 0) <= t);
   return pal[i < 0 ? br.length : i];
 };
-const excFill = (v: number, max: number): Fill => ({ color: v >= 0 ? "#dc2626" : "#2563eb", opacity: 0.15 + 0.6 * (max ? Math.min(1, Math.abs(v) / max) : 0) });
+const excFill = (v: number, max: number): Fill => ({ color: v >= 0 ? "#dc2626" : "#2563eb", opacity: 0.3 + 0.55 * (max ? Math.min(1, Math.abs(v) / max) : 0) });
 const tagHtml = (title: string, sub: string, strong: boolean) =>
   `<div style="transform:translate(-50%,-50%);white-space:nowrap;text-align:center;font-size:${strong ? 13 : 11}px;line-height:1.25;color:#111827;`
   + `text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff;font-weight:${strong ? 800 : 500};pointer-events:none">${title}<br/><span style="font-size:${strong ? 12 : 10}px">${sub}</span></div>`;
@@ -135,6 +150,56 @@ function PtList({ list, names, onPick }: { list: MapPoint[]; names: Record<strin
         </tr>
       ))}
     </DataTable>
+  );
+}
+
+/* [P8-b-2e] 권역 상세 펼침 목록 — 지도 점 기준 (금액 = 지도 몫 · 고객사 금액 = 배송지 안 고객사 몫 합) */
+function GuLists({ g, list, names, onPick, statAcc }: { g: MapGu; list: MapPoint[]; names: Record<string, string>; onPick: (p: MapPoint) => void; statAcc?: number | null }) {
+  const acc = new Map<number, { key: number; name: string; rev: number; cost: number; n: number; addr: number; pts: MapPoint[] }>();
+  for (const p of list) for (const a of p.accounts) {
+    const x = acc.get(a.key) ?? { key: a.key, name: a.name, rev: 0, cost: 0, n: 0, addr: 0, pts: [] as MapPoint[] };
+    x.rev += a.rev; x.cost += a.cost; x.n += a.n; x.addr += 1; x.pts.push(p);
+    acc.set(a.key, x);
+  }
+  const rows = [...acc.values()].sort((a, b) => b.rev - a.rev);
+  const byType = TYPE_ORDER.map((k) => [k, list.filter((p) => p.type === k)] as [string, MapPoint[]]).filter(([, l]) => l.length > 0);
+  return (
+    <div style={{ marginTop: 6 }}>
+      <details style={DET}>
+        <summary style={SUM}>포함 고객사 목록 ({num(rows.length)}곳)</summary>
+        {statAcc != null && statAcc !== rows.length && <p className="small muted">권역 현황 고객사 수 {num(statAcc)}곳과 다름 — 이 목록은 좌표가 있는 지도 점 기준 (권역 현황은 배송 기록 기준)</p>}
+        <DataTable columns={[{ label: "고객사 (클릭 = 배송지 상세)" }, { label: "배송지", num: true }, { label: "방문", num: true }, { label: "순매출", num: true }, { label: "물류비율", num: true }]}>
+          {rows.map((a) => (
+            <tr key={a.key} style={CLICK} onClick={() => { if (a.pts[0]) onPick(a.pts[0]); }}>
+              <td>{a.name}</td><td className="num">{a.addr}</td><td className="num">{num(a.n)}</td><td className="num">{num(a.rev)}</td>
+              <td className="num">{a.rev > 0 ? `${Math.round((a.cost * 1000) / a.rev) / 10}%` : "-"}</td>
+            </tr>
+          ))}
+        </DataTable>
+      </details>
+      <details style={DET} open>
+        <summary style={SUM}>포함 배송지 목록 ({num(list.length)}곳)</summary>
+        <PtList list={list} names={names} onPick={onPick} />
+      </details>
+      <details style={DET}>
+        <summary style={SUM}>유형별 배송지</summary>
+        {byType.map(([k, l]) => (
+          <div key={k} className="small" style={{ margin: "4px 0" }}>
+            <span style={{ ...DOT, background: typeColor(k) }} /><b>{names[k] ?? k} {l.length}곳</b>{" "}
+            {[...l].sort((a, b) => b.excess - a.excess).slice(0, 30).map((p, i) => (
+              <span key={p.address_id} style={CLICK} onClick={() => onPick(p)}>{i ? " · " : ""}{p.name ?? p.address_id}</span>
+            ))}
+            {l.length > 30 ? " 외" : ""}
+          </div>
+        ))}
+      </details>
+      <details style={DET}>
+        <summary style={SUM}>담당 노선 ({g.mgrs.length}개 · 이 구 방문 점유)</summary>
+        <DataTable columns={[{ label: "노선" }, { label: "방문", num: true }, { label: "점유", num: true }]}>
+          {g.mgrs.map((m) => <tr key={m.key}><td>{m.name}</td><td className="num">{num(m.n)}</td><td className="num">{pctTxt(m.share)}</td></tr>)}
+        </DataTable>
+      </details>
+    </div>
   );
 }
 
@@ -205,6 +270,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
   const [cellSel, setCellSel] = useState<string | null>(null);
   const [routeSel, setRouteSel] = useState<number | null>(null);
   const [daySel, setDaySel] = useState<string | null>(null);
+  const [rmetric, setRmetric] = useState<RouteMetric>("per_stop");   // [P8-b-2e]
   const [rv, setRv] = useState<RouteView | null>(null);
   const [rvLoading, setRvLoading] = useState(false);
   const [rvErr, setRvErr] = useState("");
@@ -322,7 +388,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
 
   const shown = useMemo(() => {
     if (tab === "points") return typeOn.length ? pts.filter((p) => typeOn.includes(p.type)) : pts;
-    if (tab === "gu") return guSel ? pts.filter((p) => (p.gu ?? NO_GU) === guSel) : [];
+    if (tab === "gu" || tab === "stat") return guSel ? pts.filter((p) => (p.gu ?? NO_GU) === guSel) : [];
     if (tab === "grid") return cellSel && origin ? pts.filter((p) => cellKey(p.lat as number, p.lng as number, Number(size), origin) === cellSel) : [];
     return [] as MapPoint[];
   }, [tab, pts, typeOn, guSel, cellSel, origin, size]);
@@ -414,7 +480,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
         const on = guSel === name;
         if (on && g) raise(sh.rings, f.color, () => pickGu(g));
         else for (const r of sh.rings) {
-          const pg = poly(r, { fillColor: f.color, fillOpacity: guSel ? f.opacity * 0.35 : f.opacity, strokeColor: "#ffffff", strokeWeight: 1.5, strokeOpacity: 1, clickable: !!g, zIndex: 1 });
+          const pg = poly(r, { fillColor: f.color, fillOpacity: guSel ? f.opacity * 0.35 : f.opacity, strokeColor: "#475569", strokeWeight: 1.2, strokeOpacity: 0.7, clickable: !!g, zIndex: 1 });
           if (g) nv.maps.Event.addListener(pg, "click", hit(() => pickGu(g)));
         }
         if (!guSel || on) tag(sh.center[0], sh.center[1], tagHtml(name, g ? (tab === "stat" ? statTxt(stat, statOf(g, stat)) : guValue(g)) : "배송 없음", on), on ? 30 : 20);
@@ -427,7 +493,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
         const on = cellSel === c.key;
         if (on) out.push(new nv.maps.Rectangle({ map, bounds: new nv.maps.LatLngBounds(LL(s - SH, w + SH * 1.2), LL(n - SH, e + SH * 1.2)), fillColor: "#0f172a", fillOpacity: 0.32, strokeOpacity: 0, clickable: false, zIndex: 5 }));
         const rect = new nv.maps.Rectangle({ map, bounds: new nv.maps.LatLngBounds(LL(s, w), LL(n, e)), fillColor: f.color,
-          fillOpacity: on ? 0.92 : cellSel ? f.opacity * 0.4 : f.opacity, strokeColor: "#ffffff", strokeWeight: on ? 3 : 1, strokeOpacity: 0.95, clickable: true, zIndex: on ? 6 : 3 });
+          fillOpacity: on ? 0.92 : cellSel ? f.opacity * 0.4 : f.opacity, strokeColor: on ? "#ffffff" : "#475569", strokeWeight: on ? 3 : 1, strokeOpacity: on ? 1 : 0.55, clickable: true, zIndex: on ? 6 : 3 });
         nv.maps.Event.addListener(rect, "click", hit(() => pickCell(c)));
         out.push(rect);
       }
@@ -460,11 +526,12 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
             out.push(new nv.maps.Marker({ map, position: LL(s.lat, s.lng), clickable: false, icon: { content: html, anchor: new nv.maps.Point(0, 0) }, zIndex: s.rare ? 30 : 20 }));
           });
         } else {
-          [...rv.days].sort((a, b) => b.rank - a.rank).forEach((d) => {
+          rv.days.filter((d) => d.by[rmetric]?.rank != null).sort((a, b) => (b.by[rmetric].rank ?? 0) - (a.by[rmetric].rank ?? 0)).forEach((d) => {
+            const rk = d.by[rmetric];
             const path: LL2[] = o ? [[o.lat, o.lng], ...d.line] : [...d.line];
             if (path.length < 2) return;
-            const top = d.rank <= 3;
-            const pl = line(path, { strokeColor: RANK_COLOR[d.band] ?? "#9ca3af", strokeWeight: top ? 5 : 2, strokeOpacity: top ? 0.9 : 0.35, clickable: true, zIndex: top ? 10 : 7 - d.band });
+            const top = (rk.rank ?? 99) <= 3;
+            const pl = line(path, { strokeColor: RANK_COLOR[rk.band ?? 4] ?? "#9ca3af", strokeWeight: top ? 6 : rk.high ? 4 : 3, strokeOpacity: top ? 0.95 : 0.6, clickable: true, zIndex: top ? 10 : 7 - (rk.band ?? 4) });
             nv.maps.Event.addListener(pl, "click", hit(() => setDaySel(d.date)));
           });
         }
@@ -484,7 +551,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
       out.push(mk);
     }
     overlaysRef.current = out;
-  }, [ready, tab, stat, statBr, gst, guShapes, guBy, guMetric, guBr, guMax, guSel, cells, gridMetric, cellBr, cellMax, cellSel, origin, routes, routeSel, rv, hot, shown, colorBy, maxRev, pt]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, tab, stat, statBr, gst, guShapes, guBy, guMetric, guBr, guMax, guSel, cells, gridMetric, cellBr, cellMax, cellSel, origin, routes, routeSel, rv, rmetric, hot, shown, colorBy, maxRev, pt]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {   // 조회 조건이 바뀔 때만 화면 맞춤
     if (!ready || pts.length === 0) return;
@@ -513,7 +580,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
   const scaleLegend = (br: number[], pal: string[], fmt: (v: number) => string, note: string) => (
     <>
       {pal.slice(0, br.length + 1).map((c, i) => (
-        <span key={c} style={{ marginRight: 10 }}><span style={{ ...DOT, background: c, borderRadius: 2 }} />
+        <span key={c} style={{ marginRight: 10 }}><span style={{ ...DOT, background: c, borderRadius: 2, border: "1px solid #475569", boxSizing: "border-box" }} />
           {i === 0 ? `${fmt(br[0] ?? 0)} 이하` : i === br.length ? `${fmt(br[i - 1])} 초과` : `${fmt(br[i - 1])}~${fmt(br[i])}`}</span>
       ))}
       <span className="muted">{note}</span>
@@ -563,6 +630,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
                 })}
               </DataTable>
               <p className="small muted">고객사 수는 구별로 셈 — 여러 구에 배송지가 있는 고객사는 각 구에 포함</p>
+              <GuLists g={g} list={shown} names={typeName} onPick={pickPt} statAcc={gst[g.gu]?.accounts ?? null} />
             </div>
           )}
           <div className="calc-step">구별 {STATS.find(([k]) => k === stat)?.[1]} (클릭 = 선택 · 다시 클릭 = 해제)</div>
@@ -601,9 +669,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
           <Kv items={[["순매출", won(g.rev)], ["물류비 (지도 몫)", won(g.cost)], ["물류비율 · 평균 대비", `${pctTxt(g.ratio)} · ${mulTxt(g.mul)} (평균 ${pctTxt(s?.avg_ratio)})`],
             ["초과 비용", signedWon(g.excess)], ["밀집도", `하루 ${g.per_day ?? "-"}건`], ["건당 이동", kmTxt(g.km_per)]]} />
           <TypeBar types={g.types} names={typeName} />
-          <div className="calc-step">담당 노선 (이 구 방문 점유)</div>
-          <p className="small">{g.mgrs.map((m) => `${m.name} ${pctTxt(m.share)}`).join(" · ")}</p>
-          <PtList list={shown} names={typeName} onPick={pickPt} />
+          <GuLists g={g} list={shown} names={typeName} onPick={pickPt} statAcc={gst[g.gu]?.accounts ?? null} />
         </>
       );
     }
@@ -655,56 +721,100 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
         <p><b>{rv?.name ?? selRoute?.name ?? `노선 ${routeSel}`}</b> <span className="muted small">{rv ? `${rv.from} ~ ${rv.to} · 운행 ${rv.base.n}일` : ""}</span></p>
         {rvErr && <ErrorBox message={rvErr} />}
         {rvLoading && <Spinner label="노선 계산 중…" />}
-        {rv && !daySel && (
-          <>
-            <p className="small muted">일 비용 = 그날 노선 물류비 전체 (물류비 화면과 같음 · 식사 구분 없음) · 기준 = 이 노선 운행일 중앙값: 일 비용 {wonN(rv.base.cost)} · 배송 {rv.base.stops ?? "-"}곳 · 이동 {kmTxt(rv.base.km)} · 건당 {kmTxt(rv.base.km_per)}</p>
-            <div className="calc-step">요일별 평균 일 비용</div>
-            {rv.wd.map((w) => {
-              const mx = Math.max(1, ...rv.wd.map((x) => x.avg));
-              return (
-                <div key={w.wd} style={{ display: "grid", gridTemplateColumns: "26px 1fr 100px", gap: 6, alignItems: "center", fontSize: 12 }}>
-                  <span>{w.label}</span>
-                  <div style={{ height: 10, background: "#fee2e2", borderRadius: 4 }}><div style={{ width: `${(w.avg * 100) / mx}%`, height: 10, borderRadius: 4, background: rv.base.cost && w.avg > rv.base.cost * 1.15 ? "#b91c1c" : "#f87171" }} /></div>
-                  <span className="num">{won(w.avg)} ({w.n}일)</span>
-                </div>
-              );
-            })}
-            <div className="calc-step">일자 비용 순위 (클릭 = 그날 실제 경로·이유)</div>
-            <DataTable columns={[{ label: "순위" }, { label: "날짜" }, { label: "일 비용", num: true }, { label: "배송", num: true }, { label: "건당", num: true }, { label: "이유" }]}>
-              {[...rv.days].sort((a, b) => a.rank - b.rank).map((d) => (
-                <tr key={d.date} style={CLICK} onClick={() => setDaySel(d.date)}>
-                  <td><span style={{ ...DOT, background: RANK_COLOR[d.band] }} />{d.rank}</td>
-                  <td>{d.date.slice(5)} ({WDS[d.wd]})</td>
-                  <td className="num">{num(d.cost)}</td><td className="num">{d.stops}</td><td className="num">{kmTxt(d.km_per)}</td>
-                  <td className="small">{d.reasons.length ? d.reasons.map((r) => ({ cost: "비용", stops_low: "건수↓", stops_high: "건수↑", km: "거리", density: "분산", extras: "부가", rare: "추가지", weekday: "요일" } as Record<string, string>)[r.key] ?? r.key).join("·") : "-"}</td>
-                </tr>
-              ))}
-            </DataTable>
-          </>
-        )}
-        {rv && day && (
-          <>
-            <p><b>{day.date} ({WDS[day.wd]})</b> <span className="small">비용 순위 {day.rank}/{rv.base.n}</span></p>
-            <div style={BOX} className="small">
-              <b>비싼 이유 (이 노선 중앙값 대비)</b>
-              {day.reasons.length ? <ul style={{ margin: "4px 0 0 16px", padding: 0 }}>{day.reasons.map((r) => <li key={r.key}>{r.text}</li>)}</ul> : <div className="muted">중앙값 대비 두드러진 요인 없음</div>}
-            </div>
-            <DataTable columns={[{ label: "항목" }, { label: "이날", num: true }, { label: "중앙값", num: true }]}>
-              {([["일 비용", wonN(day.cost), wonN(rv.base.cost)], ["배송 곳", `${day.stops}`, `${rv.base.stops ?? "-"}`], ["이동 거리", kmTxt(day.km), kmTxt(rv.base.km)],
-                ["건당 이동", kmTxt(day.km_per), kmTxt(rv.base.km_per)], ["건당 비용", wonN(day.per_stop), wonN(rv.base.per_stop)], ["부가 비용", wonN(day.extras), wonN(rv.base.extras)],
-                ["순매출", wonN(day.rev), wonN(rv.base.rev)]] as Array<[string, string, string]>).map(([k, a, b]) => <tr key={k}><td>{k}</td><td className="num">{a}</td><td className="num">{b}</td></tr>)}
-            </DataTable>
-            {rv.detail && (
-              <DataTable columns={[{ label: "순서" }, { label: "배송지 (주황 = 평소 안 가는 곳)" }, { label: "순매출", num: true }]}>
-                {rv.detail.stops.map((x) => (
-                  <tr key={x.stop_key} style={CLICK} onClick={() => go(x.lat, x.lng, 16)}>
-                    <td>{x.order ?? "-"}</td><td>{x.rare && <Chip tone="caution">추가</Chip>} {x.name ?? x.address_id} <span className="small muted">{x.meal === "dinner" ? "석식" : ""}</span></td><td className="num">{num(x.rev)}</td>
-                  </tr>
-                ))}
+        {rv && !daySel && (() => {
+          const nm = RMETRIC_NAME[rmetric];
+          const ranked = rv.days.filter((d) => d.by[rmetric]?.rank != null).sort((a, b) => (a.by[rmetric].rank ?? 0) - (b.by[rmetric].rank ?? 0));
+          const highN = ranked.filter((d) => d.by[rmetric].high).length;
+          const ms = Object.keys(rv.months).sort();
+          const wv = (w: RouteView["wd"][number]) => (rmetric === "cost" ? w.avg : rmetric === "per_stop" ? w.per_stop : w.ratio);
+          const wmax = Math.max(1e-9, ...rv.wd.map((w) => wv(w) ?? 0));
+          const bm = rmetric === "cost" ? rv.base.cost : rmetric === "per_stop" ? rv.base.per_stop : rv.base.ratio;
+          return (
+            <>
+              <div style={{ margin: "4px 0" }}>{seg(rmetric, setRmetric, RMETRICS)}</div>
+              <p className="small muted">{RMETRIC_DESC[rmetric]} · 비교 기준 = <b>같은 달</b> 이 노선 배송일 (인건비가 월 일할이라 달마다 일 비용 수준이 다름) · 높음 = 같은 달 상위 20%이면서 중앙값의 {rv.min_gap}배 초과</p>
+              {rv.flat[rmetric] && <p className="small" style={DASHED}>{nm} 날짜별 차이가 작은 노선입니다 (상위 10% = 중앙값의 {rv.spread[rmetric] ?? "-"}배) — 특별히 비싼 날이 거의 없다는 뜻</p>}
+              {rv.no_delivery.n > 0 && <p className="small" style={DASHED}>배송 없는 근무일 {rv.no_delivery.n}일 · 비용 {won(rv.no_delivery.cost)} — 순위 제외 (비용 기록은 있으나 이 노선 배송 기록 없음) · {rv.no_delivery.dates.map((x) => x.slice(5)).join(", ")}</p>}
+              {rv.no_cost.n > 0 && <p className="small" style={DASHED}>비용 0원 배송일 {rv.no_cost.n}일 — 순위 제외 (그날 비용이 다른 노선 번호에 기록됐을 수 있음) · {rv.no_cost.dates.map((x) => x.slice(5)).join(", ")}</p>}
+              <div className="calc-step">월별 기준 (배송일 중앙값)</div>
+              <DataTable columns={[{ label: "월" }, { label: "배송일/전체", num: true }, { label: "일 비용", num: true }, { label: "인건비", num: true }, { label: "배송", num: true }, { label: "건당", num: true }, { label: "물류비율", num: true }]}>
+                {ms.map((mo) => { const b = rv.months[mo]; return (
+                  <tr key={mo}><td>{mo}</td><td className="num">{b.n_work}/{b.n}</td><td className="num">{wonN(b.cost)}</td><td className="num">{wonN(b.parts.labor)}</td>
+                    <td className="num">{b.stops ?? "-"}</td><td className="num">{wonN(b.per_stop)}</td><td className="num">{pctTxt(b.ratio)}</td></tr>
+                ); })}
               </DataTable>
-            )}
-          </>
-        )}
+              <div className="calc-step">요일별 평균 {nm} (진한 빨강 = 노선 중앙값의 {rv.min_gap}배 초과)</div>
+              {rv.wd.map((w) => { const v = wv(w); return (
+                <div key={w.wd} style={{ display: "grid", gridTemplateColumns: "26px 1fr 120px", gap: 6, alignItems: "center", fontSize: 12 }}>
+                  <span>{w.label}</span>
+                  <div style={{ height: 10, background: "#fee2e2", borderRadius: 4 }}><div style={{ width: `${((v ?? 0) * 100) / wmax}%`, height: 10, borderRadius: 4, background: bm && v != null && v > bm * rv.min_gap ? "#b91c1c" : "#f87171" }} /></div>
+                  <span className="num">{mFmt(rmetric, v)} ({w.n}일)</span>
+                </div>
+              ); })}
+              <div className="calc-step">{nm} 순위 · 높음 {highN}일 (클릭 = 그날 실제 경로·이유)</div>
+              <DataTable columns={[{ label: "순위" }, { label: "날짜" }, { label: nm, num: true }, { label: "일 비용", num: true }, { label: "배송", num: true }, { label: "이유 (높음만)" }]}>
+                {ranked.map((d) => { const r = d.by[rmetric]; return (
+                  <tr key={d.date} style={{ ...CLICK, fontWeight: r.high ? 700 : undefined }} onClick={() => setDaySel(d.date)}>
+                    <td><span style={{ ...DOT, background: RANK_COLOR[r.band ?? 4] }} />{r.rank}</td>
+                    <td>{d.date.slice(5)} ({WDS[d.wd]}){r.high && <> <Chip tone="caution">높음</Chip></>}</td>
+                    <td className="num">{mFmt(rmetric, r.value)}</td><td className="num">{num(d.cost)}</td><td className="num">{d.stops}</td>
+                    <td className="small">{r.reasons.filter((x) => x.key !== rmetric).map((x) => REASON_SHORT[x.key] ?? x.key).join("·")}</td>
+                  </tr>
+                ); })}
+              </DataTable>
+            </>
+          );
+        })()}
+        {rv && day && (() => {
+          const r = day.by[rmetric];
+          const mb: RouteView["base"] | undefined = rv.months[day.month];
+          const rankedN = rv.days.filter((d) => d.by[rmetric]?.rank != null).length;
+          const pmax = Math.max(1, day.cost, PART_KEYS.reduce((a, k) => a + Math.max(0, mb?.parts[k] ?? 0), 0));
+          const bars: Array<[string, (k: PartKey) => number]> = [["이날", (k: PartKey) => day.parts[k]], ["중앙값", (k: PartKey) => mb?.parts[k] ?? 0]];
+          const cmp: Array<[string, number | null, number | null | undefined]> = [["일 비용", day.cost, mb?.cost], ["배송 곳", day.stops, mb?.stops], ["건당 비용", day.per_stop, mb?.per_stop], ["순매출", day.rev, mb?.rev]];
+          return (
+            <>
+              <p><b>{day.date} ({WDS[day.wd]})</b> <span className="small">{RMETRIC_NAME[rmetric]} 순위 {r.rank ?? "-"}/{rankedN}</span>{r.high && <> <Chip tone="caution">높음</Chip></>}</p>
+              <div style={BOX} className="small">
+                <b>이유 (같은 달 {day.month} 중앙값 대비)</b>
+                {day.skip === "no_delivery" ? <div>배송 기록 없는 근무일 — 비용 {won(day.cost)}은 근무·대기 등으로 발생</div>
+                  : day.skip === "no_cost" ? <div>비용 0원 배송일 — 비용 기록이 다른 노선 번호에 있을 수 있음</div>
+                  : r.high ? <ul style={{ margin: "4px 0 0 16px", padding: 0 }}>{r.reasons.map((x) => <li key={x.key}>{x.text}</li>)}</ul>
+                  : <div className="muted">같은 달 평소 수준 — 상위 20% 경계 {mFmt(rmetric, mb?.p80?.[rmetric] ?? null)} 이하이거나 중앙값과 차이가 작음</div>}
+              </div>
+              <div className="calc-step">비용 구성 — 이날 vs 같은 달 중앙값 (항목별 중앙값)</div>
+              {bars.map(([lab, f]) => (
+                <div key={lab} style={{ display: "grid", gridTemplateColumns: "46px 1fr", gap: 6, alignItems: "center", fontSize: 12, margin: "2px 0" }}>
+                  <span>{lab}</span>
+                  <div style={{ display: "flex", height: 12, borderRadius: 3, overflow: "hidden", background: "#f1f5f9" }}>
+                    {PART_KEYS.map((k) => { const v = Math.max(0, f(k)); return v ? <div key={k} title={`${rv.part_labels[k] ?? k} ${num(Math.round(v))}원`} style={{ width: `${(v * 100) / pmax}%`, background: PART_COLOR[k] }} /> : null; })}
+                  </div>
+                </div>
+              ))}
+              <DataTable columns={[{ label: "항목" }, { label: "이날", num: true }, { label: "같은 달 중앙", num: true }, { label: "차이", num: true }]}>
+                {PART_KEYS.map((k) => { const a = day.parts[k], b = Math.round(mb?.parts[k] ?? 0); return (
+                  <tr key={k}><td><span style={{ ...DOT, background: PART_COLOR[k], borderRadius: 2 }} />{rv.part_labels[k] ?? k}</td><td className="num">{num(a)}</td><td className="num">{num(b)}</td><td className="num">{a - b > 0 ? `+${num(a - b)}` : num(a - b)}</td></tr>
+                ); })}
+                {cmp.map(([k, a, b]) => (
+                  <tr key={k}><td>{k}</td><td className="num">{a == null ? "-" : num(Math.round(a))}</td><td className="num">{b == null ? "-" : num(Math.round(b))}</td>
+                    <td className="num">{a != null && b != null ? `${a - b > 0 ? "+" : ""}${num(Math.round(a - b))}` : "-"}</td></tr>
+                ))}
+                <tr><td>이동 · 건당</td><td className="num">{kmTxt(day.km)} · {kmTxt(day.km_per)}</td><td className="num">{kmTxt(mb?.km)} · {kmTxt(mb?.km_per)}</td><td /></tr>
+              </DataTable>
+              {rv.detail && (
+                <DataTable columns={[{ label: "순서" }, { label: `배송지 (주황 = 드문 곳: 기간 ${rv.rare_max}일 이하)` }, { label: "순매출", num: true }]}>
+                  {rv.detail.stops.map((x) => (
+                    <tr key={x.stop_key} style={CLICK} onClick={() => go(x.lat, x.lng, 16)}>
+                      <td>{x.order ?? "-"}</td>
+                      <td>{x.rare && <Chip tone="caution">{x.visits ? `드문 곳 · 기간 ${x.visits}일` : "드문 곳"}</Chip>} {x.name ?? x.address_id} <span className="small muted">{x.meal === "dinner" ? "석식" : ""}</span></td>
+                      <td className="num">{num(x.rev)}</td>
+                    </tr>
+                  ))}
+                </DataTable>
+              )}
+            </>
+          );
+        })()}
       </>
     );
   };

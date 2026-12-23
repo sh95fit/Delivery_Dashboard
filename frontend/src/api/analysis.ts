@@ -190,20 +190,30 @@ export const getMap = (from: string, to: string, meal: Meal, est: boolean) =>
 
 /* [P8-b-2d] 노선 일자별 경로·비용 순위 (backend analysis_route) */
 export interface RouteReason { key: string; text: string }
+/* [P8-b-2e] 지표별 순위 · 같은 달 비교 · 비용 구성 */
+export type RouteMetric = "per_stop" | "cost" | "ratio";
+export interface RouteRank { rank: number | null; band: number | null; value: number | null; high: boolean; reasons: RouteReason[] }
+export type RouteParts = Record<"labor" | "incentive" | "extras" | "car" | "other", number>;
 export interface RouteDay {
-  date: string; wd: number; cost: number; extras: number; stops: number; addr: number; rev: number; ratio: number | null;
-  km: number | null; km_per: number | null; per_stop: number | null; rank: number; band: number;
-  rare: Array<{ address_id: number; name: string | null }>; reasons: RouteReason[]; line: Array<[number, number]>;
+  date: string; wd: number; month: string; cost: number; extras: number; stops: number; addr: number; rev: number; ratio: number | null;
+  km: number | null; km_per: number | null; per_stop: number | null; rank: number | null; band: number | null; high: boolean;
+  no_delivery: boolean; skip: "no_delivery" | "no_cost" | null; parts: RouteParts; by: Record<RouteMetric, RouteRank>;
+  rare: Array<{ address_id: number; name: string | null; visits: number; km: number | null }>; reasons: RouteReason[]; line: Array<[number, number]>;
 }
 export interface RouteStop {
   order: number | null; stop_key: string; address_id: number | null; name: string | null;
-  lat: number | null; lng: number | null; meal: string | null; rev: number; rare: boolean;
+  lat: number | null; lng: number | null; meal: string | null; rev: number; rare: boolean; visits?: number | null;
+}
+export interface RouteBase {
+  n: number; n_work: number; cost: number | null; stops: number | null; km: number | null; km_per: number | null; extras: number | null;
+  rev: number | null; per_stop: number | null; ratio: number | null; parts: Record<string, number | null>; p80?: Record<string, number | null>;
 }
 export interface RouteView {
   manager: number; name: string | null; from: string; to: string; origin: { lat: number; lng: number } | null;
-  days: RouteDay[];
-  base: { n: number; cost: number | null; stops: number | null; km: number | null; km_per: number | null; extras: number | null; rev: number | null; per_stop: number | null };
-  wd: Array<{ wd: number; label: string; n: number; avg: number }>;
+  days: RouteDay[]; base: RouteBase; months: Record<string, RouteBase>;
+  wd: Array<{ wd: number; label: string; n: number; avg: number; per_stop: number | null; ratio: number | null }>;
+  spread: Record<RouteMetric, number | null>; flat: Record<RouteMetric, boolean>; min_gap: number; rare_max: number;
+  no_delivery: { n: number; cost: number; dates: string[] }; no_cost: { n: number; dates: string[] }; part_labels: Record<string, string>;
   detail: { date: string; path: Array<[number, number]>; stops: RouteStop[] } | null;
 }
 export const getRoute = (from: string, to: string, manager: number, day?: string) =>

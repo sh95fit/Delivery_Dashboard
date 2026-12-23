@@ -1,4 +1,4 @@
-"""[P8-b-2d] 노선 일자별 경로·비용 순위 조회 — SELECT만 (저장·합계 불변). 계산 = analysis_route_calc.
+"""[P8-b-2d · P8-b-2e] 노선 일자별 경로·비용 순위 조회 — SELECT만 (저장·합계 불변). 계산 = analysis_route_calc.
 범위 = 분석 시작일 ~ 비용 배분 저장 마지막 날 (그리드 뷰와 같음). day = 그날 실제 도로 경로 (route_legs.path)."""
 from __future__ import annotations
 
@@ -13,11 +13,11 @@ from app.services.manager_service import today
 
 logger = logging.getLogger(__name__)
 
-SQL_COST = """SELECT work_date, manager_name, cost_total, extras FROM fact_cost_day
+SQL_COST = """SELECT work_date, manager_name, cost_total, extras, labor, labor_est, ot_expected, incentive, vehicle, fuel, fuel_est FROM fact_cost_day
 WHERE manager_key = :m AND work_date BETWEEN :a AND :b"""
 SQL_STOPS = """SELECT work_date, stop_key, address_id, address_name, net_revenue, cancelled FROM fact_stop_day
 WHERE manager_id = :m AND work_date BETWEEN :a AND :b AND NOT is_internal"""
-SQL_LEGS = """SELECT route_date, seq, to_lat, to_lng, distance_m, status FROM route_legs
+SQL_LEGS = """SELECT route_date, seq, to_lat, to_lng, distance_m, status, to_stop_ids FROM route_legs
 WHERE manager_id = :m AND route_date BETWEEN :a AND :b ORDER BY route_date, seq"""
 SQL_PATH = """SELECT seq, path, to_stop_ids, to_lat, to_lng, status FROM route_legs
 WHERE manager_id = :m AND route_date = :d ORDER BY seq"""
@@ -77,7 +77,7 @@ def route_view(frm: date, to: date, manager: int, day: date | None = None) -> di
             path.extend(seg)
             for k in lg.get("to_stop_ids") or []:
                 order.setdefault(str(k), i + 1)
-        rare = {r["address_id"] for r in dd["rare"]}
+        rare = {r["address_id"]: r.get("visits") for r in dd["rare"]}
         stops = []
         for s in dash_db.rows(SQL_DSTOPS, q):
             stops.append({"order": order.get(str(s["stop_key"])), "stop_key": str(s["stop_key"]),
@@ -85,7 +85,7 @@ def route_view(frm: date, to: date, manager: int, day: date | None = None) -> di
                           "lat": float(s["lat"]) if s.get("lat") is not None else None,
                           "lng": float(s["lng"]) if s.get("lng") is not None else None,
                           "meal": s.get("meal"), "rev": int(s.get("net_revenue") or 0),
-                          "rare": s.get("address_id") in rare})
+                          "rare": s.get("address_id") in rare, "visits": rare.get(s.get("address_id"))})
         stops.sort(key=lambda s: (s["order"] is None, s["order"] or 0))
         detail = {"date": ds, "path": path, "stops": stops}
     return {"manager": int(manager), "name": name, "from": a.isoformat(), "to": b.isoformat(),
