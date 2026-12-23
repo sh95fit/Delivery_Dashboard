@@ -1,3 +1,4 @@
+import PeriodPicker, { periodOf as ppOf, type Period as PPeriod } from "@/components/ui/PeriodPicker";   // [P8-b-2a]
 import { Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import PageLayout from "@/layouts/PageLayout";
 import Panel from "@/components/ui/Panel";
@@ -11,7 +12,7 @@ import { useCan } from "@/layouts/perm";
 import * as api from "@/api/analysis";
 import type { AnalysisCards, BasisMonth, BasisView, DayPoint, EstView, ExplainData, Meal, Overview, RankRow, Special, SpecialCell } from "@/api/analysis";
 import { daysIncl, errText } from "@/lib/form";
-import { monthRange, num, todayKst, won } from "@/lib/format";
+import { num, todayKst, won } from "@/lib/format";
 import AccountDetail from "./AccountDetail";
 import PlaceTree from "./PlaceTree";
 import TrendPanel from "./TrendChart";
@@ -20,7 +21,6 @@ import AnalysisExplain, { PeriodNotice } from "./AnalysisExplain";   // [P8-a-20
 import AnalysisMap from "./AnalysisMap";   // [P8-b-2]
 
 /* [P8-a-2 · P8-a-4] 매출·비용 분석 — /analysis/overview·breakdown. 용어 = terms.tsx */
-type Mode = "month" | "range";
 type Dir = "desc" | "asc";
 type Basis = "all" | "normal" | "direct";   // [P8-a-5] 전체=총 단가 · 예외 제외=정상 단가 · 직접비만=배송 단가
 type Row = Pick<RankRow, "net_revenue" | "stops" | "direct" | "ops" | "exc" | "dist_km" | "drive_min" | "fuel" | "charge" | "unit_n" | "raw_stops" | "merged" | "shared" | "meals" | "est" | "dadd">;
@@ -29,6 +29,7 @@ type SortKey = "net_revenue" | "cost" | "cost_rate" | "contribution" | "stops" |
 const MAX_DAYS = 366;
 const TOP_N = 30;
 const FIRST_MONTH = "2026-09";
+const ANALYSIS_START = `${FIRST_MONTH}-01`;   // [P8-b-2a] 비용 신뢰 시작일
 const COST_LAG_DAYS = 2;
 const WD = ["월", "화", "수", "목", "금", "토", "일"];
 const MEALS: Array<[Meal, string]> = [["all", "전체"], ["lunch", "중식"], ["dinner", "석식"]];
@@ -655,23 +656,21 @@ function Body({ d, meal, withEst }: { d: Data; meal: Meal; withEst: boolean }) {
 export default function AnalysisPage() {
   const canView = useCan("analysis", "R");
   const last = addDays(todayKst(), -COST_LAG_DAYS);
-  const lastMonth = last.slice(0, 7);
-  const [mode, setMode] = useState<Mode>("month");
-  const [month, setMonth] = useState(lastMonth);
+  const [period, setPeriod] = useState<PPeriod>(() => ppOf("month", last));   // [P8-b-2a] 일·주·월·연·기간 (매출 관리와 같은 선택기)
   const [meal, setMeal] = useState<Meal>("all");
-  const [from, setFrom] = useState(monthRange(lastMonth)[0]);
-  const [to, setTo] = useState(last);
-  const [range, setRange] = useState<[string, string]>(() => [monthRange(lastMonth)[0], last]);
-  const [tick, setTick] = useState(0);
+  const [view, setView] = useState<"grid" | "map">("grid");   // [P8-b-2a] 그리드 뷰 ↔ 지도 뷰 (맨 오른쪽)
   const [data, setData] = useState<Data | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [page, setPage] = useState<"sum" | "explain" | "map">("sum");   // [P8-a-20b] · [P8-b-2] 지도
+  const [page, setPage] = useState<"sum" | "explain">("sum");   // [P8-a-20b] 그리드 뷰 안 하위 탭
   const [withEst, setWithEst] = useState(false);   // [P8-a-22]
-  const [qf, qt] = mode === "month" ? monthRange(month) : range;
+  // [P8-b-2a] 분석 가능 범위로 자름: 비용 신뢰 시작일 ~ 비용 배분 저장된 마지막 날(오늘 − COST_LAG_DAYS)
+  const qf = period.from < ANALYSIS_START ? ANALYSIS_START : period.from;
+  const qt = period.to > last ? last : period.to;
+  const empty = qf > qt;
 
   useEffect(() => {
-    if (!canView) return;
+    if (!canView || empty) return;
     let alive = true;
     setLoading(true);
     setError("");
@@ -687,28 +686,20 @@ export default function AnalysisPage() {
       }
     })();
     return () => { alive = false; };
-  }, [qf, qt, meal, tick, canView]);
+  }, [qf, qt, meal, empty, canView]);
 
-  function applyRange() {
-    if (!from || !to || to < from) return setError("종료일이 시작일보다 빠릅니다");
-    if (daysIncl(from, to) > MAX_DAYS) return setError(`조회 기간은 ${MAX_DAYS}일 이내로 지정하세요`);
-    setRange([from, to]);
-    setTick((n) => n + 1);
-  }
-  const segBtn = (m: Mode, label: string) => (
-    <button type="button" className={mode === m ? "on" : undefined} onClick={() => setMode(m)}>{label}</button>
-  );
 
   return (
     <PageLayout
       title="매출·비용 분석"
       right={canView && (
         <div className="row-gap">
-          <div className="seg">
-            <button type="button" className={page === "sum" ? "on" : undefined} onClick={() => setPage("sum")}>요약</button>
-            <button type="button" className={page === "explain" ? "on" : undefined} onClick={() => setPage("explain")}>산출 상세</button>
-            <button type="button" className={page === "map" ? "on" : undefined} onClick={() => setPage("map")}>지도</button>
-          </div>
+          {view === "grid" && (
+            <div className="seg" role="group" aria-label="화면">
+              <button type="button" className={page === "sum" ? "on" : undefined} onClick={() => setPage("sum")}>요약</button>
+              <button type="button" className={page === "explain" ? "on" : undefined} onClick={() => setPage("explain")}>산출 상세</button>
+            </div>
+          )}
           <div className="seg">
             {MEALS.map(([m, l]) => <button key={m} type="button" className={meal === m ? "on" : undefined} onClick={() => setMeal(m)}>{l}</button>)}
           </div>
@@ -716,18 +707,12 @@ export default function AnalysisPage() {
             <button type="button" className={!withEst ? "on" : undefined} onClick={() => setWithEst(false)}>기록 기준</button>
             <button type="button" className={withEst ? "on" : undefined} disabled={meal !== "all"} onClick={() => setWithEst(true)}>추정·예상 포함</button>
           </div>
-          <div className="seg">{segBtn("month", "월")}{segBtn("range", "기간")}</div>
-          {mode === "month" ? (
-            <input type="month" className="input input-sm" value={month} min={FIRST_MONTH} max={lastMonth}
-              onChange={(e) => e.target.value && setMonth(e.target.value)} />
-          ) : (
-            <>
-              <input type="date" className="input input-sm" value={from} onChange={(e) => setFrom(e.target.value)} />
-              <span className="muted">~</span>
-              <input type="date" className="input input-sm" value={to} max={last} onChange={(e) => setTo(e.target.value)} />
-              <Button size="sm" onClick={applyRange}>조회</Button>
-            </>
-          )}
+          <PeriodPicker value={period} onChange={setPeriod} maxDays={MAX_DAYS} />
+          {/* [P8-b-2a] 보기 전환 = 맨 오른쪽 */}
+          <div className="seg seg-r" role="group" aria-label="보기">
+            <button type="button" className={view === "grid" ? "on" : undefined} onClick={() => setView("grid")}>그리드 뷰</button>
+            <button type="button" className={view === "map" ? "on" : undefined} onClick={() => setView("map")}>지도 뷰</button>
+          </div>
         </div>
       )}
     >
@@ -737,9 +722,11 @@ export default function AnalysisPage() {
         <>
           {error && <div className="mt"><ErrorBox message={error} /></div>}
           {loading && <Spinner label="분석 계산 중…" />}
-          {!loading && data && <PeriodNotice ex={data.ex} from={qf} to={qt} />}
-          {!loading && data && page === "map" && <AnalysisMap from={qf} to={qt} meal={meal} est={withEst && meal === "all"} bs={data.ov.basis ?? null} />}
-          {!loading && data && page !== "map" && (page === "sum" ? <Body d={data} meal={meal} withEst={withEst} />
+          {empty && <Panel><p className="muted">선택한 기간({period.from} ~ {period.to})은 분석 범위 밖입니다. 분석은 {ANALYSIS_START} ~ {last}(비용 배분 저장 = 오늘 − {COST_LAG_DAYS}일)까지 볼 수 있습니다.</p></Panel>}
+          {!empty && (qf !== period.from || qt !== period.to) && <p className="small muted mt">분석 범위로 자름: {qf} ~ {qt} (선택 {period.from} ~ {period.to})</p>}
+          {!loading && data && !empty && <PeriodNotice ex={data.ex} from={qf} to={qt} />}
+          {!loading && data && !empty && view === "map" && <AnalysisMap from={qf} to={qt} meal={meal} est={withEst && meal === "all"} bs={data.ov.basis ?? null} />}
+          {!loading && data && !empty && view === "grid" && (page === "sum" ? <Body d={data} meal={meal} withEst={withEst} />
             : data.ex ? <AnalysisExplain ex={data.ex} /> : <ErrorBox message="산출 상세를 불러오지 못했습니다. 다시 조회해 주세요." />)}
         </>
       )}

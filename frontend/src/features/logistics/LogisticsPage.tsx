@@ -1,3 +1,4 @@
+import PeriodPicker, { periodOf as ppOf, type Period as PPeriod } from "@/components/ui/PeriodPicker";   // [P8-b-2a]
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import PageLayout from "@/layouts/PageLayout";
@@ -13,11 +14,10 @@ import * as api from "@/api/logistics";
 import type { CostKey, CostRow, CostView } from "@/api/logistics";
 import CostMixPanel from "./CostMix";   // [P8-a-18] 물류비 구성 추이·비중
 import CostExplainView from "./CostExplain";   // [P8-0b-10] 산출 상세
-import { daysIncl, errText } from "@/lib/form";
+import { errText } from "@/lib/form";
 import { monthRange, num, todayKst, won } from "@/lib/format";
 
 /* S3-P2a 물류비 — 매출(부가세 제외) 대비 인건비·인센티브·차량비·유류비. 지급 금액 아님 */
-type Mode = "month" | "range";
 const WD = ["일", "월", "화", "수", "목", "금", "토"];
 const MAX_DAYS = 366;
 
@@ -277,12 +277,7 @@ function Body({ pair, mode, showDays, onShowDays }: { pair: Pair; mode: EstMode;
 export default function LogisticsPage() {
   const canView = useCan("logistics", "R");     // 조회 = GET /logistics (R)
   const canExport = useCan("logistics", "C");   // 엑셀 내보내기 = GET /logistics/export (C)
-  const thisMonth = todayKst().slice(0, 7);
-  const [mode, setMode] = useState<Mode>("month");
-  const [month, setMonth] = useState(thisMonth);
-  const [from, setFrom] = useState(monthRange(thisMonth)[0]);
-  const [to, setTo] = useState(todayKst());
-  const [range, setRange] = useState<[string, string]>(() => monthRange(thisMonth));
+  const [period, setPeriod] = useState<PPeriod>(() => ppOf("month", todayKst()));   // [P8-b-2a] 일·주·월·연·기간
   const [tick, setTick] = useState(0);
   const [view, setView] = useState<CostView | null>(null);
   const [loading, setLoading] = useState(false);
@@ -294,7 +289,8 @@ export default function LogisticsPage() {
   const pair = useMemo(() => (view ? adjustView(view) : null), [view]);
   const em: EstMode = !pair ? "rec" : estMode !== "rec" && !pair.hasProxy && !pair.hasPlan ? "rec" : estMode === "proxy" ? "plan" : estMode;   // [P8-a-22b]   // [P8-0b-7] 해당 없는 보기 = 기록 기준
 
-  const [qf, qt] = mode === "month" ? monthRange(month) : range;
+  // [P8-b-2a] 월 = 그달 전체 (오늘 이후 = 예상 금액, 기존과 같음) · 일·주·연·기간 = 선택기 그대로 (진행 중이면 오늘까지)
+  const [qf, qt] = period.gran === "month" ? monthRange(period.from.slice(0, 7)) : [period.from, period.to];
 
   useEffect(() => {
     if (!canView) return;
@@ -308,12 +304,6 @@ export default function LogisticsPage() {
     return () => { alive = false; };
   }, [qf, qt, tick, canView]);
 
-  function applyRange() {
-    if (!from || !to || to < from) return setError("종료일이 시작일보다 빠릅니다");
-    if (daysIncl(from, to) > MAX_DAYS) return setError(`조회 기간은 ${MAX_DAYS}일 이내로 지정하세요`);
-    setRange([from, to]);
-    setTick((n) => n + 1);
-  }
 
   async function exportXlsx() {
     setBusy(true);
@@ -321,9 +311,6 @@ export default function LogisticsPage() {
     try { await api.exportCostView(qf, qt); } catch (e) { setError(errText(e)); } finally { setBusy(false); }
   }
 
-  const segBtn = (m: Mode, label: string) => (
-    <button type="button" className={mode === m ? "on" : undefined} onClick={() => setMode(m)}>{label}</button>
-  );
 
   return (
     <PageLayout
@@ -342,19 +329,9 @@ export default function LogisticsPage() {
                 title={pair?.hasProxy || pair?.hasPlan ? "마감된 달 = 추적 안 된 유류비 추정 · 진행 중인 달 = 월말까지 예상" : "이 기간에는 추정·예상할 금액이 없습니다"}
                 onClick={() => setEstMode("plan")}>추정·예상 포함</button>
             </div>
-            {/* [P8-b-1e-4a] 보기 토글 왼쪽 · 월/기간 토글은 날짜 바로 앞 */}
-            <div className="seg">{segBtn("month", "월")}{segBtn("range", "기간")}</div>
-            {mode === "month" ? (
-              <input type="month" className="input input-sm" value={month}
-                onChange={(e) => e.target.value && setMonth(e.target.value)} />
-            ) : (
-              <>
-                <input type="date" className="input input-sm" value={from} onChange={(e) => setFrom(e.target.value)} />
-                <span className="muted">~</span>
-                <input type="date" className="input input-sm" value={to} onChange={(e) => setTo(e.target.value)} />
-                <Button size="sm" onClick={applyRange}>조회</Button>
-              </>
-            )}
+            {/* [P8-b-2a] 보기 토글 왼쪽 · 기간 선택기 (매출 관리와 같음) */}
+            <PeriodPicker value={period} onChange={(p) => { setPeriod(p); setTick((n) => n + 1); }} maxDays={MAX_DAYS} />
+            {period.gran === "month" && qt > todayKst() && <span className="muted small">조회 {qf} ~ {qt} (오늘 이후 = 예상)</span>}
             {canExport && <Button size="sm" disabled={!view || busy || loading} onClick={exportXlsx}>엑셀 내보내기</Button>}
           </div>
         )
