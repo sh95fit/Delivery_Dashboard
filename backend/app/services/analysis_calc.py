@@ -18,7 +18,7 @@ from app.services.cost_alloc_calc import DETOUR_FLAG_MS, LONG_GAP_MS, split_int
 from app.services.sales_calc import region_label
 
 ANALYSIS_FROM = date(2026, 9, 1)     # 물류비 적용 시작일 (고정값, 과거 입력 보정 P8-0c 후 앞당김)
-COST_LAG_DAYS = 2                    # 오늘·어제는 배송 스냅샷·배분 없음
+COST_LAG_DAYS = 1                    # [P8-b-2a-1] 오늘만 제외 (어제 = 새벽 2시 저장 · 저장 전이면 saved_to로 자름)
 DIMS = ("manager", "account", "region")
 NO_KEY = -1                          # 계정·고객사 없음 (fact_cost_stop manager_key와 같은 규칙)
 DETAIL_LIMIT = 300
@@ -48,11 +48,13 @@ def check_dim(dim: str) -> None:
         raise ValueError(f"기준은 {', '.join(DIMS)} 중 하나")
 
 
-def clip(frm: date, to: date, today: date) -> tuple[date, date, list[str]]:
+def clip(frm: date, to: date, today: date, saved_to: date | None = None) -> tuple[date, date, list[str]]:
     """조회 기간 -> 비용 확정 구간으로 자름. 겹치지 않으면 ValueError."""
     if to < frm:
         raise ValueError("조회 종료일이 시작일보다 빠릅니다")
     last = today - timedelta(days=COST_LAG_DAYS)
+    if saved_to is not None and saved_to < last:   # [P8-b-2a-1] 비용 배분 저장 전 날짜 제외
+        last = saved_to
     a, b = max(frm, ANALYSIS_FROM), min(to, last)
     if a > b:
         raise ValueError(f"비용 확정 기간({ANALYSIS_FROM.isoformat()} ~ {last.isoformat()})과 겹치지 않습니다")

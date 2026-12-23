@@ -1,7 +1,7 @@
 """[P8-0b-2c] 비용 배분 저장 (fact_cost_stop) — 기준 ROADMAP.md 2장, 계산 = cost_alloc_calc.
 
 - 비용 = logistics_service.cost_view(cells_out=True), fact_cost_day와 같은 범위(cost_facts_calc.save_range)
-- 배송 건 = fact_stop_day (오늘·어제는 스냅샷 없음 → 그 전날까지만), 경로 = route_legs, 복귀 = route_returns
+- 배송 건 = fact_stop_day (오늘은 스냅샷 없음 → 어제까지), 경로 = route_legs, 복귀 = route_returns
 - 처리 시간 추정 = 그 달 마지막 저장일 기준 최근 90일 관측 (배송 건 1개·다른 좌표·간격 30초 이상·0~20분)
 - 한 칸이라도 합계가 다르면 그 달 저장 안 함. 저장 = 그 달 줄 지우고 새로 넣기
     python -m app.services.cost_alloc_service 2026-09 2026-12
@@ -28,7 +28,7 @@ from app.services.manager_service import today
 
 logger = logging.getLogger("cost_alloc")
 
-LIVE_DAYS = 2
+LIVE_DAYS = 1   # [P8-b-2a-1] 오늘만 제외
 EST_DAYS = 90
 ANALYSIS_FROM = date(2026, 9, 1)
 MAX_OBS_MS = 20 * 60_000
@@ -80,7 +80,7 @@ def build_month(first) -> dict:
     a, b = rng
     upto = min(b, today() - timedelta(days=LIVE_DAYS))
     if upto < a:
-        return {"month": first.isoformat(), "skipped": "저장 가능한 날짜 없음 (오늘·어제 제외)"}
+        return {"month": first.isoformat(), "skipped": "저장 가능한 날짜 없음 (오늘 제외)"}
     view = ls.cost_view(a, b, cells_out=True)
     origin = rls._origin()
     returns = {r["from_key"]: r for r in dash_db.rows(SQL_RET, {"o": rrc.point_key(origin["lat"], origin["lng"])})}

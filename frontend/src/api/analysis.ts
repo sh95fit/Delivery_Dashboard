@@ -153,14 +153,15 @@ export interface MapRoute {
   key: number; name: string; rev: number; cost: number; est: number; n: number; addr: number; per_day: number | null; km_per: number | null;
   mul: number | null; band: number | null; excess: number; hull: Array<[number, number]>;
 }
+export interface MapWhole { total: number | null; share: number; exc: number; internal: number; ops_unalloc: number; off_map: number; ratio: number | null }   // [P8-b-2a-1]
 export interface MapView {
   meta: AnalysisMeta & { est: boolean };
   bands: number[]; band_rows: Array<{ band: number; label: string; n: number; rev: number; excess: number }>;
   summary: {
     rev: number; rev_total: number; off_map_rev: number; cost: number; est: number; avg_ratio: number | null; points: number; days: number;
-    n: number; unmapped_cost: number; est_unplaced: number; zero_rev: { n: number; cost: number }; unrec_rev: number;
+    n: number; unmapped_cost: number; est_unplaced: number; zero_rev: { n: number; cost: number }; unrec_rev: number; whole?: MapWhole;
   };
-  points: MapPoint[]; grid: Record<string, MapCell[]>; routes: MapRoute[]; checks: { route_rev: number; cost: number; est: number };
+  points: MapPoint[]; grid: Record<string, MapCell[]>; routes: MapRoute[]; checks: { total?: number; route_rev: number; cost: number; est: number };
 }
 export const getMap = (from: string, to: string, meal: Meal, est: boolean) =>
   http<MapView>(`/api/analysis/map?${q(from, to, meal)}&est=${est}`);

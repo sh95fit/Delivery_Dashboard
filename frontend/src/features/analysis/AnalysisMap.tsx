@@ -214,7 +214,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
   };
 
   const s = data?.summary;
-  const bad = data ? [["비용", data.checks.cost], ["노선 매출", data.checks.route_rev], ["추정", data.checks.est]].filter(([, v]) => v) : [];
+  const bad = data ? [["전체 물류비", data.checks.total ?? 0], ["비용", data.checks.cost], ["노선 매출", data.checks.route_rev], ["추정", data.checks.est]].filter(([, v]) => v) : [];
   const topPts = [...pts].filter((p) => (zeroOnly ? p.rev <= 0 : true)).sort((a, b) => (zeroOnly ? b.cost - a.cost : b.excess - a.excess)).slice(0, TOP);
   const topCells = [...cells].sort((a, b) => (metric === "density" ? (b.per_day ?? 0) - (a.per_day ?? 0) : b.excess - a.excess)).slice(0, TOP);
   const rtRows = [...routes].sort((a, b) => b.excess - a.excess);
@@ -241,9 +241,21 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
         {s && (
           <>
             <p className="small">
-              배송지 <b>{num(s.points)}</b>곳 · 영업일 {num(s.days)}일 · 순매출 {won(s.rev)} · 물류비 {won(s.cost)}{s.est ? ` (+추정 ${won(s.est)})` : ""} · 평균 물류비율 <b>{pctTxt(s.avg_ratio)}</b>
+              배송지 <b>{num(s.points)}</b>곳 · 영업일 {num(s.days)}일 · 순매출 {won(s.rev)} · 지도에 놓인 물류비 {won(s.cost)}{s.est ? ` (+추정 ${won(s.est)})` : ""} · 평균 물류비율(지도 기준 · 점 색 기준) <b>{pctTxt(s.avg_ratio)}</b>
               {" · "}지도 밖 매출 {won(s.off_map_rev)} · 매출 0원 배송지 {num(s.zero_rev.n)}곳 (물류비 {won(s.zero_rev.cost)})
             </p>
+            {/* [P8-b-2a-1] 전체 물류비 = 그리드 뷰 물류비 카드 */}
+            {s.whole && s.whole.total != null && (
+              <p className="small" style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 6, padding: "6px 10px" }}>
+                <b>전체 물류비 {won(s.whole.total)}</b> (그리드 뷰 물류비 카드와 같음 · 비용률 {pctTxt(s.whole.ratio)})
+                {" = 지도에 놓인 몫 "}{won(s.cost)}
+                {` + 예외 비용 ${won(s.whole.exc)} + 직원식 ${won(s.whole.internal)}`}
+                {s.whole.ops_unalloc ? ` + 배분 불가 공통비 ${won(s.whole.ops_unalloc)}` : ""}
+                {s.whole.off_map ? ` + 원 단위 나머지·좌표 없음 ${won(s.whole.off_map)}` : ""}
+                <span className="muted"> — 예외 비용·직원식은 고객사 배송지에 귀속하지 않아 점·격자에 넣지 않음</span>
+              </p>
+            )}
+            {s.whole && s.whole.total == null && <p className="small muted">식사 탭: 전체 물류비는 '전체' 탭에서 표시 (식사를 가를 수 없는 비용이 있어 지도 몫만 표시)</p>}
             {s.unrec_rev > 0 && <p className="small" style={DASHED}>노선 보기: 담당 미기록 석식 매출 {won(s.unrec_rev)} (2026-11-29 이전) — 석식 운행 기록이 없어 어느 노선에도 넣지 않음. 배송지 점·격자 금액은 그대로.</p>}
             {bs && bs.months.length > 0 && (
               <p className="small">{bs.months.map((m) => (

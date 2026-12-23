@@ -1,7 +1,7 @@
 """P7-0 매출 분석 스냅샷 저장·채우기 (ANALYTICS.md 3장).
 
 - 원천 = day_cache.get_day() (build_day 결과). 운영 DB는 SELECT만 (주소·환불 행)
-- 오늘·어제는 저장하지 않음 → 화면에서 실시간 계산
+- 오늘은 저장하지 않음 → 화면에서 실시간 계산 (어제는 새벽 작업이 저장) [P8-b-2a-1]
 - 최근 REFRESH_DAYS일은 하루 1번 다시 저장 (늦은 환불 반영), day_cache.VERSION이 바뀌면 다시 저장
 - 별도 작업 프로세스 없음: 조회할 때 필요한 날짜만 채움(ensure_range) + 수동 채우기
     python -m app.services.revenue_facts_service 2026-08-01 2026-12-02 [--force]
@@ -26,7 +26,7 @@ from app.services.day_aggregate import KST, QUERY_IDS
 logger = logging.getLogger("revenue_facts")
 
 REFRESH_DAYS = day_cache.ARCHIVE_DAYS     # 35일 — 환불 등록은 배송 후 최대 +8일 (2026-08~12 조회)
-LIVE_DAYS = 2                             # 오늘·어제는 저장 안 함
+LIVE_DAYS = 1                             # [P8-b-2a-1] 오늘만 저장 안 함 (어제 = 새벽 저장 · 35일간 매일 다시 저장)
 MAX_DAYS = 400
 PARALLEL = 4
 
@@ -138,7 +138,7 @@ def save_day(d: date, now: datetime | None = None, ctx: dict | None = None) -> d
 
 
 def live_day(d: date, now: datetime | None = None) -> dict:
-    """[P7-1c] 저장하지 않는 날(오늘·어제) — 저장할 때와 같은 행을 메모리에서 만든다 (직원식 환불 제외)."""
+    """[P7-1c] 저장하지 않는 날(오늘) — 저장할 때와 같은 행을 메모리에서 만든다 (직원식 환불 제외)."""
     now = now or datetime.now(KST)
     agg, stops, refunds = build_facts(d, now)
     return {"mode": agg["mode"], "totals": agg["totals"],
@@ -148,7 +148,7 @@ def live_day(d: date, now: datetime | None = None) -> dict:
 
 def ensure_range(frm: date, to: date, now: datetime | None = None, force: bool = False,
                  limit: int | None = None) -> dict:
-    """frm~to 중 저장이 필요한 날짜만 저장. 오늘·어제는 건너뜀(실시간).
+    """frm~to 중 저장이 필요한 날짜만 저장. 오늘은 건너뜀(실시간).
     limit = 한 번에 저장할 최대 일수(최근 날짜부터). 남은 날짜는 pending으로 돌려줌."""
     if to < frm:
         raise ValueError("조회 종료일이 시작일보다 빠릅니다")

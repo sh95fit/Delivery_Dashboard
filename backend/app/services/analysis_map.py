@@ -107,6 +107,12 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
     base = sum(q["direct"] + q["common"] for q in pts)
     est_pts = sum(q["est"] for q in pts)
     share = cs["direct"] + cs["ops"] - cs["internal_direct"] - cs["internal_common"]
+    # [P8-b-2a-1] 전체 물류비(그리드 뷰 카드 = fact_cost_day) = 지도 몫 + 예외 비용 + 직원식 + 배분 불가 공통비
+    inter = cs["internal_direct"] + cs["internal_common"]
+    total_cost = sum(int(r.get("cost_total") or 0) for r in x["cost_day"]) if meal == "all" else None
+    whole = {"total": total_cost, "share": share, "exc": cs["exc"], "internal": inter, "ops_unalloc": cs["ops_unalloc"],
+             "off_map": share - base,
+             "ratio": round(total_cost * 100 / rev_total, 2) if total_cost is not None and rev_total else None}
     zero = [q for q in pts if q["rev"] <= 0]
     band_rows = []
     for i, lab in enumerate(mc.BAND_LABEL):
@@ -120,11 +126,12 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
                     "avg_ratio": round(avg * 100, 2) if avg else None, "points": len(pts), "days": days,
                     "n": sum(q["n"] for q in pts), "unmapped_cost": info["unmapped_cost"],
                     "est_unplaced": info["est_unplaced"],
-                    "zero_rev": {"n": len(zero), "cost": sum(q["cost"] for q in zero)}, "unrec_rev": unrec_rev},
+                    "zero_rev": {"n": len(zero), "cost": sum(q["cost"] for q in zero)}, "unrec_rev": unrec_rev, "whole": whole},
         "points": pts,
         "grid": {str(s): mc.grid(pts, s, avg, days) for s in mc.GRIDS},
         "routes": rts,
-        "checks": {"route_rev": sum(r["rev"] for r in rts) + unrec_rev - R, "cost": base + info["unmapped_cost"] - share,
+        "checks": {"total": (total_cost - share - cs["exc"] - inter - cs["ops_unalloc"]) if total_cost is not None else 0,
+                   "route_rev": sum(r["rev"] for r in rts) + unrec_rev - R, "cost": base + info["unmapped_cost"] - share,
                    "est": (est_pts + info["est_unplaced"] - sum(int(v or 0) for v in est_acc.values())) if use_est else 0},
     }
     logger.info("analysis map %s~%s %s est=%s %.2fs 점 %d", a, b, meal, use_est, time.time() - t0, len(pts))

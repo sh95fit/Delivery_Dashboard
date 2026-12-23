@@ -96,7 +96,7 @@ def _clip(frm: date, to: date, now: datetime) -> tuple[date, date]:
 def load(frm: date, to: date, now: datetime | None = None, refunds: bool = False) -> dict:
     now = now or datetime.now(KST)
     frm, to = _clip(frm, to, now)
-    live_from = now.date() - timedelta(days=rfs.LIVE_DAYS - 1)          # 어제부터 실시간
+    live_from = now.date() - timedelta(days=rfs.LIVE_DAYS - 1)          # [P8-b-2a-1] 오늘만 실시간
     live_days = [d for d in calc.days_of(frm, to) if d >= live_from]
     pending, failed = [], []
     try:
@@ -377,7 +377,7 @@ def _load_lines(frm: date, to: date, now: datetime) -> dict:
     except Exception as exc:  # noqa: BLE001
         logger.exception("매출 스냅샷 채우기 실패 %s~%s", frm, to)
         failed = [{"date": None, "error": str(exc)}]
-    b = min(to, live_from - timedelta(days=1))           # 저장분은 그저께까지
+    b = min(to, live_from - timedelta(days=1))           # 저장분은 어제까지
     p = {"a": frm, "b": b}
     rows = dash_db.rows(SQL_LINE_AGG, p) if b >= frm else []
     kday = dash_db.rows(SQL_KIND_DAY, p) if b >= frm else []
@@ -417,7 +417,7 @@ def impact(frm: date, to: date, meal: str = "all", gran: str = "month") -> dict:
 
 def impact_rows(frm: date, to: date, kind: str, meal: str = "all", account_id: int | None = None,
                 offset: int = 0, limit: int = 50) -> dict:
-    """유형별 행 목록 (영향 큰 순). 저장분만 — 오늘·어제 행은 저장 후(이틀 뒤) 표시."""
+    """유형별 행 목록 (영향 큰 순). 저장분만 — 오늘 행은 다음 날 새벽 저장 후 표시."""
     sic.check(meal)
     if kind not in price_kind.LABELS:
         raise ValueError("가격 유형이 올바르지 않습니다")

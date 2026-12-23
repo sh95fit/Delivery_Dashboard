@@ -25,7 +25,8 @@ STOPS = [
 
 def test_clip():
     a, b, notes = ac.clip(date(2026, 8, 1), date(2026, 12, 31), date(2026, 12, 15))
-    assert (a, b) == (date(2026, 9, 1), date(2026, 12, 13)) and len(notes) == 2
+    assert (a, b) == (date(2026, 9, 1), date(2026, 12, 14)) and len(notes) == 2   # [P8-b-2a-1] 오늘 − 1일
+    assert ac.clip(date(2026, 12, 1), date(2026, 12, 31), date(2026, 12, 15), date(2026, 12, 12))[1] == date(2026, 12, 12)
     with pytest.raises(ValueError):
         ac.clip(date(2026, 7, 1), date(2026, 8, 31), date(2026, 12, 15))
 

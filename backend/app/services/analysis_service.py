@@ -170,10 +170,29 @@ def _alloc(sql: str, a: date, b: date) -> list[dict]:
     return ac.cap_ops(ac.reclass_backup(dash_db.rows(sql, {"a": a, "b": b}), _roles(a, b)))
 
 
+SQL_SAVED_TO = "SELECT MAX(work_date) AS m FROM fact_cost_stop"   # [P8-b-2a-1]
+
+
+def saved_to():
+    """[P8-b-2a-1] 비용 배분 저장된 마지막 날. 못 읽으면 None (= 오늘 − COST_LAG_DAYS 기준만)."""
+    try:
+        r = dash_db.rows(SQL_SAVED_TO, {})
+        return r[0]["m"] if r and r[0].get("m") else None
+    except Exception:  # noqa: BLE001
+        logger.exception("배분 저장 마지막 날 조회 실패")
+        return None
+
+
+def last_day(today: date, st) -> date:
+    last = today - timedelta(days=ac.COST_LAG_DAYS)
+    return min(last, st) if st else last
+
+
 def _load(frm: date, to: date, meal: str) -> dict:
     calc.check(meal=meal)
     now = datetime.now(KST)
-    a, b, notes = ac.clip(frm, to, now.date())
+    st = saved_to()   # [P8-b-2a-1]
+    a, b, notes = ac.clip(frm, to, now.date(), st)
     cur = ss.load(a, b, now)
     for m in dash_db.rows(SQL_MONTHS, {"a": a.replace(day=1), "b": b}):
         if m.get("alloc_saved_at") is None:
@@ -188,14 +207,14 @@ def _load(frm: date, to: date, meal: str) -> dict:
     rcs = sum(int(r.get("cost_total") or 0) for r in alloc if r.get("orig_kind") and r.get("extra_kind") != "ops_over")
     if rcs:   # [P8-a-21]
         notes.append(f"백업 관리자 대기·결원(유급, 월급제 배송 없는 날 전부) {rcs:,}원 — 운영 공통비로 분류해 그날 전체 노선 배송 건에 나눔 (물류비 합계·저장값 불변)")
-    return {"a": a, "b": b, "notes": notes, "cur": cur, "px": px + pq, "stops": calc.pick_meal(cur["stops"], meal),
+    return {"a": a, "b": b, "last": last_day(now.date(), st), "notes": notes, "cur": cur, "px": px + pq, "stops": calc.pick_meal(cur["stops"], meal),
             "cost_day": dash_db.rows(SQL_COST_DAY, {"a": a, "b": b}),
             "alloc": alloc, "shares": shares, "unalloc": unalloc}
 
 
 def _meta(x: dict, meal: str) -> dict:
     return {"from": x["a"].isoformat(), "to": x["b"].isoformat(), "meal": meal, "notes": x["notes"],
-            "analysis_from": ac.ANALYSIS_FROM.isoformat(),
+            "analysis_from": ac.ANALYSIS_FROM.isoformat(), "last": x["last"].isoformat(),   # [P8-b-2a-1]
             "pending": x["cur"]["pending"], "failed": x["cur"]["failed"]}
 
 
@@ -313,7 +332,7 @@ GROUP BY f.work_date, f.manager_key
 def account_detail(frm: date, to: date, account_id: int, meal: str = "all") -> dict:
     """고객사 순위 행 펼치기 — 배송 건별 직접비 산출 근거 + 운영 공통비 몫. 합계 = breakdown(account)."""
     calc.check(meal=meal)
-    a, b, notes = ac.clip(frm, to, datetime.now(KST).date())
+    a, b, notes = ac.clip(frm, to, datetime.now(KST).date(), saved_to())   # [P8-b-2a-1]
     p: dict = {"a": a, "b": b}
     aid = int(account_id)
     ids = [aid]

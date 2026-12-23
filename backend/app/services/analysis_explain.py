@@ -75,7 +75,7 @@ def explain(frm: date, to: date) -> dict:
     pr = (dash_db.rows(an.SQL_PROXY, p) or [{}])[0]
     return {
         "meta": {"from": a.isoformat(), "to": b.isoformat(), "asked_from": frm.isoformat(), "asked_to": to.isoformat(),
-                 "last": (now.date() - timedelta(days=ac.COST_LAG_DAYS)).isoformat(), "cap": ac.OPS_CAP,
+                 "last": x["last"].isoformat(),   # [P8-b-2a-1] "cap": ac.OPS_CAP,
                  "notes": x["notes"]},
         "summary": {"cost": day_total, "direct": cs["direct"], "ops": cs["ops"], "exc": cs["exc"],
                     "ops_unalloc": cs["ops_unalloc"], "moved": sum(mv.values())},

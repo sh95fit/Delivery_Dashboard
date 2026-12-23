@@ -30,7 +30,7 @@ const MAX_DAYS = 366;
 const TOP_N = 30;
 const FIRST_MONTH = "2026-09";
 const ANALYSIS_START = `${FIRST_MONTH}-01`;   // [P8-b-2a] 비용 신뢰 시작일
-const COST_LAG_DAYS = 2;
+const COST_LAG_DAYS = 1; // [P8-b-2a-1] 오늘만 제외 · 어제 배분 저장 전이면 서버가 그 전날까지로 자르고 안내
 const WD = ["월", "화", "수", "목", "금", "토", "일"];
 const MEALS: Array<[Meal, string]> = [["all", "전체"], ["lunch", "중식"], ["dinner", "석식"]];
 const SORTS: Array<[SortKey, string]> = [
@@ -722,7 +722,7 @@ export default function AnalysisPage() {
         <>
           {error && <div className="mt"><ErrorBox message={error} /></div>}
           {loading && <Spinner label="분석 계산 중…" />}
-          {empty && <Panel><p className="muted">선택한 기간({period.from} ~ {period.to})은 분석 범위 밖입니다. 분석은 {ANALYSIS_START} ~ {last}(비용 배분 저장 = 오늘 − {COST_LAG_DAYS}일)까지 볼 수 있습니다.</p></Panel>}
+          {empty && <Panel><p className="muted">선택한 기간({period.from} ~ {period.to})은 분석 범위 밖입니다. 분석은 {ANALYSIS_START} ~ {last}(어제까지 · 비용 배분은 매일 새벽 2시 저장)까지 볼 수 있습니다.</p></Panel>}
           {!empty && (qf !== period.from || qt !== period.to) && <p className="small muted mt">분석 범위로 자름: {qf} ~ {qt} (선택 {period.from} ~ {period.to})</p>}
           {!loading && data && !empty && <PeriodNotice ex={data.ex} from={qf} to={qt} />}
           {!loading && data && !empty && view === "map" && <AnalysisMap from={qf} to={qt} meal={meal} est={withEst && meal === "all"} bs={data.ov.basis ?? null} />}
