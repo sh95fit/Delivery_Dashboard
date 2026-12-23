@@ -32,3 +32,6 @@ frontend/vite.config.d.ts
 # 패치 스크립트 (레포에 올리지 않음)
 *_patch.py
 
+
+# 적용 스크립트 (레포에 올리지 않음)
+*_apply.py
