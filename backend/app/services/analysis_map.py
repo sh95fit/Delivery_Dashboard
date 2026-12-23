@@ -12,6 +12,7 @@ from datetime import date, timedelta
 
 from app.services import analysis_calc as ac
 from app.services import analysis_map_calc as mc
+from app.services import analysis_map_insight as mi   # [P8-b-2b] 유형·왜·구·출발지 격자
 from app.services import analysis_links as links   # [P8-b-1c]
 from app.services import analysis_basis as basis   # [P8-b-1e-4b]
 from app.services import analysis_service as an
@@ -25,7 +26,7 @@ SQL_LINES = """
 SELECT c.work_date, c.manager_key, c.line_no, c.row_kind, c.extra_kind, c.stop_key, c.account_id, c.meal, c.is_internal,
        COALESCE(c.address_id, (SELECT s.address_id FROM fact_stop_day s
                                WHERE s.work_date = c.work_date AND s.stop_key = c.stop_key LIMIT 1)) AS address_id,
-       1 AS n, c.cost_total, c.dist_m, c.entry_m, c.drive_ms, c.entry_ms, c.extra_ms, c.fuel, c.flags
+       1 AS n, c.cost_total, c.dist_m, c.entry_m, c.drive_ms, c.entry_ms, c.extra_ms, c.dwell_ms, c.fuel, c.flags
 FROM fact_cost_stop c WHERE c.work_date BETWEEN :a AND :b
 """
 SQL_REV = """
@@ -38,6 +39,18 @@ SELECT DISTINCT ON (address_id) address_id, address_name AS name, gu, lat, lng
 FROM fact_stop_day WHERE work_date BETWEEN :a AND :b AND address_id IS NOT NULL AND lat IS NOT NULL AND lng IS NOT NULL
 ORDER BY address_id, work_date DESC
 """
+
+
+def _origin(notes: list) -> dict | None:
+    """[P8-b-2b] 격자 기준점 = 현재 출발지(물류센터). 실패하면 출발지 격자만 생략 (점·구는 그대로)."""
+    try:
+        from app.services import route_leg_service as rls
+        o = rls._origin()
+        return {"lat": float(o["lat"]), "lng": float(o["lng"])}
+    except Exception:  # noqa: BLE001
+        logger.exception("출발지 좌표 조회 실패")
+        notes.append("출발지 좌표를 읽지 못해 출발지 기준 격자를 생략했습니다")
+        return None
 
 
 def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
@@ -77,6 +90,7 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
         q["accounts"] = sorted(({"key": k, "name": "고객사 미연결" if k == mc.NO_KEY else acc_name.get(k, f"고객사 {k}"), **v}
                                 for k, v in q["accounts"].items()), key=lambda v: -v["rev"])
         q["route_name"] = mgr_name.get(q["route"]) if q["route"] is not None else None
+    ins = mi.insight(pts, avg, days, mgr_name)   # [P8-b-2b] 점마다 type·reasons·why · 유형 요약 · 구
     unrec_rev = 0   # [P8-b-1e-4b] 노선 보기 = 2026-11-29 이전 석식 매출을 석식 운행 노선으로 (점·격자·지도 합계 불변)
     if meal == "all" and a <= basis.UNTIL:
         try:
@@ -119,6 +133,10 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
         g = [q for q in pts if q["band"] == i]
         band_rows.append({"band": i, "label": lab, "n": len(g), "rev": sum(q["rev"] for q in g),
                           "excess": sum(q["excess"] for q in g)})
+    origin = _origin(x["notes"])   # [P8-b-2b]
+    gm = {str(s): mi.grid_m(pts, s, avg, days, origin) for s in mi.GRID_SIZES} if origin else {}
+    on_map = sum(q["cost"] for q in pts if q.get("lat") is not None)
+    gchk = max((abs(sum(c["cost"] for c in v) - on_map) for v in gm.values()), default=0)
     out = {
         "meta": {**an._meta(x, meal), "est": use_est},
         "bands": list(mc.BANDS), "band_rows": band_rows,
@@ -129,8 +147,9 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
                     "zero_rev": {"n": len(zero), "cost": sum(q["cost"] for q in zero)}, "unrec_rev": unrec_rev, "whole": whole},
         "points": pts,
         "grid": {str(s): mc.grid(pts, s, avg, days) for s in mc.GRIDS},
+        "types": ins["types"], "base": ins["base"], "gu": ins["gu"], "origin": origin, "grid_m": gm,   # [P8-b-2b]
         "routes": rts,
-        "checks": {"total": (total_cost - share - cs["exc"] - inter - cs["ops_unalloc"]) if total_cost is not None else 0,
+        "checks": {"gu": ins["check"], "grid": gchk, "total": (total_cost - share - cs["exc"] - inter - cs["ops_unalloc"]) if total_cost is not None else 0,
                    "route_rev": sum(r["rev"] for r in rts) + unrec_rev - R, "cost": base + info["unmapped_cost"] - share,
                    "est": (est_pts + info["est_unplaced"] - sum(int(v or 0) for v in est_acc.values())) if use_est else 0},
     }

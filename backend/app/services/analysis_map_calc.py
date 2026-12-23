@@ -55,7 +55,8 @@ def build_points(lines, shares, places, rev_rows, est_acc=None, meal="all"):
         p = places.get(aid) or {}
         return pts.setdefault(aid, {"address_id": aid, "name": p.get("name"), "gu": p.get("gu"),
                                     "lat": p.get("lat"), "lng": p.get("lng"), "rev": 0, "direct": 0, "common": 0,
-                                    "est": 0, "n": 0, "dist_m": 0, "accounts": {}, "mgrs": Counter()})
+                                    "est": 0, "n": 0, "dist_m": 0, "accounts": {}, "mgrs": Counter(),
+                                    "move_ms": 0, "dwell_ms": 0, "extra_ms": 0, "vdays": set()})   # [P8-b-2b]
 
     def acc(x, k):
         return x["accounts"].setdefault(k, {"rev": 0, "cost": 0, "n": 0})
@@ -94,6 +95,9 @@ def build_points(lines, shares, places, rev_rows, est_acc=None, meal="all"):
         x["direct"] += c
         x["common"] += com
         x["dist_m"] += d
+        x["move_ms"] += _i(r.get("drive_ms")) + _i(r.get("entry_ms"))   # [P8-b-2b] 왜 분해용 시간
+        x["dwell_ms"] += _i(r.get("dwell_ms"))
+        x["extra_ms"] += _i(r.get("extra_ms"))
         acc(x, ak)["cost"] += c + com
         rt = route(mk)
         rt["cost"] += c + com
@@ -101,6 +105,7 @@ def build_points(lines, shares, places, rev_rows, est_acc=None, meal="all"):
         rt["addr"].add(aid)
         if "cancelled" not in (r.get("flags") or []) and visit(r, aid, mk):
             x["n"] += 1
+            x["vdays"].add(str(r.get("work_date")))   # [P8-b-2b] 방문일
             acc(x, ak)["n"] += 1
             rt["n"] += 1
             x["mgrs"][mk] += 1
@@ -153,7 +158,9 @@ def finish(points, use_est: bool, days: int):
                     "n": p["n"], "per_day": round(p["n"] / days, 2) if days else None,
                     "dist_m": p["dist_m"], "km_per": round(p["dist_m"] / p["n"] / 1000, 2) if p["n"] else None,
                     "route": top[0][0] if top else None, "routes": [[k, v] for k, v in top],
-                    "accounts": p["accounts"]})
+                    "accounts": p["accounts"],
+                    "move_ms": p.get("move_ms", 0), "dwell_ms": p.get("dwell_ms", 0), "extra_ms": p.get("extra_ms", 0),
+                    "visit_days": len(p.get("vdays") or ())})   # [P8-b-2b]
     return out, avg
 
 
