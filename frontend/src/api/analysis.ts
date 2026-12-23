@@ -182,7 +182,29 @@ export interface MapView {
   };
   points: MapPoint[]; routes: MapRoute[];
   types: MapType[]; base: MapBase; gu: MapGu[]; origin: { lat: number; lng: number } | null; grid_m: Record<string, MapCellM[]>;   // [P8-b-2c]
+  gu_stats?: Record<string, { meals: number; accounts: number }>;   // [P8-b-2d] 권역 현황
   checks: { total?: number; gu?: number; grid?: number; route_rev: number; cost: number; est: number };
 }
 export const getMap = (from: string, to: string, meal: Meal, est: boolean) =>
   http<MapView>(`/api/analysis/map?${q(from, to, meal)}&est=${est}`);
+
+/* [P8-b-2d] 노선 일자별 경로·비용 순위 (backend analysis_route) */
+export interface RouteReason { key: string; text: string }
+export interface RouteDay {
+  date: string; wd: number; cost: number; extras: number; stops: number; addr: number; rev: number; ratio: number | null;
+  km: number | null; km_per: number | null; per_stop: number | null; rank: number; band: number;
+  rare: Array<{ address_id: number; name: string | null }>; reasons: RouteReason[]; line: Array<[number, number]>;
+}
+export interface RouteStop {
+  order: number | null; stop_key: string; address_id: number | null; name: string | null;
+  lat: number | null; lng: number | null; meal: string | null; rev: number; rare: boolean;
+}
+export interface RouteView {
+  manager: number; name: string | null; from: string; to: string; origin: { lat: number; lng: number } | null;
+  days: RouteDay[];
+  base: { n: number; cost: number | null; stops: number | null; km: number | null; km_per: number | null; extras: number | null; rev: number | null; per_stop: number | null };
+  wd: Array<{ wd: number; label: string; n: number; avg: number }>;
+  detail: { date: string; path: Array<[number, number]>; stops: RouteStop[] } | null;
+}
+export const getRoute = (from: string, to: string, manager: number, day?: string) =>
+  http<RouteView>(`/api/analysis/route?from=${from}&to=${to}&manager=${manager}${day ? `&day=${day}` : ""}`);

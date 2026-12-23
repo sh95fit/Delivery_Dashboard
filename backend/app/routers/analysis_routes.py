@@ -11,6 +11,7 @@ from app.services import analysis_service as svc
 from app.services import analysis_explain   # [P8-a-20]
 from app.services import analysis_map   # [P8-b-1]
 from app.services import analysis_links   # [P8-b-1c]
+from app.services import analysis_route   # [P8-b-2d]
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
 
@@ -46,6 +47,13 @@ def get_explain(from_date: date_type = Query(..., alias="from"), to_date: date_t
 def get_map(from_date: date_type = Query(..., alias="from"), to_date: date_type = Query(..., alias="to"),
             meal: str = Query("all"), est: bool = Query(False), _: str = Depends(require_admin)):
     return guard(analysis_map.map_view, from_date, to_date, meal, est, fail="지도 조회 실패")
+
+
+@router.get("/route")   # [P8-b-2d] 노선 일자별 경로·비용 순위·비싼 이유 (day = 그날 실제 경로)
+def get_route(manager: int = Query(...), from_date: date_type = Query(..., alias="from"),
+              to_date: date_type = Query(..., alias="to"), day: Optional[date_type] = Query(None),
+              _: str = Depends(require_admin)):
+    return guard(analysis_route.route_view, from_date, to_date, manager, day, fail="노선 조회 실패")
 
 
 class LinkIn(BaseModel):   # [P8-b-1c] 묶음 설정 — same 같은 고객사 · attach 부속 배송지 · keep 묶지 않음

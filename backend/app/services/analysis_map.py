@@ -40,6 +40,12 @@ FROM fact_stop_day WHERE work_date BETWEEN :a AND :b AND address_id IS NOT NULL 
 ORDER BY address_id, work_date DESC
 """
 
+SQL_MEALS = """
+SELECT address_id, gu, account_id, SUM(meals) AS m_all, SUM(lunch_meals) AS m_lunch, SUM(dinner_meals) AS m_dinner
+FROM fact_stop_day WHERE work_date BETWEEN :a AND :b AND NOT is_internal AND NOT cancelled AND address_id IS NOT NULL
+GROUP BY address_id, gu, account_id
+"""   # [P8-b-2d] 권역 현황 — 구별 식수·고객사 수
+
 
 def _origin(notes: list) -> dict | None:
     """[P8-b-2b] 격자 기준점 = 현재 출발지(물류센터). 실패하면 출발지 격자만 생략 (점·구는 그대로)."""
@@ -137,6 +143,23 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
     gm = {str(s): mi.grid_m(pts, s, avg, days, origin) for s in mi.GRID_SIZES} if origin else {}
     on_map = sum(q["cost"] for q in pts if q.get("lat") is not None)
     gchk = max((abs(sum(c["cost"] for c in v) - on_map) for v in gm.values()), default=0)
+    gstats: dict = {}   # [P8-b-2d] 권역 현황 — 구별 식수·고객사 수 (금액은 ins["gu"] 그대로)
+    try:
+        col = {"lunch": "m_lunch", "dinner": "m_dinner"}.get(meal, "m_all")
+        meals_by: dict = {}
+        acc_by: dict = {}
+        for r in dash_db.rows(SQL_MEALS, p):
+            aid = r.get("address_id")
+            g = (places.get(int(aid)) or {}).get("gu") or r.get("gu") or mi.NO_GU
+            v = int(r.get(col) or 0)
+            meals_by[g] = meals_by.get(g, 0) + v
+            if r.get("account_id") is not None and v > 0:
+                acc_by.setdefault(g, set()).add(int(r["account_id"]))
+        gstats = {g: {"meals": v, "accounts": len(acc_by.get(g, ()))} for g, v in meals_by.items()}
+    except Exception:  # noqa: BLE001 - 실패해도 금액 지도는 그대로
+        logger.exception("권역 현황 식수 조회 실패")
+        x["notes"].append("권역 현황: 식수·고객사 수 조회 실패 — 금액만 표시")
+        gstats = {}
     out = {
         "meta": {**an._meta(x, meal), "est": use_est},
         "bands": list(mc.BANDS), "band_rows": band_rows,
@@ -147,7 +170,7 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
                     "zero_rev": {"n": len(zero), "cost": sum(q["cost"] for q in zero)}, "unrec_rev": unrec_rev, "whole": whole},
         "points": pts,
         "types": ins["types"], "base": ins["base"], "gu": ins["gu"], "origin": origin, "grid_m": gm,   # [P8-b-2b]
-        "routes": rts,
+        "routes": rts, "gu_stats": gstats,
         "checks": {"gu": ins["check"], "grid": gchk, "total": (total_cost - share - cs["exc"] - inter - cs["ops_unalloc"]) if total_cost is not None else 0,
                    "route_rev": sum(r["rev"] for r in rts) + unrec_rev - R, "cost": base + info["unmapped_cost"] - share,
                    "est": (est_pts + info["est_unplaced"] - sum(int(v or 0) for v in est_acc.values())) if use_est else 0},
