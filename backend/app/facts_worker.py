@@ -1,7 +1,7 @@
 """[P8-0b-2e] 매일 스냅샷 채우기 작업 프로세스 (docker compose 서비스 facts_worker).
 
 route_collector(경로 수집)와 분리. 하루 1번 FACTS_RUN_HOUR(기본 2시, KST) 이후 순서대로:
-1) 매출 스냅샷 (fact_stop_day 등) 지난달 1일~그저께 — 배분의 배송 건 원천
+1) 매출 스냅샷 (fact_stop_day 등) 지난달 1일~어제 — 배분의 배송 건 원천
 2) 복귀 구간 (route_returns) 지난달 1일~어제 — 새 지점만 NAVER
 3) 물류비 스냅샷 (fact_cost_day) 지난달 · 이번 달 (cost_facts_calc.needs_save 규칙)
 1-1) [P8-0c-3] 35일 지난 매출 저장일 — 운영 DB 주문 합계와 다르면 다시 저장 (하루 최대 31일)

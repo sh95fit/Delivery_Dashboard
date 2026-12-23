@@ -146,7 +146,6 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
                     "est_unplaced": info["est_unplaced"],
                     "zero_rev": {"n": len(zero), "cost": sum(q["cost"] for q in zero)}, "unrec_rev": unrec_rev, "whole": whole},
         "points": pts,
-        "grid": {str(s): mc.grid(pts, s, avg, days) for s in mc.GRIDS},
         "types": ins["types"], "base": ins["base"], "gu": ins["gu"], "origin": origin, "grid_m": gm,   # [P8-b-2b]
         "routes": rts,
         "checks": {"gu": ins["check"], "grid": gchk, "total": (total_cost - share - cs["exc"] - inter - cs["ops_unalloc"]) if total_cost is not None else 0,

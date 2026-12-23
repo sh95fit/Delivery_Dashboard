@@ -1,6 +1,6 @@
 """[P7-1c] 매출 관리 조회 (ANALYTICS.md 7장) — 권한: 매출 관리(sales) R.
 
-- 원천 = 스냅샷(fact_stop_day · fact_day · fact_refund) + 오늘·어제는 실시간(rfs.live_day, 저장 때와 같은 행)
+- 원천 = 스냅샷(fact_stop_day · fact_day · fact_refund) + 오늘은 실시간(rfs.live_day, 저장 때와 같은 행)
 - 숫자는 새로 계산하지 않고 배송 건·환불 행을 기간·기준별로 더하기만 한다 (sales_calc)
 - 저장 안 된 날은 한 번에 FILL_LIMIT일까지 채움(최근 날짜부터). 남은 날은 meta.pending → 다시 조회하면 이어서 채움
 """
@@ -30,7 +30,7 @@ logger = logging.getLogger("sales")
 
 FILL_LIMIT = 40
 
-LIVE_TTL = 60   # [P7-2b-5a] 오늘·어제 실시간 계산 재사용(초) — 추이·기준별·영향 내역이 같은 계산을 반복하던 것
+LIVE_TTL = 60   # [P7-2b-5a] 오늘 실시간 계산 재사용(초) — 추이·기준별·영향 내역이 같은 계산을 반복하던 것
 _live_cache: dict = {}
 _live_lock = threading.Lock()
 
@@ -130,7 +130,7 @@ def load(frm: date, to: date, now: datetime | None = None, refunds: bool = False
 
 def _with_lines(frm: date, to: date, stops: list, days: list, live_days: list, failed: list) -> tuple[list, list]:
     """[P7-2b-5] 배송 기록 있는 날의 배송 건 금액 = 상품 행(판매된 모든 상품) 합, 배송지 미연결 = '노선 미연결' 건.
-    상품 행 = fact_sale_line(저장분) + 오늘·어제 실시간(rfs.build_lines). 실패하면 기존(주력 라인업) 값 유지."""
+    상품 행 = fact_sale_line(저장분) + 오늘 실시간(rfs.build_lines). 실패하면 기존(주력 라인업) 값 유지."""
     live_set = set(live_days)
     line_days = {calc.as_date(d["work_date"]) for d in days if d.get("mode") == "delivery"}
     p = {"a": frm, "b": to}
@@ -353,7 +353,7 @@ SQL_ADDR_STREETS = "SELECT id, street_address FROM addresses WHERE id IN :ids"
 
 
 def _live_lines(days: list[date]) -> tuple[list[dict], list[dict]]:
-    """오늘·어제 = 저장 때와 같은 함수로 실시간 계산 (n=1)."""
+    """오늘 = 저장 때와 같은 함수로 실시간 계산 (n=1)."""
     if not days:
         return [], []
     ctx, tg = rfs.price_ctx(log=False), day_aggregate.internal_targets()

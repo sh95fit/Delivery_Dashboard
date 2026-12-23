@@ -2,6 +2,7 @@ import os
 
 from fastapi import FastAPI
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.middleware.gzip import GZipMiddleware   # [P8-b-2c]
 from fastapi.openapi.utils import get_openapi
 from app.permissions import PermissionMiddleware
 
@@ -19,6 +20,7 @@ app.add_middleware(
 )
 
 app.add_middleware(PermissionMiddleware)
+app.add_middleware(GZipMiddleware, minimum_size=2048)   # [P8-b-2c] 지도 응답(약 1MB) 압축 — 가장 바깥
 app.include_router(permission_admin_routes.router)
 app.include_router(user_routes.router)
 app.include_router(health_routes.router)

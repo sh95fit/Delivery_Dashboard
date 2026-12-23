@@ -214,7 +214,7 @@ export default function SalesImpact({ from, to, meal, gran, ready }: {
 
       {kind && (
         <Panel title={`${labelOf(kind)} 행`}
-          desc={`${KIND_HELP[kind] ?? ""} · 영향 큰 순 · 오늘·어제 판매는 저장 후 표시${rows ? ` (${rows.saved_to}까지)` : ""}`}
+          desc={`${KIND_HELP[kind] ?? ""} · 영향 큰 순 · 오늘 판매는 저장 후 표시${rows ? ` (${rows.saved_to}까지)` : ""}`}
           right={<Button size="sm" onClick={() => { setKind(null); setRows(null); }}>닫기</Button>}>
           {!rows || rowsBusy ? <Spinner /> : rows.rows.length === 0 ? <div className="muted small">행이 없습니다.</div> : (
             <>

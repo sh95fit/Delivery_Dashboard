@@ -1,5 +1,5 @@
 /** [P7-2a] 재무 → 매출 관리 — 핵심 지표 · 추이 · 기준별 영향도. 환불 분석 탭은 P7-2b.
- *  원천 = /sales API (스냅샷 합산, 오늘·어제 실시간). 금액 = 부가세 제외, 배송일 기준. 기간 기본 = 이번 달 1일~오늘
+ *  원천 = /sales API (스냅샷 합산, 오늘 실시간). 금액 = 부가세 제외, 배송일 기준. 기간 기본 = 이번 달 1일~오늘
  *  추이 → 기준별 순서로 조회 (두 API 모두 저장 안 된 날짜를 채우므로 동시에 부르지 않음) */
 import { useEffect, useMemo, useRef, useState } from "react";
 import PageLayout from "@/layouts/PageLayout";

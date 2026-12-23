@@ -144,10 +144,29 @@ export interface MapPoint {
   rev: number; direct: number; common: number; est: number; cost: number; ratio: number | null; mul: number | null; band: number | null;
   excess: number; n: number; per_day: number | null; dist_m: number; km_per: number | null;
   route: number | null; route_name?: string | null; routes: Array<[number, number]>; accounts: MapAccount[];
+  type: string; reasons: string[]; why: MapWhy; visit_days?: number;   // [P8-b-2c]
 }
-export interface MapCell {
-  key: string; bounds: [number, number, number, number]; gu: string | null; addr: number; rev: number; cost: number; n: number;
-  mul: number | null; band: number | null; excess: number; per_day: number | null; km_per: number | null;
+/* [P8-b-2c] 지도 해석 (backend analysis_map_insight) */
+export interface MapWhy {
+  cost: number; direct: number; common: number; other: number; rev: number;
+  per: { rev: number | null; cost: number | null; km: number | null; dwell: number | null; visit_rate: number | null; visit_days: number };
+}
+export interface MapType { key: string; label: string; desc: string; n: number; rev: number; cost: number; excess: number }
+export interface MapBase {
+  n: number; days: number; avg_ratio: number | null; rev_per: number | null; cost_per: number | null; direct_per: number | null;
+  common_per: number | null; other_per: number | null; km_med: number | null; km_q: number | null; dwell_med: number | null;
+  dwell_q: number | null; rev_med: number | null; rev_q: number | null; rare: number; high: number; good: number;
+}
+export interface MapGu {
+  gu: string; rev: number; cost: number; n: number; addr: number; excess: number; ratio: number | null; mul: number | null;
+  band: number | null; per_day: number | null; km_per: number | null; types: Record<string, number>;
+  top: Array<{ address_id: number; name: string | null; excess: number; type: string | null; mul: number | null }>;
+  mgrs: Array<{ key: number; name: string; n: number; share: number | null }>;
+}
+export interface MapCellM {
+  key: string; label: string; bounds: [number, number, number, number]; dist_km: number; gu: string[]; addr: number;
+  rev: number; cost: number; n: number; mul: number | null; band: number | null; excess: number; per_day: number | null;
+  km_per: number | null; types: Record<string, number>; top: { address_id: number; name: string | null; excess: number } | null;
 }
 export interface MapRoute {
   key: number; name: string; rev: number; cost: number; est: number; n: number; addr: number; per_day: number | null; km_per: number | null;
@@ -161,7 +180,9 @@ export interface MapView {
     rev: number; rev_total: number; off_map_rev: number; cost: number; est: number; avg_ratio: number | null; points: number; days: number;
     n: number; unmapped_cost: number; est_unplaced: number; zero_rev: { n: number; cost: number }; unrec_rev: number; whole?: MapWhole;
   };
-  points: MapPoint[]; grid: Record<string, MapCell[]>; routes: MapRoute[]; checks: { total?: number; route_rev: number; cost: number; est: number };
+  points: MapPoint[]; routes: MapRoute[];
+  types: MapType[]; base: MapBase; gu: MapGu[]; origin: { lat: number; lng: number } | null; grid_m: Record<string, MapCellM[]>;   // [P8-b-2c]
+  checks: { total?: number; gu?: number; grid?: number; route_rev: number; cost: number; est: number };
 }
 export const getMap = (from: string, to: string, meal: Meal, est: boolean) =>
   http<MapView>(`/api/analysis/map?${q(from, to, meal)}&est=${est}`);
