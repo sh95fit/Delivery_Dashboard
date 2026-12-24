@@ -10,7 +10,7 @@ import { errText } from "@/lib/form";
 import { num, won } from "@/lib/format";
 import { loadNaverMaps } from "@/features/map/MapSection";
 
-/* [P8-b-2d · P8-b-2e] 매출·비용 지도 — 탭 [권역 현황 | 배송지 | 권역 분석 | 격자 | 노선]. 금액 = /analysis/map·/analysis/route 그대로 (합계·저장값 불변)
+/* [P8-b-2d · P8-b-2e · P8-b-2f] 매출·비용 지도 — 탭 [권역 현황 | 배송지 | 권역 분석 | 격자 | 노선]. 금액 = /analysis/map·/analysis/route 그대로 (합계·저장값 불변)
  * 선택 = 그림자 + 진한 색 + 흰 테두리로 띄움 · 해제 = 같은 대상 다시 클릭 · 빈 지도 클릭 · Esc · '해제' 버튼 */
 type Tab = "stat" | "points" | "gu" | "grid" | "routes";
 type StatKey = "meals" | "addr" | "accounts" | "rev" | "cost" | "ratio";
@@ -28,8 +28,9 @@ const HIGH_TYPES = ["zero", "far", "dwell", "rare", "small", "high"];
 const TYPE_COLOR: Record<string, string> = {
   zero: "#111827", far: "#dc2626", dwell: "#ea580c", rare: "#9333ea", small: "#d97706", high: "#be123c", normal: "#9ca3af", good: "#2563eb",
 };
-const DENS_COLOR = ["#a7e3c4", "#5cc8b8", "#2fa4c7", "#2c6fb8", "#253494"];   // [P8-b-2e] 낮은 구간도 보이게
-const STAT_COLOR = ["#c4b5fd", "#a78bfa", "#7c3aed", "#5b21b6", "#2e1065"];
+const DENS_COLOR = ["#bfe6fb", "#7dd3fc", "#38bdf8", "#0ea5e9", "#0369a1"];   // [P8-b-2f] 2d 계열 · 낮은 단계 한 톤 진하게 · 높은 단계 밝게
+const STAT_COLOR = ["#d4dcff", "#c7d2fe", "#a5b4fc", "#818cf8", "#4f46e5"];
+const ROUTE_PAL = ["#2563eb", "#16a34a", "#9333ea", "#ea580c", "#0891b2", "#c026d3", "#65a30d", "#d97706", "#4f46e5", "#0d9488", "#db2777", "#7c3aed", "#059669", "#b45309", "#0284c7", "#a21caf", "#15803d", "#e11d48"];   // 노선 구분 색
 const RANK_COLOR = ["#b91c1c", "#f97316", "#eab308", "#60a5fa", "#1d4ed8"];
 const RANK_LABEL = ["선택 지표 상위 20%", "20~40%", "40~60%", "60~80%", "하위 20%"];
 /* [P8-b-2e] 노선 비교 지표 · 비용 구성 */
@@ -54,7 +55,8 @@ const WDS = "월화수목금토일";
 const GEO_URL = `${import.meta.env.BASE_URL}geo/seoul_gu_20261001.json`;
 const NO_GU = "구 미확인";
 const CENTER = { lat: 37.5172, lng: 127.0473 };
-const SH = 0.0016;   // 선택 그림자 오프셋 (도)
+const SHADOW: Array<[number, number]> = [[1.8, 0.07], [1.2, 0.1], [0.6, 0.14]];   // [P8-b-2f] 부드러운 그림자 3겹 (오프셋 배수, 진하기)
+const SEOUL_TABS: Tab[] = ["stat", "gu", "grid"];   // [P8-b-2f] 처음·전체 = 서울 구 전체
 const M_PER_DEG = (Math.PI * 6_371_008.8) / 180;
 const DOT: CSSProperties = { display: "inline-block", width: 10, height: 10, borderRadius: "50%", marginRight: 4, verticalAlign: "middle" };
 const CLICK: CSSProperties = { cursor: "pointer" };
@@ -271,6 +273,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
   const [routeSel, setRouteSel] = useState<number | null>(null);
   const [daySel, setDaySel] = useState<string | null>(null);
   const [rmetric, setRmetric] = useState<RouteMetric>("per_stop");   // [P8-b-2e]
+  const [rtHover, setRtHover] = useState<number | null>(null);   // [P8-b-2f] 목록 마우스 = 그 노선만 강조
   const [rv, setRv] = useState<RouteView | null>(null);
   const [rvLoading, setRvLoading] = useState(false);
   const [rvErr, setRvErr] = useState("");
@@ -356,6 +359,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
   const cells = useMemo(() => data?.grid_m?.[size] ?? [], [data, size]);
   const routes: MapRoute[] = useMemo(() => data?.routes ?? [], [data]);
   const origin = data?.origin ?? null;
+  const routeColor = useMemo(() => new Map(routes.map((r, i) => [r.key, ROUTE_PAL[i % ROUTE_PAL.length]] as [number, string])), [routes]);
   const maxRev = useMemo(() => pts.reduce((m, p) => Math.max(m, p.rev), 0), [pts]);
   const hot = useMemo(() => {   // 노선별 비용률을 끌어올리는 배송지 1~3위 (초과 비용 > 0)
     const m = new Map<number, MapPoint[]>();
@@ -409,7 +413,15 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
     const la = xs.map(([a]) => a), ln = xs.map(([, b]) => b);
     fitBox(Math.min(...la), Math.min(...ln), Math.max(...la), Math.max(...ln));
   };
-  const fitAll = () => {
+  const fitSeoul = () => {   // [P8-b-2f] 서울 구 경계 전체
+    if (!guShapes.size) return false;
+    let s0 = 90, w0 = 180, n0 = -90, e0 = -180;
+    guShapes.forEach((sh) => { const [a, b, c, d] = sh.bounds; s0 = Math.min(s0, a); w0 = Math.min(w0, b); n0 = Math.max(n0, c); e0 = Math.max(e0, d); });
+    fitBox(s0, w0, n0, e0, 12);
+    return true;
+  };
+  const fitAll = (t: Tab = tab) => {
+    if (SEOUL_TABS.includes(t) && fitSeoul()) return;
     if (pts.length === 0) return;
     const q = (xs: number[], f: number) => xs[Math.min(xs.length - 1, Math.max(0, Math.floor(xs.length * f)))];
     const la = pts.map((p) => p.lat as number).sort((a, b) => a - b);
@@ -439,7 +451,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
     fitBox(...c.bounds, 80);
   };
   const pickRoute = (k: number) => {
-    setPt(null); setDaySel(null); setRv(null);
+    setPt(null); setDaySel(null); setRv(null); setRtHover(null);
     setRouteSel(routeSel === k ? null : k);
   };
   const pickPt = (p: MapPoint) => { setPt(p); go(p.lat, p.lng); };
@@ -451,7 +463,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
     if (rv.detail) {
       const st: LL2[] = rv.detail.stops.filter((s) => s.lat != null && s.lng != null).map((s) => [s.lat as number, s.lng as number] as LL2);
       fitCoords(rv.detail.path.length > 1 ? rv.detail.path : st);
-    } else fitCoords(rv.days.flatMap((d) => d.line));
+    } else fitCoords(rv.days.flatMap((d) => (d.road && d.road.length > 1 ? d.road : d.line)));
   }, [rv]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {   // 그리기
@@ -466,10 +478,13 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
     };
     const poly = (r: number[][], o: any) => { const pg = new nv.maps.Polygon({ map, paths: [r.map(([ln, la]) => LL(la, ln))], ...o }); out.push(pg); return pg; };
     const line = (path: LL2[], o: any) => { const pl = new nv.maps.Polyline({ map, path: path.map(([la, ln]) => LL(la, ln)), ...o }); out.push(pl); return pl; };
-    const raise = (rings: number[][][], color: string, onClick: () => void) => {   // 선택 = 그림자 + 진한 색 + 흰 테두리
-      for (const r of rings) poly(r.map(([ln, la]) => [ln + SH * 1.2, la - SH]), { fillColor: "#0f172a", fillOpacity: 0.32, strokeOpacity: 0, clickable: false, zIndex: 5 });
+    const raise = (rings: number[][][], color: string, onClick: () => void) => {   // [P8-b-2f] 선택 = 부드러운 그림자 + 얇은 진한 테두리
+      let bs = 90, bn = -90, bw = 180, be = -180;
+      for (const r of rings) for (const [ln, la] of r) { bs = Math.min(bs, la); bn = Math.max(bn, la); bw = Math.min(bw, ln); be = Math.max(be, ln); }
+      const k0 = Math.max(0.0003, Math.min(0.0025, Math.max(bn - bs, be - bw) * 0.015));
+      SHADOW.forEach(([k, op], idx) => { for (const r of rings) poly(r.map(([ln, la]) => [ln + k0 * k * 0.8, la - k0 * k]), { fillColor: "#0f172a", fillOpacity: op, strokeOpacity: 0, clickable: false, zIndex: 4 + idx }); });
       for (const r of rings) {
-        const pg = poly(r, { fillColor: color, fillOpacity: 0.92, strokeColor: "#ffffff", strokeWeight: 3, strokeOpacity: 1, clickable: true, zIndex: 6 });
+        const pg = poly(r, { fillColor: color, fillOpacity: 0.9, strokeColor: "#1e293b", strokeWeight: 1.5, strokeOpacity: 0.85, clickable: true, zIndex: 8 });
         nv.maps.Event.addListener(pg, "click", hit(onClick));
       }
     };
@@ -491,9 +506,9 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
         const [s, w, n, e] = c.bounds;
         const f = cellFill(c);
         const on = cellSel === c.key;
-        if (on) out.push(new nv.maps.Rectangle({ map, bounds: new nv.maps.LatLngBounds(LL(s - SH, w + SH * 1.2), LL(n - SH, e + SH * 1.2)), fillColor: "#0f172a", fillOpacity: 0.32, strokeOpacity: 0, clickable: false, zIndex: 5 }));
+        if (on) { const k0 = Math.max(0.0003, Math.min(0.0025, (n - s) * 0.04)); SHADOW.forEach(([k, op], idx) => out.push(new nv.maps.Rectangle({ map, bounds: new nv.maps.LatLngBounds(LL(s - k0 * k, w + k0 * k * 0.8), LL(n - k0 * k, e + k0 * k * 0.8)), fillColor: "#0f172a", fillOpacity: op, strokeOpacity: 0, clickable: false, zIndex: 4 + idx }))); }
         const rect = new nv.maps.Rectangle({ map, bounds: new nv.maps.LatLngBounds(LL(s, w), LL(n, e)), fillColor: f.color,
-          fillOpacity: on ? 0.92 : cellSel ? f.opacity * 0.4 : f.opacity, strokeColor: on ? "#ffffff" : "#475569", strokeWeight: on ? 3 : 1, strokeOpacity: on ? 1 : 0.55, clickable: true, zIndex: on ? 6 : 3 });
+          fillOpacity: on ? 0.92 : cellSel ? f.opacity * 0.4 : f.opacity, strokeColor: on ? "#1e293b" : "#475569", strokeWeight: on ? 1.5 : 1, strokeOpacity: on ? 0.85 : 0.55, clickable: true, zIndex: on ? 8 : 3 });
         nv.maps.Event.addListener(rect, "click", hit(() => pickCell(c)));
         out.push(rect);
       }
@@ -502,14 +517,15 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
       if (routeSel == null) {
         for (const r of routes) {
           if (r.hull.length < 3) continue;
-          const pg = new nv.maps.Polygon({ map, paths: [r.hull.map(([la, ln]) => LL(la, ln))], fillColor: bandColor(r.band), fillOpacity: 0.07,
-            strokeColor: bandColor(r.band), strokeWeight: 1.5, strokeOpacity: 0.6, clickable: true, zIndex: 1 });
+          const pg = new nv.maps.Polygon({ map, paths: [r.hull.map(([la, ln]) => LL(la, ln))], fillColor: routeColor.get(r.key) ?? "#64748b", fillOpacity: rtHover === r.key ? 0.2 : rtHover != null ? 0.02 : 0.06,
+            strokeColor: routeColor.get(r.key) ?? "#64748b", strokeWeight: rtHover === r.key ? 3 : 1.5, strokeOpacity: rtHover != null && rtHover !== r.key ? 0.15 : 0.85, clickable: true, zIndex: rtHover === r.key ? 3 : 1 });
           nv.maps.Event.addListener(pg, "click", hit(() => pickRoute(r.key)));
           out.push(pg);
         }
-        hot.forEach((list) => list.forEach((p, i) => {
+        hot.forEach((list, rk) => list.forEach((p, i) => {
+          const rc0 = routeColor.get(rk) ?? "#dc2626"; const dim = rtHover != null && rtHover !== rk; const rn = (routes.find((x) => x.key === rk)?.name ?? "").replace(/"/g, "");
           const on = pt?.address_id === p.address_id;
-          const html = `<div title="${(p.name ?? "").replace(/"/g, "")}" style="transform:translate(-50%,-50%);width:${on ? 26 : 20}px;height:${on ? 26 : 20}px;border-radius:50%;background:#dc2626;color:#fff;font-size:11px;font-weight:700;`
+          const html = `<div title="${rn} · ${i + 1}위 · ${(p.name ?? "").replace(/"/g, "")} · 초과 ${num(p.excess)}원" style="transform:translate(-50%,-50%);width:${on ? 26 : 20}px;height:${on ? 26 : 20}px;border-radius:50%;background:${rc0};opacity:${dim ? 0.18 : 1};color:#fff;font-size:11px;font-weight:700;`
             + `display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.5);cursor:pointer">${i + 1}</div>`;
           const mk = new nv.maps.Marker({ map, position: LL(p.lat as number, p.lng as number), icon: { content: html, anchor: new nv.maps.Point(0, 0) }, zIndex: on ? 60 : 40 - i });
           nv.maps.Event.addListener(mk, "click", hit(() => setPt(on ? null : p)));
@@ -518,7 +534,10 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
       } else if (rv) {
         const o = rv.origin;
         if (rv.detail) {
-          if (rv.detail.path.length > 1) line(rv.detail.path, { strokeColor: "#b91c1c", strokeWeight: 5, strokeOpacity: 0.85, clickable: false, zIndex: 5 });
+          const segs = rv.detail.segs ?? [];
+          if (segs.length) segs.forEach((g) => { if (g.path.length > 1) line(g.path, g.road ? { strokeColor: "#b91c1c", strokeWeight: 5, strokeOpacity: 0.85, clickable: false, zIndex: 5 }
+            : { strokeColor: "#64748b", strokeWeight: 3, strokeOpacity: 0.85, strokeStyle: "shortdash", clickable: false, zIndex: 4 }); });
+          else if (rv.detail.path.length > 1) line(rv.detail.path, { strokeColor: "#b91c1c", strokeWeight: 5, strokeOpacity: 0.85, clickable: false, zIndex: 5 });
           rv.detail.stops.forEach((s) => {
             if (s.lat == null || s.lng == null) return;
             const html = `<div title="${(s.name ?? "").replace(/"/g, "")}" style="transform:translate(-50%,-50%);min-width:20px;height:20px;padding:0 4px;border-radius:10px;background:${s.rare ? "#f97316" : "#1e3a8a"};`
@@ -528,7 +547,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
         } else {
           rv.days.filter((d) => d.by[rmetric]?.rank != null).sort((a, b) => (b.by[rmetric].rank ?? 0) - (a.by[rmetric].rank ?? 0)).forEach((d) => {
             const rk = d.by[rmetric];
-            const path: LL2[] = o ? [[o.lat, o.lng], ...d.line] : [...d.line];
+            const path: LL2[] = d.road && d.road.length > 1 ? d.road : o ? [[o.lat, o.lng], ...d.line] : [...d.line];   // [P8-b-2f] 도로 경로 우선
             if (path.length < 2) return;
             const top = (rk.rank ?? 99) <= 3;
             const pl = line(path, { strokeColor: RANK_COLOR[rk.band ?? 4] ?? "#9ca3af", strokeWeight: top ? 6 : rk.high ? 4 : 3, strokeOpacity: top ? 0.95 : 0.6, clickable: true, zIndex: top ? 10 : 7 - (rk.band ?? 4) });
@@ -551,15 +570,15 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
       out.push(mk);
     }
     overlaysRef.current = out;
-  }, [ready, tab, stat, statBr, gst, guShapes, guBy, guMetric, guBr, guMax, guSel, cells, gridMetric, cellBr, cellMax, cellSel, origin, routes, routeSel, rv, rmetric, hot, shown, colorBy, maxRev, pt]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, tab, stat, statBr, gst, guShapes, guBy, guMetric, guBr, guMax, guSel, cells, gridMetric, cellBr, cellMax, cellSel, origin, routes, routeSel, rv, rmetric, hot, routeColor, rtHover, shown, colorBy, maxRev, pt]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {   // 조회 조건이 바뀔 때만 화면 맞춤
     if (!ready || pts.length === 0) return;
-    const k = `${from}|${to}|${meal}`;
+    const k = `${from}|${to}|${meal}|${SEOUL_TABS.includes(tab) && guShapes.size > 0 ? "seoul" : "pts"}`;
     if (fitRef.current === k) return;
     fitRef.current = k;
     fitAll();
-  }, [ready, pts, from, to, meal]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, pts, from, to, meal, tab, guShapes]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const s = data?.summary;
   const base = data?.base ?? null;
@@ -700,11 +719,11 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
     }
     if (routeSel == null) return (
       <>
-        <p className="small muted">빨간 번호 = 그 노선 비용률을 끌어올리는 배송지 1~3위 (누르면 이유). 노선 영역·표를 누르면 일자별 경로·비용 순위.</p>
+        <p className="small muted">번호 핀(노선 색) = 그 노선 비용률을 끌어올리는 배송지 1~3위 (누르면 이유). 노선 영역·표를 누르면 일자별 경로·비용 순위.</p>
         <DataTable columns={[{ label: "노선" }, { label: "평균 대비", num: true }, { label: "초과", num: true }, { label: "하루 건", num: true }]}>
           {rtRows.map((r) => (
-            <tr key={r.key} style={CLICK} onClick={() => pickRoute(r.key)}>
-              <td><span style={{ ...DOT, background: bandColor(r.band) }} />{r.name}
+            <tr key={r.key} style={{ ...CLICK, background: rtHover === r.key ? "#f1f5f9" : undefined }} onClick={() => pickRoute(r.key)} onMouseEnter={() => setRtHover(r.key)} onMouseLeave={() => setRtHover(null)}>
+              <td><span style={{ ...DOT, background: routeColor.get(r.key) ?? "#64748b" }} />{r.name}
                 <div className="small muted">{(hot.get(r.key) ?? []).map((p, i) => `${i + 1}.${p.name ?? p.address_id}`).join(" · ") || "끌어올리는 배송지 없음"}</div></td>
               <td className="num">{mulTxt(r.mul)}</td><td className="num">{num(r.excess)}</td><td className="num">{r.per_day ?? "-"}</td>
             </tr>
@@ -736,6 +755,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
               {rv.flat[rmetric] && <p className="small" style={DASHED}>{nm} 날짜별 차이가 작은 노선입니다 (상위 10% = 중앙값의 {rv.spread[rmetric] ?? "-"}배) — 특별히 비싼 날이 거의 없다는 뜻</p>}
               {rv.no_delivery.n > 0 && <p className="small" style={DASHED}>배송 없는 근무일 {rv.no_delivery.n}일 · 비용 {won(rv.no_delivery.cost)} — 순위 제외 (비용 기록은 있으나 이 노선 배송 기록 없음) · {rv.no_delivery.dates.map((x) => x.slice(5)).join(", ")}</p>}
               {rv.no_cost.n > 0 && <p className="small" style={DASHED}>비용 0원 배송일 {rv.no_cost.n}일 — 순위 제외 (그날 비용이 다른 노선 번호에 기록됐을 수 있음) · {rv.no_cost.dates.map((x) => x.slice(5)).join(", ")}</p>}
+              {(rv.few?.n ?? 0) > 0 && rv.few && <p className="small" style={DASHED}>소량 배송일 {rv.few.n}일 · 비용 {won(rv.few.cost)} — 같은 달 배송 곳 중앙값의 {Math.round(rv.few.share * 100)}% 이하(최소 {rv.few.min}곳)라 배송 외 근무 비중이 큰 날 · 건당 비용·물류비율 순위와 기준에서 제외 (일 비용 순위에는 포함) · {rv.few.dates.map((x) => x.slice(5)).join(", ")}</p>}
               <div className="calc-step">월별 기준 (배송일 중앙값)</div>
               <DataTable columns={[{ label: "월" }, { label: "배송일/전체", num: true }, { label: "일 비용", num: true }, { label: "인건비", num: true }, { label: "배송", num: true }, { label: "건당", num: true }, { label: "물류비율", num: true }]}>
                 {ms.map((mo) => { const b = rv.months[mo]; return (
@@ -779,6 +799,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
                 <b>이유 (같은 달 {day.month} 중앙값 대비)</b>
                 {day.skip === "no_delivery" ? <div>배송 기록 없는 근무일 — 비용 {won(day.cost)}은 근무·대기 등으로 발생</div>
                   : day.skip === "no_cost" ? <div>비용 0원 배송일 — 비용 기록이 다른 노선 번호에 있을 수 있음</div>
+                  : day.few && rmetric !== "cost" ? <div>소량 배송일 — 배송 {day.stops}곳 (같은 달 기준 {day.few_limit}곳 이하) · 비용 {won(day.cost)} 대부분이 배송 외 근무라 건당 비교에서 제외. 일 비용 탭에서 순위 확인</div>
                   : r.high ? <ul style={{ margin: "4px 0 0 16px", padding: 0 }}>{r.reasons.map((x) => <li key={x.key}>{x.text}</li>)}</ul>
                   : <div className="muted">같은 달 평소 수준 — 상위 20% 경계 {mFmt(rmetric, mb?.p80?.[rmetric] ?? null)} 이하이거나 중앙값과 차이가 작음</div>}
               </div>
@@ -801,6 +822,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
                 ))}
                 <tr><td>이동 · 건당</td><td className="num">{kmTxt(day.km)} · {kmTxt(day.km_per)}</td><td className="num">{kmTxt(mb?.km)} · {kmTxt(mb?.km_per)}</td><td /></tr>
               </DataTable>
+              {rv.detail?.cov && rv.detail.cov.n > 0 && <p className="small muted">도로 경로 {rv.detail.cov.road}/{rv.detail.cov.n}구간{rv.detail.cov.road < rv.detail.cov.n ? " — 나머지는 저장된 도로 경로가 없어 회색 점선(직선)으로 표시" : ""}</p>}
               {rv.detail && (
                 <DataTable columns={[{ label: "순서" }, { label: `배송지 (주황 = 드문 곳: 기간 ${rv.rare_max}일 이하)` }, { label: "순매출", num: true }]}>
                   {rv.detail.stops.map((x) => (
@@ -902,9 +924,9 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
           )}
           {tab === "routes" && (
             <p className="small">
-              {routeSel == null ? <>{bandLegend} <span className="muted">· 영역 = 담당 배송지를 감싼 범위 · 빨간 번호 = 비용률을 끌어올리는 배송지</span></>
-                : daySel ? <span className="muted">빨간 선 = 그날 실제 도로 경로 · 번호 = 배송 순서 · 주황 = 평소 안 가는 곳</span>
-                : <>{RANK_COLOR.map((c, i) => <span key={c} style={{ marginRight: 10 }}><span style={{ ...DOT, background: c }} />{RANK_LABEL[i]}</span>)}<span className="muted">· 굵은 선 = 비싼 상위 3일 · 선 = 배송지 순서 직선 연결 (날짜 클릭 = 실제 도로)</span></>}
+              {routeSel == null ? <span className="muted">색 = 노선 구분 (목록 점과 같은 색) · 영역 = 담당 배송지를 감싼 범위 · 번호 핀 = 그 노선 비용률을 끌어올리는 배송지 1~3위 (초과 비용 큰 순 · 마우스 = 노선·금액) · 목록에 마우스를 올리면 그 노선만 강조</span>
+                : daySel ? <span className="muted">빨간 선 = 그날 실제 도로 경로 · 회색 점선 = 도로 경로가 저장되지 않은 구간(직선) · 번호 = 배송 순서 · 주황 = 드문 곳</span>
+                : <>{RANK_COLOR.map((c, i) => <span key={c} style={{ marginRight: 10 }}><span style={{ ...DOT, background: c }} />{RANK_LABEL[i]}</span>)}<span className="muted">· 굵은 선 = 상위 3일 · 선 = 그날 실제 도로 경로 (저장 안 된 구간은 직선) · 날짜 클릭 = 그날만 자세히</span></>}
             </p>
           )}
         </>
@@ -916,7 +938,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
           <div style={CTRL}>
             <button type="button" style={CTRL_BTN} title="확대" onClick={() => zoomBy(1)}>＋</button>
             <button type="button" style={CTRL_BTN} title="축소" onClick={() => zoomBy(-1)}>－</button>
-            <button type="button" style={CTRL_BTN} title="배송지 전체 (먼 2.5% 제외)" onClick={fitAll}>전체</button>
+            <button type="button" style={CTRL_BTN} title={SEOUL_TABS.includes(tab) ? "서울 구 전체" : "배송지 전체 (먼 2.5% 제외)"} onClick={() => fitAll()}>전체</button>
             {origin && <button type="button" style={CTRL_BTN} title="출발지로 이동" onClick={() => go(origin.lat, origin.lng, 13)}>출발지</button>}
             {hasSel && <button type="button" style={{ ...CTRL_BTN, background: "#1e293b", color: "#fff" }} title="선택 해제 (Esc)" onClick={() => clearRef.current()}>해제 ✕</button>}
           </div>

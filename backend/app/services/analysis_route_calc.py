@@ -1,4 +1,4 @@
-"""[P8-b-2d · P8-b-2e] 노선 일자별 비용 순위 · 비싼 이유 — 순수 함수 (DB 없음, 단위 테스트 대상).
+"""[P8-b-2d · P8-b-2e · P8-b-2f] 노선 일자별 비용 순위 · 비싼 이유 — 순수 함수 (DB 없음, 단위 테스트 대상).
 
 [P8-b-2e] 2026-12-23 진단 (9~11월): 일 비용 대부분이 인건비이고 월 일할 차이(최환영 9월 136,232 / 기간 중앙 125,334)가
 일 비용 순위를 좌우 → 비교는 '같은 달' 안에서, 기본 지표 = 건당 비용. 배송 없는 근무일·비용 0원 배송일은 순위에서 분리.
@@ -25,6 +25,10 @@ FLAT = 1.1
 RARE_SHARE = 0.05
 RARE_MIN = 2
 RARE_MIN_DAYS = 5
+FEW_SHARE = 0.25   # [P8-b-2f] 소량 배송일 = 같은 달 배송 곳 중앙값의 25% 이하 (최소 FEW_MIN곳)
+FEW_MIN = 2
+ROAD_MAX = 200   # [P8-b-2f] 순위 보기 하루 도로 경로 점 상한
+PER_KEYS = ("per_stop", "ratio", "km_per")   # 소량 배송일 제외하고 중앙값 계산
 PARTS = (("labor", ("labor", "labor_est", "ot_expected"), "인건비"),
          ("incentive", ("incentive",), "실적(인센티브)"),
          ("extras", ("extras",), "부가 비용"),
@@ -64,7 +68,9 @@ def _ids(v):
 
 
 def _val(d, m):
-    return None if d["skip"] else d[m]
+    if d["skip"] or (d.get("few") and m != "cost"):   # [P8-b-2f] 소량 배송일은 일 비용 순위에만
+        return None
+    return d[m]
 
 
 def _new(d):
@@ -74,10 +80,11 @@ def _new(d):
 
 def _base(ds):
     work = [d for d in ds if not d["skip"]]
-    b = {k: _med([d[k] for d in work]) for k in BASE_KEYS}
+    full = [d for d in work if not d.get("few")]
+    b = {k: _med([d[k] for d in (full if k in PER_KEYS else work)]) for k in BASE_KEYS}
     b["parts"] = {k: _med([d["parts"][k] for d in work]) for k in PART_KEYS}
-    b["p80"] = {m: _q([d[m] for d in work], Q_HI) for m in METRICS}
-    b["n"], b["n_work"] = len(ds), len(work)
+    b["p80"] = {m: _q([_val(d, m) for d in work], Q_HI) for m in METRICS}
+    b["n"], b["n_work"], b["n_few"] = len(ds), len(work), len(work) - len(full)
     return b
 
 
@@ -137,6 +144,14 @@ def build(cost_rows, stop_rows, leg_rows) -> dict:
                      "skip": "no_delivery" if n == 0 else ("no_cost" if x["cost"] <= 0 else None),
                      "rare": rare, "line": x["line"]})
     days.sort(key=lambda d: d["date"])
+    mstops: dict = {}
+    for d in days:
+        if d["stops"]:
+            mstops.setdefault(d["month"], []).append(d["stops"])
+    for d in days:
+        md = _med(mstops.get(d["month"], []))
+        lim = max(FEW_MIN, math.ceil(md * FEW_SHARE)) if md else FEW_MIN
+        d["few"], d["few_limit"] = bool(not d["skip"] and d["stops"] <= lim), lim
     months: dict = {}
     for d in days:
         months.setdefault(d["month"], []).append(d)
@@ -164,17 +179,19 @@ def build(cost_rows, stop_rows, leg_rows) -> dict:
     for w in range(7):
         g = [d for d in work if d["wd"] == w]
         if g:
-            ps = [d["per_stop"] for d in g if d["per_stop"] is not None]
-            rs = [d["ratio"] for d in g if d["ratio"] is not None]
+            ps = [d["per_stop"] for d in g if _val(d, "per_stop") is not None]
+            rs = [d["ratio"] for d in g if _val(d, "ratio") is not None]
             wd.append({"wd": w, "label": WD[w], "n": len(g), "avg": round(sum(d["cost"] for d in g) / len(g)),
                        "per_stop": round(sum(ps) / len(ps)) if ps else None,
                        "ratio": round(sum(rs) / len(rs), 1) if rs else None})
     nod = [d for d in days if d["skip"] == "no_delivery"]
     noc = [d for d in days if d["skip"] == "no_cost"]
+    few = [d for d in days if d.get("few")]
     return {"days": days, "base": _base(days), "months": mbase, "wd": wd, "spread": spread, "flat": flat,
             "min_gap": MIN_GAP, "rare_max": rare_max, "part_labels": PART_LABEL,
             "no_delivery": {"n": len(nod), "cost": sum(d["cost"] for d in nod), "dates": [d["date"] for d in nod]},
-            "no_cost": {"n": len(noc), "dates": [d["date"] for d in noc]}}
+            "no_cost": {"n": len(noc), "dates": [d["date"] for d in noc]},
+            "few": {"n": len(few), "cost": sum(d["cost"] for d in few), "dates": [d["date"] for d in few], "share": FEW_SHARE, "min": FEW_MIN}}
 
 
 def _hi(v, m):
@@ -215,4 +232,72 @@ def reasons(d, m, mb) -> list:
                           for r in d["rare"][:3])
         out.append({"key": "rare", "text": f"드문 배송지 {len(d['rare'])}곳: {names}{' 외' if len(d['rare']) > 3 else ''}"})
     return out
+# [P8-b-2f] 도로 경로 (route_legs.path) — 순위 보기·상세 공용
+def _pt(q):
+    if isinstance(q, dict):
+        la, ln = q.get("lat", q.get("y")), q.get("lng", q.get("lon", q.get("x")))
+    elif isinstance(q, (list, tuple)) and len(q) >= 2:
+        ln, la = q[0], q[1]
+    else:
+        return None
+    try:
+        la, ln = float(la), float(ln)
+    except (TypeError, ValueError):
+        return None
+    if 30 < ln < 40 and 120 < la < 135:
+        la, ln = ln, la
+    if not (30 < la < 40 and 120 < ln < 135):
+        return None
+    return [round(la, 5), round(ln, 5)]
+
+
+def road_path(v) -> list:
+    if isinstance(v, (bytes, bytearray)):
+        v = v.decode("utf-8", "ignore")
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except ValueError:
+            return []
+    if isinstance(v, dict):
+        v = v.get("path") or v.get("coords") or v.get("coordinates") or []
+    if not isinstance(v, (list, tuple)):
+        return []
+    return [p for p in (_pt(q) for q in v) if p]
+
+
+def thin(xs, n=ROAD_MAX):
+    if len(xs) <= n:
+        return list(xs)
+    step = math.ceil(len(xs) / n)
+    out = list(xs[::step])
+    if out[-1] != xs[-1]:
+        out.append(xs[-1])
+    return out
+
+
+def roads(legs, origin=None) -> dict:
+    by: dict = {}
+    for lg in legs:
+        d = str(lg["route_date"])
+        x = by.get(d)
+        if x is None:
+            st = [round(float(origin["lat"]), 5), round(float(origin["lng"]), 5)] if origin else None
+            x = by[d] = {"segs": [], "n": 0, "road": 0, "last": st}
+        x["n"] += 1
+        seg = road_path(lg.get("path"))
+        to = None
+        if lg.get("to_lat") is not None and lg.get("to_lng") is not None and lg.get("status") != "unreachable":
+            to = [round(float(lg["to_lat"]), 5), round(float(lg["to_lng"]), 5)]
+        if len(seg) >= 2:
+            x["road"] += 1
+            x["segs"].append({"road": True, "path": seg})
+            x["last"] = seg[-1]
+        elif to is not None:
+            if x["last"] is not None and x["last"] != to:
+                x["segs"].append({"road": False, "path": [x["last"], to]})
+            x["last"] = to
+    for x in by.values():
+        x.pop("last", None)
+    return by
 # END analysis_route_calc.py

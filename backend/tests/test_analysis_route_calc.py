@@ -66,3 +66,37 @@ def test_rare_visits_and_leg_km():
     d = {x["date"]: x for x in out["days"]}["2026-11-05"]
     assert out["rare_max"] == 2
     assert d["rare"] == [{"address_id": 99, "name": "먼곳", "visits": 1, "km": 4.2}]
+
+
+def test_few_stop_day_excluded_from_per_stop():   # [P8-b-2f]
+    ds = [f"2026-09-{i:02d}" for i in range(1, 8)]
+    cost = [_cost(d, 120000, 20000) for d in ds]
+    stops = []
+    for d in ds:
+        stops += _stops(d, 1 if d == ds[3] else 28)
+    out = rc.build(cost, stops, [])
+    by = {d["date"]: d for d in out["days"]}
+    few = by[ds[3]]
+    assert few["few"] and few["few_limit"] == 7
+    assert few["by"]["per_stop"]["rank"] is None and few["by"]["ratio"]["rank"] is None
+    assert few["by"]["cost"]["rank"] is not None
+    assert out["few"]["n"] == 1 and out["few"]["cost"] == 140000 and out["few"]["dates"] == [ds[3]]
+    assert out["months"]["2026-09"]["stops"] == 28 and out["months"]["2026-09"]["per_stop"] == 5000
+    assert not any(d["by"]["per_stop"]["high"] for d in out["days"])
+    assert sum(d["cost"] for d in out["days"]) == 980000
+
+
+def test_road_path_and_roads():   # [P8-b-2f]
+    assert rc.road_path('[[127.01, 37.5], [127.02, 37.51]]') == [[37.5, 127.01], [37.51, 127.02]]
+    assert rc.road_path([{"lat": 37.5, "lng": 127.0}]) == [[37.5, 127.0]]
+    assert rc.road_path({"path": [[37.5, 127.0]]}) == [[37.5, 127.0]]
+    assert rc.road_path(None) == [] and rc.road_path("x") == []
+    legs = [{"route_date": "2026-11-02", "seq": 1, "path": [[127.0, 37.5], [127.01, 37.505]], "to_lat": 37.505, "to_lng": 127.01, "status": "ok"},
+            {"route_date": "2026-11-02", "seq": 2, "path": None, "to_lat": 37.51, "to_lng": 127.02, "status": "ok"},
+            {"route_date": "2026-11-02", "seq": 3, "path": None, "to_lat": 37.6, "to_lng": 127.1, "status": "unreachable"}]
+    r = rc.roads(legs, {"lat": 37.49, "lng": 126.99})["2026-11-02"]
+    assert r["n"] == 3 and r["road"] == 1
+    assert [g["road"] for g in r["segs"]] == [True, False]
+    assert r["segs"][1]["path"] == [[37.505, 127.01], [37.51, 127.02]]
+    assert len(rc.thin(list(range(1000)), 200)) <= 201 and rc.thin([1, 2], 200) == [1, 2]
+

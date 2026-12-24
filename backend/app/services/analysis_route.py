@@ -1,4 +1,4 @@
-"""[P8-b-2d · P8-b-2e] 노선 일자별 경로·비용 순위 조회 — SELECT만 (저장·합계 불변). 계산 = analysis_route_calc.
+"""[P8-b-2d · P8-b-2e · P8-b-2f] 노선 일자별 경로·비용 순위 조회 — SELECT만 (저장·합계 불변). 계산 = analysis_route_calc.
 범위 = 분석 시작일 ~ 비용 배분 저장 마지막 날 (그리드 뷰와 같음). day = 그날 실제 도로 경로 (route_legs.path)."""
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ SQL_COST = """SELECT work_date, manager_name, cost_total, extras, labor, labor_e
 WHERE manager_key = :m AND work_date BETWEEN :a AND :b"""
 SQL_STOPS = """SELECT work_date, stop_key, address_id, address_name, net_revenue, cancelled FROM fact_stop_day
 WHERE manager_id = :m AND work_date BETWEEN :a AND :b AND NOT is_internal"""
-SQL_LEGS = """SELECT route_date, seq, to_lat, to_lng, distance_m, status, to_stop_ids FROM route_legs
+SQL_LEGS = """SELECT route_date, seq, to_lat, to_lng, distance_m, status, to_stop_ids, path FROM route_legs
 WHERE manager_id = :m AND route_date BETWEEN :a AND :b ORDER BY route_date, seq"""
 SQL_PATH = """SELECT seq, path, to_stop_ids, to_lat, to_lng, status FROM route_legs
 WHERE manager_id = :m AND route_date = :d ORDER BY seq"""
@@ -38,22 +38,16 @@ def _range(frm: date, to: date):
 
 
 def _path(v) -> list:
-    """route_legs.path = NAVER [경도, 위도] 목록 → [[위도, 경도]]"""
-    if v is None:
-        return []
-    if isinstance(v, str):
-        try:
-            v = json.loads(v)
-        except ValueError:
-            return []
-    return [[round(float(q[1]), 5), round(float(q[0]), 5)] for q in v if isinstance(q, (list, tuple)) and len(q) >= 2]
+    """route_legs.path → [[위도, 경도]] — [P8-b-2f] 형식 처리는 analysis_route_calc.road_path"""
+    return rc.road_path(v)
 
 
 def route_view(frm: date, to: date, manager: int, day: date | None = None) -> dict:
     a, b = _range(frm, to)
     p = {"m": int(manager), "a": a, "b": b}
     cost = dash_db.rows(SQL_COST, p)
-    out = rc.build(cost, dash_db.rows(SQL_STOPS, p), dash_db.rows(SQL_LEGS, p))
+    legs = dash_db.rows(SQL_LEGS, p)
+    out = rc.build(cost, dash_db.rows(SQL_STOPS, p), legs)
     name = next((r["manager_name"] for r in cost if r.get("manager_name")), None)
     try:
         from app.services import route_leg_service as rls
@@ -62,6 +56,12 @@ def route_view(frm: date, to: date, manager: int, day: date | None = None) -> di
     except Exception:  # noqa: BLE001
         logger.exception("출발지 좌표 조회 실패")
         origin = None
+    roads = rc.roads(legs, origin)   # [P8-b-2f] 순위 보기도 실제 도로 경로 (하루 최대 ROAD_MAX점)
+    for d in out["days"]:
+        r = roads.get(d["date"])
+        if r:
+            d["road"] = rc.thin([q for g in r["segs"] for q in g["path"]], rc.ROAD_MAX)
+            d["road_cov"] = {"n": r["n"], "road": r["road"]}
     detail = None
     if day is not None:
         ds = day.isoformat()
@@ -69,13 +69,12 @@ def route_view(frm: date, to: date, manager: int, day: date | None = None) -> di
         if dd is None:
             raise ValueError(f"{ds}은(는) 이 노선의 분석 범위 운행일이 아닙니다")
         q = {"m": int(manager), "d": day}
-        path, order = [], {}
-        for i, lg in enumerate(dash_db.rows(SQL_PATH, q)):
-            seg = _path(lg.get("path"))
-            if not seg and lg.get("to_lat") is not None and lg.get("status") != "unreachable":
-                seg = [[round(float(lg["to_lat"]), 5), round(float(lg["to_lng"]), 5)]]
-            path.extend(seg)
-            for k in lg.get("to_stop_ids") or []:
+        legs_d = dash_db.rows(SQL_PATH, q)
+        rd = rc.roads([{**lg, "route_date": ds} for lg in legs_d], origin).get(ds, {"segs": [], "n": 0, "road": 0})
+        path = [pt for g in rd["segs"] for pt in g["path"]]
+        order = {}
+        for i, lg in enumerate(legs_d):
+            for k in rc._ids(lg.get("to_stop_ids")):
                 order.setdefault(str(k), i + 1)
         rare = {r["address_id"]: r.get("visits") for r in dd["rare"]}
         stops = []
@@ -87,7 +86,7 @@ def route_view(frm: date, to: date, manager: int, day: date | None = None) -> di
                           "meal": s.get("meal"), "rev": int(s.get("net_revenue") or 0),
                           "rare": s.get("address_id") in rare, "visits": rare.get(s.get("address_id"))})
         stops.sort(key=lambda s: (s["order"] is None, s["order"] or 0))
-        detail = {"date": ds, "path": path, "stops": stops}
+        detail = {"date": ds, "path": path, "stops": stops, "segs": rd["segs"], "cov": {"n": rd["n"], "road": rd["road"]}}
     return {"manager": int(manager), "name": name, "from": a.isoformat(), "to": b.isoformat(),
             "origin": origin, **out, "detail": detail}
 # END analysis_route.py
