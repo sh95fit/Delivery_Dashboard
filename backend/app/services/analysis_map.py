@@ -47,6 +47,19 @@ GROUP BY address_id, gu, account_id
 """   # [P8-b-2d] 권역 현황 — 구별 식수·고객사 수
 
 
+def _rev_rows(stops) -> list[dict]:
+    """[P8-b-2g-1] 지도 매출 = 분석 화면과 같은 배송 건 금액 (판매된 모든 상품, sales_calc.apply_lines).
+    노선 미연결(배송 기록 없는 주문)·직원식·취소 제외 -> 지도 밖 매출 = 노선 미연결 매출만."""
+    acc: dict = {}
+    for s in stops:
+        if s.get("unlinked") or s.get("is_internal") or s.get("cancelled"):
+            continue
+        k = (s.get("address_id"), s.get("account_id"), s.get("manager_id"), s.get("meal"))
+        acc[k] = acc.get(k, 0) + int(s.get("net_revenue") or 0)
+    return [{"address_id": a, "account_id": c, "manager_id": m, "meal": ml, "rev": v}
+            for (a, c, m, ml), v in acc.items()]
+
+
 def _origin(notes: list) -> dict | None:
     """[P8-b-2b] 격자 기준점 = 현재 출발지(물류센터). 실패하면 출발지 격자만 생략 (점·구는 그대로)."""
     try:
@@ -76,7 +89,7 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
             x["notes"].append("추정·예상 없음 — 전체 식사 탭에서만, 이 기간 금액 0")
     lk = links.load(x["notes"])   # [P8-b-1c] 부속 배송지 → 본 배송지 점 · 고객사 묶음 (표시 기준만, 합계 불변)
     lines = lk.remap_lines(lines, places)
-    rev_rows = lk.remap_rev(dash_db.rows(SQL_REV, p), places)
+    rev_rows = lk.remap_rev(_rev_rows(x["stops"]), places)   # [P8-b-2g-1] 분석 화면과 같은 원천
     if est_acc:
         est_acc = lk.sum_by_rep(est_acc)
     raw, routes, info = mc.build_points(lines, shares, places, rev_rows, est_acc, meal)
@@ -123,6 +136,7 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
         r["name"] = "계정 없음" if r["key"] == mc.NO_KEY else (mgr_name.get(r["key"]) or f"계정 {r['key']}")
 
     rev_total = int(calc.totals(x["stops"], a, b, is_open).get("net_revenue") or 0)
+    unlinked_rev = sum(int(s.get("net_revenue") or 0) for s in x["stops"] if s.get("unlinked"))   # [P8-b-2g-1]
     R = sum(q["rev"] for q in pts)
     base = sum(q["direct"] + q["common"] for q in pts)
     est_pts = sum(q["est"] for q in pts)
@@ -167,11 +181,11 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
                     "avg_ratio": round(avg * 100, 2) if avg else None, "points": len(pts), "days": days,
                     "n": sum(q["n"] for q in pts), "unmapped_cost": info["unmapped_cost"],
                     "est_unplaced": info["est_unplaced"],
-                    "zero_rev": {"n": len(zero), "cost": sum(q["cost"] for q in zero)}, "unrec_rev": unrec_rev, "whole": whole},
+                    "zero_rev": {"n": len(zero), "cost": sum(q["cost"] for q in zero)}, "unrec_rev": unrec_rev, "unlinked_rev": unlinked_rev, "whole": whole},
         "points": pts,
         "types": ins["types"], "base": ins["base"], "gu": ins["gu"], "origin": origin, "grid_m": gm,   # [P8-b-2b]
         "routes": rts, "gu_stats": gstats,
-        "checks": {"gu": ins["check"], "grid": gchk, "total": (total_cost - share - cs["exc"] - inter - cs["ops_unalloc"]) if total_cost is not None else 0,
+        "checks": {"gu": ins["check"], "grid": gchk, "off_map": rev_total - R - unlinked_rev, "total": (total_cost - share - cs["exc"] - inter - cs["ops_unalloc"]) if total_cost is not None else 0,
                    "route_rev": sum(r["rev"] for r in rts) + unrec_rev - R, "cost": base + info["unmapped_cost"] - share,
                    "est": (est_pts + info["est_unplaced"] - sum(int(v or 0) for v in est_acc.values())) if use_est else 0},
     }
