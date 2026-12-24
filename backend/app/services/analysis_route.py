@@ -21,8 +21,28 @@ SQL_LEGS = """SELECT route_date, seq, to_lat, to_lng, distance_m, status, to_sto
 WHERE manager_id = :m AND route_date BETWEEN :a AND :b ORDER BY route_date, seq"""
 SQL_PATH = """SELECT seq, path, to_stop_ids, to_lat, to_lng, status FROM route_legs
 WHERE manager_id = :m AND route_date = :d ORDER BY seq"""
-SQL_DSTOPS = """SELECT stop_key, address_id, address_name, lat, lng, meal, net_revenue FROM fact_stop_day
+SQL_DSTOPS = """SELECT work_date, stop_key, address_id, address_name, lat, lng, meal, net_revenue FROM fact_stop_day
 WHERE manager_id = :m AND work_date = :d AND NOT cancelled AND NOT is_internal"""
+
+
+# [P8-b-2g-3] 배송 건 순매출 = 판매된 모든 상품 (sales_calc.line_money: 직원식·취소 제외, 판매 − 환불)
+SQL_LREV = """SELECT l.work_date, CAST(l.delivery_id AS TEXT) AS stop_key,
+       SUM(CASE WHEN l.is_internal OR l.cancelled THEN 0 WHEN l.is_refund THEN -l.amount_ex ELSE l.amount_ex END) AS net
+FROM fact_sale_line l
+WHERE l.work_date BETWEEN :a AND :b AND l.delivery_id IS NOT NULL
+  AND CAST(l.delivery_id AS TEXT) IN (SELECT CAST(s.stop_key AS TEXT) FROM fact_stop_day s
+                                      WHERE s.manager_id = :m AND s.work_date BETWEEN :a AND :b)
+GROUP BY l.work_date, l.delivery_id"""
+SQL_LDAYS = "SELECT DISTINCT work_date FROM fact_sale_line WHERE work_date BETWEEN :a AND :b"
+
+
+def _lines(p):
+    """[P8-b-2g-3] 실패 시 저장값(fact_stop_day) 그대로 + rev_basis='saved' (화면 안내)."""
+    try:
+        return dash_db.rows(SQL_LREV, p), [r["work_date"] for r in dash_db.rows(SQL_LDAYS, p)], "lines"
+    except Exception:  # noqa: BLE001
+        logger.exception("노선 순매출(상품 행) 조회 실패 — 저장값 사용")
+        return [], [], "saved"
 
 
 def _range(frm: date, to: date):
@@ -47,7 +67,8 @@ def route_view(frm: date, to: date, manager: int, day: date | None = None) -> di
     p = {"m": int(manager), "a": a, "b": b}
     cost = dash_db.rows(SQL_COST, p)
     legs = dash_db.rows(SQL_LEGS, p)
-    out = rc.build(cost, dash_db.rows(SQL_STOPS, p), legs)
+    lrev, ldays, basis = _lines(p)   # [P8-b-2g-3] 분석·지도와 같은 순매출
+    out = rc.build(cost, rc.apply_rev(dash_db.rows(SQL_STOPS, p), lrev, ldays), legs)
     name = next((r["manager_name"] for r in cost if r.get("manager_name")), None)
     try:
         from app.services import route_leg_service as rls
@@ -78,7 +99,7 @@ def route_view(frm: date, to: date, manager: int, day: date | None = None) -> di
                 order.setdefault(str(k), i + 1)
         rare = {r["address_id"]: r.get("visits") for r in dd["rare"]}
         stops = []
-        for s in dash_db.rows(SQL_DSTOPS, q):
+        for s in rc.apply_rev(dash_db.rows(SQL_DSTOPS, q), lrev, ldays):
             stops.append({"order": order.get(str(s["stop_key"])), "stop_key": str(s["stop_key"]),
                           "address_id": s.get("address_id"), "name": s.get("address_name"),
                           "lat": float(s["lat"]) if s.get("lat") is not None else None,
@@ -88,5 +109,5 @@ def route_view(frm: date, to: date, manager: int, day: date | None = None) -> di
         stops.sort(key=lambda s: (s["order"] is None, s["order"] or 0))
         detail = {"date": ds, "path": path, "stops": stops, "segs": rd["segs"], "cov": {"n": rd["n"], "road": rd["road"]}}
     return {"manager": int(manager), "name": name, "from": a.isoformat(), "to": b.isoformat(),
-            "origin": origin, **out, "detail": detail}
+            "origin": origin, **out, "detail": detail, "rev_basis": basis}
 # END analysis_route.py

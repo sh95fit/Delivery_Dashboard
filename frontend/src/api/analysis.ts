@@ -221,6 +221,7 @@ export interface RouteView {
   no_delivery: { n: number; cost: number; dates: string[] }; no_cost: { n: number; dates: string[] };
   few?: { n: number; cost: number; dates: string[]; share: number; min: number };   // [P8-b-2f] 소량 배송일
   part_labels: Record<string, string>;
+  rev_basis?: "lines" | "saved";   // [P8-b-2g-3] 순매출 기준
   detail: { date: string; path: Array<[number, number]>; stops: RouteStop[];
     segs?: Array<{ road: boolean; path: Array<[number, number]> }>; cov?: { n: number; road: number } } | null;
 }

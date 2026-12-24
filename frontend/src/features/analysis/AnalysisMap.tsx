@@ -753,6 +753,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
               <div style={{ margin: "4px 0" }}>{seg(rmetric, setRmetric, RMETRICS)}</div>
               <p className="small muted">{RMETRIC_DESC[rmetric]} · 비교 기준 = <b>같은 달</b> 이 노선 배송일 (인건비가 월 일할이라 달마다 일 비용 수준이 다름) · 높음 = 같은 달 상위 20%이면서 중앙값의 {rv.min_gap}배 초과</p>
               {rv.flat[rmetric] && <p className="small" style={DASHED}>{nm} 날짜별 차이가 작은 노선입니다 (상위 10% = 중앙값의 {rv.spread[rmetric] ?? "-"}배) — 특별히 비싼 날이 거의 없다는 뜻</p>}
+              {rv.rev_basis === "saved" && <p className="small" style={DASHED}>판매 상품 행을 읽지 못해 저장된 배송 건 매출로 계산했습니다 — 기타 상품 등이 빠져 분석·지도 화면과 순매출·물류비율이 다를 수 있음</p>}
               {rv.no_delivery.n > 0 && <p className="small" style={DASHED}>배송 없는 근무일 {rv.no_delivery.n}일 · 비용 {won(rv.no_delivery.cost)} — 순위 제외 (비용 기록은 있으나 이 노선 배송 기록 없음) · {rv.no_delivery.dates.map((x) => x.slice(5)).join(", ")}</p>}
               {rv.no_cost.n > 0 && <p className="small" style={DASHED}>비용 0원 배송일 {rv.no_cost.n}일 — 순위 제외 (그날 비용이 다른 노선 번호에 기록됐을 수 있음) · {rv.no_cost.dates.map((x) => x.slice(5)).join(", ")}</p>}
               {(rv.few?.n ?? 0) > 0 && rv.few && <p className="small" style={DASHED}>소량 배송일 {rv.few.n}일 · 비용 {won(rv.few.cost)} — 같은 달 배송 곳 중앙값의 {Math.round(rv.few.share * 100)}% 이하(최소 {rv.few.min}곳)라 배송 외 근무 비중이 큰 날 · 건당 비용·물류비율 순위와 기준에서 제외 (일 비용 순위에는 포함) · {rv.few.dates.map((x) => x.slice(5)).join(", ")}</p>}

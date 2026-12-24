@@ -100,3 +100,13 @@ def test_road_path_and_roads():   # [P8-b-2f]
     assert r["segs"][1]["path"] == [[37.505, 127.01], [37.51, 127.02]]
     assert len(rc.thin(list(range(1000)), 200)) <= 201 and rc.thin([1, 2], 200) == [1, 2]
 
+
+def test_apply_rev_lines():   # [P8-b-2g-3] 판매된 모든 상품 기준 (까치공인중개사사무소 2026-10-20 사례)
+    stops = [{"work_date": "2026-10-20", "stop_key": "a", "net_revenue": 56000},
+             {"work_date": "2026-10-20", "stop_key": "b", "net_revenue": 1000},
+             {"work_date": "2026-10-21", "stop_key": "c", "net_revenue": 7000}]
+    lines = [{"work_date": "2026-10-20", "stop_key": "a", "net": 102947}]
+    out = rc.apply_rev(stops, lines, ["2026-10-20"])
+    assert [x["net_revenue"] for x in out] == [102947, 0, 7000]
+    assert stops[0]["net_revenue"] == 56000
+    assert rc.apply_rev(stops, [], []) == stops

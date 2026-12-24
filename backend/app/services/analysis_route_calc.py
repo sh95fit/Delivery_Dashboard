@@ -27,7 +27,7 @@ RARE_MIN = 2
 RARE_MIN_DAYS = 5
 FEW_SHARE = 0.25   # [P8-b-2f] 소량 배송일 = 같은 달 배송 곳 중앙값의 25% 이하 (최소 FEW_MIN곳)
 FEW_MIN = 2
-ROAD_MAX = 200   # [P8-b-2f] 순위 보기 하루 도로 경로 점 상한
+ROAD_MAX = 120   # [P8-b-2f] 순위 보기 하루 도로 경로 점 상한 · [P8-b-2g-3] 200→120 (응답 300KB 이하)
 PER_KEYS = ("per_stop", "ratio", "km_per")   # 소량 배송일 제외하고 중앙값 계산
 PARTS = (("labor", ("labor", "labor_est", "ot_expected"), "인건비"),
          ("incentive", ("incentive",), "실적(인센티브)"),
@@ -192,6 +192,18 @@ def build(cost_rows, stop_rows, leg_rows) -> dict:
             "no_delivery": {"n": len(nod), "cost": sum(d["cost"] for d in nod), "dates": [d["date"] for d in nod]},
             "no_cost": {"n": len(noc), "dates": [d["date"] for d in noc]},
             "few": {"n": len(few), "cost": sum(d["cost"] for d in few), "dates": [d["date"] for d in few], "share": FEW_SHARE, "min": FEW_MIN}}
+
+
+def apply_rev(stop_rows, line_rows, line_days) -> list:
+    """[P8-b-2g-3] 배송 건 순매출 = 판매된 모든 상품 합 (sales_calc.apply_lines와 같은 기준 · 분석·지도 화면과 같음).
+    line_rows = [{work_date, stop_key, net}] · line_days = 판매 행이 저장된 날 (그날 판매 행 없는 배송 건 = 0원, 없는 날 = 저장값)."""
+    days = {str(d)[:10] for d in line_days}
+    by = {(str(r["work_date"])[:10], str(r["stop_key"])): int(r.get("net") or 0) for r in line_rows}
+    out = []
+    for s in stop_rows:
+        d = str(s["work_date"])[:10]
+        out.append({**s, "net_revenue": by.get((d, str(s["stop_key"])), 0)} if d in days else s)
+    return out
 
 
 def _hi(v, m):
