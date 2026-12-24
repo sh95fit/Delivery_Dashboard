@@ -172,18 +172,22 @@ export interface MapRoute {
   key: number; name: string; rev: number; cost: number; est: number; n: number; addr: number; per_day: number | null; km_per: number | null;
   mul: number | null; band: number | null; excess: number; hull: Array<[number, number]>;
 }
+/* [P8-b-2g-2] 데이터 대사 — 배송 건 전체 = 지도 반영 + 제외 사유 (금액: 직원식 = 직원식 매출, 취소 = 취소 손실) */
+export interface MapReconRow { n: number; meals: number; net: number }
+export interface MapRecon { map: MapReconRow; unlinked: MapReconRow; internal: MapReconRow; cancelled: MapReconRow; no_addr: MapReconRow; visits: number }
 export interface MapWhole { total: number | null; share: number; exc: number; internal: number; ops_unalloc: number; off_map: number; ratio: number | null }   // [P8-b-2a-1]
 export interface MapView {
   meta: AnalysisMeta & { est: boolean };
   bands: number[]; band_rows: Array<{ band: number; label: string; n: number; rev: number; excess: number }>;
   summary: {
     rev: number; rev_total: number; off_map_rev: number; cost: number; est: number; avg_ratio: number | null; points: number; days: number;
-    n: number; unmapped_cost: number; est_unplaced: number; zero_rev: { n: number; cost: number }; unrec_rev: number; whole?: MapWhole;
+    n: number; unmapped_cost: number; est_unplaced: number; zero_rev: { n: number; cost: number }; unrec_rev: number; unlinked_rev?: number; whole?: MapWhole;
   };
   points: MapPoint[]; routes: MapRoute[];
   types: MapType[]; base: MapBase; gu: MapGu[]; origin: { lat: number; lng: number } | null; grid_m: Record<string, MapCellM[]>;   // [P8-b-2c]
+  recon?: MapRecon;   // [P8-b-2g-2]
   gu_stats?: Record<string, { meals: number; accounts: number }>;   // [P8-b-2d] 권역 현황
-  checks: { total?: number; gu?: number; grid?: number; route_rev: number; cost: number; est: number };
+  checks: { total?: number; gu?: number; grid?: number; off_map?: number; meals?: number; route_rev: number; cost: number; est: number };
 }
 export const getMap = (from: string, to: string, meal: Meal, est: boolean) =>
   http<MapView>(`/api/analysis/map?${q(from, to, meal)}&est=${est}`);

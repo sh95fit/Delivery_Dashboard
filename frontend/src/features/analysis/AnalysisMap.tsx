@@ -583,7 +583,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
   const s = data?.summary;
   const base = data?.base ?? null;
   const bad = data ? ([["전체 물류비", data.checks.total ?? 0], ["비용", data.checks.cost], ["노선 매출", data.checks.route_rev], ["추정", data.checks.est],
-    ["구 합계", data.checks.gu ?? 0], ["격자 합계", data.checks.grid ?? 0]] as Array<[string, number]>).filter(([, v]) => v) : [];
+    ["구 합계", data.checks.gu ?? 0], ["격자 합계", data.checks.grid ?? 0], ["지도 밖 매출", data.checks.off_map ?? 0], ["식수", data.checks.meals ?? 0]] as Array<[string, number]>).filter(([, v]) => v) : [];
   const sumG = (k: "meals" | "accounts") => Object.values(gst).reduce((a, v) => a + (v?.[k] ?? 0), 0);
   const tot: Record<StatKey, number | null> = { meals: sumG("meals"), addr: s?.points ?? 0, accounts: sumG("accounts"), rev: s?.rev ?? 0, cost: s?.cost ?? 0, ratio: s?.avg_ratio ?? null };
   const statRows = [...gus].sort((a, b) => (statOf(b, stat) ?? -1) - (statOf(a, stat) ?? -1));
@@ -853,7 +853,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
         <>
           <p className="small">
             배송지 <b>{num(s.points)}</b>곳 · 영업일 {num(s.days)}일 · 순매출 {won(s.rev)} · 지도에 놓인 물류비 {won(s.cost)}{s.est ? ` (+추정 ${won(s.est)})` : ""} · 평균 물류비율(지도 기준) <b>{pctTxt(s.avg_ratio)}</b>
-            {" · "}지도 밖 매출 {won(s.off_map_rev)} · 매출 0원 배송지 {num(s.zero_rev.n)}곳 (물류비 {won(s.zero_rev.cost)})
+            {" · "}노선 미연결 매출 {won(s.off_map_rev)} (아래 데이터 대사) · 매출 0원 배송지 {num(s.zero_rev.n)}곳 (물류비 {won(s.zero_rev.cost)})
           </p>
           {s.whole && s.whole.total != null && (
             <p className="small" style={BOX}>
@@ -875,7 +875,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
             ))}</p>
           )}
           {data.meta.notes.map((n, i) => <p key={i} className="small"><Chip tone="neutral">안내</Chip> {n}</p>)}
-          {bad.length > 0 && <ErrorBox message={`검산 차이: ${bad.map(([k, v]) => `${k} ${num(v)}원`).join(" · ")} — 지도 금액이 분석 화면과 다릅니다`} />}
+          {bad.length > 0 && <ErrorBox message={`검산 차이: ${bad.map(([k, v]) => `${k} ${num(v)}${k === "식수" ? "식" : "원"}`).join(" · ")} — 지도 금액이 분석 화면과 다릅니다`} />}
           {geoErr && <ErrorBox message={geoErr} />}
           {tab === "stat" && (
             <>
@@ -946,7 +946,46 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
         </div>
         <div style={{ maxHeight: 680, overflowY: "auto" }}>{right()}</div>
       </div>
+      {data?.recon && s && <Recon r={data.recon} s={s} checks={data.checks} meal={meal} />}
     </Panel>
+  );
+}
+/* [P8-b-2g-2] 데이터 대사 — 원천 배송 건 전체 = 지도 반영 + 제외(사유). 숫자가 빠진 게 아니라 기준이 다름을 화면에서 확인 */
+type ReconRow = { n: number; meals: number; net: number };
+type ReconData = { map: ReconRow; unlinked: ReconRow; internal: ReconRow; cancelled: ReconRow; no_addr: ReconRow; visits: number };
+const RECON_ROWS: Array<["map" | "unlinked" | "internal" | "cancelled" | "no_addr", string, string, string]> = [
+  ["map", "지도 반영 (고객 배송)", "순매출", "점·권역·격자·노선에 표시"],
+  ["unlinked", "노선 미연결 주문", "순매출", "배송 기록 없이 등록된 주문(관리자 직접 등록 등) — 배송지·노선을 몰라 지도 밖 · 분석 화면 순매출에는 포함 · 식수 0 (배송 기록 없음)"],
+  ["internal", "직원식", "직원식 매출", "고객 아님 — 지도 식수·매출 제외 (물류비는 위 전체 물류비의 직원식 줄)"],
+  ["cancelled", "배송 취소", "취소 손실", "매출 0 — 비용 배분에는 0원 줄로 남음"],
+  ["no_addr", "주소 없음", "순매출", "배송지를 알 수 없어 지도에 놓지 못함"],
+];
+function Recon({ r, s, checks, meal }: { r: ReconData; s: { rev: number; rev_total: number; unlinked_rev?: number }; checks: { off_map?: number; meals?: number }; meal: string }) {
+  const ml = meal === "lunch" ? "중식 " : meal === "dinner" ? "석식 " : "";
+  const sumN = RECON_ROWS.reduce((a, [k]) => a + r[k].n, 0);
+  const sumM = RECON_ROWS.reduce((a, [k]) => a + r[k].meals, 0);
+  const merged = r.map.n - r.visits;
+  const diffs: string[] = [];
+  if (checks.off_map) diffs.push(`순매출 ${num(checks.off_map)}원`);
+  if (checks.meals) diffs.push(`식수 ${num(checks.meals)}식`);
+  if (merged < 0) diffs.push(`방문 ${num(merged)}회`);
+  return (
+    <details className="small" style={{ marginTop: 10, border: "1px solid #e2e8f0", borderRadius: 8, padding: "6px 10px" }}>
+      <summary style={{ cursor: "pointer" }}>
+        <b>데이터 대사</b> — 배송 기록 {num(sumN)}건 · {ml}식수 {num(sumM)}식 = 지도 반영 {num(r.map.n)}건 · {num(r.map.meals)}식 + 제외 {num(sumN - r.map.n)}건 · {num(sumM - r.map.meals)}식{" "}
+        {diffs.length ? <Chip tone="caution">차이: {diffs.join(" · ")}</Chip> : <Chip tone="neutral">원천과 일치</Chip>}
+      </summary>
+      <DataTable columns={[{ label: "구분" }, { label: "배송 건", num: true }, { label: `${ml}식수`, num: true }, { label: "금액", num: true }, { label: "지도에서" }]}>
+        {RECON_ROWS.map(([k, lab, money, how]) => (k !== "map" && r[k].n === 0 ? null : (
+          <tr key={k}><td>{lab}</td><td className="num">{num(r[k].n)}</td><td className="num">{num(r[k].meals)}</td>
+            <td className="num">{num(r[k].net)}<div className="small muted">{money}</div></td><td className="small">{how}</td></tr>
+        )))}
+        <tr style={{ fontWeight: 700 }}><td>배송 기록 합계</td><td className="num">{num(sumN)}</td><td className="num">{num(sumM)}</td><td /><td className="small muted">금액은 종류가 달라 합치지 않음</td></tr>
+      </DataTable>
+      <p>방문 수: 지도 반영 배송 건 {num(r.map.n)}건 − 같은 날·노선·식사 부속 배송지 합침 {num(merged)}건 = 지도 방문 {num(r.visits)}회 (묶음 설정)</p>
+      <p>순매출: 분석 화면 {won(s.rev_total)} = 지도 점 {won(s.rev)} + 노선 미연결 {won(s.unlinked_rev ?? 0)}{checks.off_map ? ` + 설명 안 된 차이 ${won(checks.off_map)}` : ""}</p>
+      <p className="muted">권역 현황 식수 합 = 지도 반영 식수 · 직원식·취소·노선 미연결은 원래 분석 기준 밖이라 빠진 것 (데이터 누락 아님)</p>
+    </details>
   );
 }
 // END AnalysisMap.tsx

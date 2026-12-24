@@ -1,7 +1,7 @@
 """[P8-b-1] 매출·비용 지도 조회 — 금액 = 매출·비용 분석 고객사 순위와 같은 기준. SELECT만 (저장·물류비 합계 불변).
 
 - 비용: fact_cost_stop 배송 건 줄 → analysis_service._alloc(백업 대기·결원 재분류 → 공통비 상한) → common_shares
-- 매출: fact_stop_day 배송지 순매출. 분석 화면 순매출과의 차이 = '지도 밖 매출' (노선·배송지 미연결)
+- 매출: [P8-b-2g-1] 분석 화면 배송 건 금액(판매된 모든 상품). 분석 화면 순매출과의 차이 = 노선 미연결 매출 (checks.off_map = 0)
 - 추정·예상(est): 순위와 같은 고객사별 금액(analysis_service._est)을 그 고객사 배송 건 이동 거리 비중으로 배송지에 나눔
 """
 from __future__ import annotations
@@ -58,6 +58,32 @@ def _rev_rows(stops) -> list[dict]:
         acc[k] = acc.get(k, 0) + int(s.get("net_revenue") or 0)
     return [{"address_id": a, "account_id": c, "manager_id": m, "meal": ml, "rev": v}
             for (a, c, m, ml), v in acc.items()]
+
+
+_RECON_COL = {"lunch": "lunch_meals", "dinner": "dinner_meals"}
+
+
+def _recon(stops, meal: str) -> dict:
+    """[P8-b-2g-2] 데이터 대사 — 분석 화면 배송 건 전체를 지도 반영과 제외 사유별로 나눔 (지도 하단 표).
+    금액: 지도 반영·노선 미연결·주소 없음 = 순매출, 직원식 = 직원식 매출, 취소 = 취소 손실."""
+    col = _RECON_COL.get(meal, "meals")
+    out = {k: {"n": 0, "meals": 0, "net": 0} for k in ("map", "unlinked", "internal", "cancelled", "no_addr")}
+    for s in stops:
+        if s.get("unlinked"):
+            k, money = "unlinked", s.get("net_revenue")
+        elif s.get("is_internal"):
+            k, money = "internal", s.get("internal_net")
+        elif s.get("cancelled"):
+            k, money = "cancelled", s.get("cancel_loss")
+        elif s.get("address_id") is None:
+            k, money = "no_addr", s.get("net_revenue")
+        else:
+            k, money = "map", s.get("net_revenue")
+        b = out[k]
+        b["n"] += 1
+        b["meals"] += int(s.get(col) or 0)
+        b["net"] += int(money or 0)
+    return out
 
 
 def _origin(notes: list) -> dict | None:
@@ -174,6 +200,9 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
         logger.exception("권역 현황 식수 조회 실패")
         x["notes"].append("권역 현황: 식수·고객사 수 조회 실패 — 금액만 표시")
         gstats = {}
+    recon = _recon(x["stops"], meal)   # [P8-b-2g-2] 데이터 대사
+    recon["visits"] = sum(q["n"] for q in pts)
+    meals_chk = (recon["map"]["meals"] - sum(v["meals"] for v in gstats.values())) if gstats else 0
     out = {
         "meta": {**an._meta(x, meal), "est": use_est},
         "bands": list(mc.BANDS), "band_rows": band_rows,
@@ -184,8 +213,8 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
                     "zero_rev": {"n": len(zero), "cost": sum(q["cost"] for q in zero)}, "unrec_rev": unrec_rev, "unlinked_rev": unlinked_rev, "whole": whole},
         "points": pts,
         "types": ins["types"], "base": ins["base"], "gu": ins["gu"], "origin": origin, "grid_m": gm,   # [P8-b-2b]
-        "routes": rts, "gu_stats": gstats,
-        "checks": {"gu": ins["check"], "grid": gchk, "off_map": rev_total - R - unlinked_rev, "total": (total_cost - share - cs["exc"] - inter - cs["ops_unalloc"]) if total_cost is not None else 0,
+        "routes": rts, "gu_stats": gstats, "recon": recon,
+        "checks": {"gu": ins["check"], "grid": gchk, "meals": meals_chk, "off_map": rev_total - R - unlinked_rev, "total": (total_cost - share - cs["exc"] - inter - cs["ops_unalloc"]) if total_cost is not None else 0,
                    "route_rev": sum(r["rev"] for r in rts) + unrec_rev - R, "cost": base + info["unmapped_cost"] - share,
                    "est": (est_pts + info["est_unplaced"] - sum(int(v or 0) for v in est_acc.values())) if use_est else 0},
     }
