@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import threading
 import time
 from datetime import date, datetime, timedelta
 
@@ -188,7 +190,8 @@ def last_day(today: date, st) -> date:
     return min(last, st) if st else last
 
 
-def _load(frm: date, to: date, meal: str) -> dict:
+def _build(frm: date, to: date, meal: str) -> dict:
+    """[P8-b-2j-1] 원천 계산 본문 (전 _load). 재사용은 _load."""
     calc.check(meal=meal)
     now = datetime.now(KST)
     st = saved_to()   # [P8-b-2a-1]
@@ -210,6 +213,89 @@ def _load(frm: date, to: date, meal: str) -> dict:
     return {"a": a, "b": b, "last": last_day(now.date(), st), "notes": notes, "cur": cur, "px": px + pq, "stops": calc.pick_meal(cur["stops"], meal),
             "cost_day": dash_db.rows(SQL_COST_DAY, {"a": a, "b": b}),
             "alloc": alloc, "shares": shares, "unalloc": unalloc}
+
+
+
+# ---------------------------------------------------------------- [P8-b-2j-1] _load 결과 재사용
+# 2026-12-24 측정 (9~11월): _load 2.27s를 overview·explain·breakdown 3개·지도가 각각 다시 계산 → 프로세스 메모리에서 재사용.
+# 키 = (분석 범위, 식사, 오늘, 배분 저장 마지막 날, 저장 버전). 버전 = 매출·비용 저장 시각·합계 → facts_worker가 다시 저장하면 새로 계산.
+# 돌려줄 때 얕은 복사 + notes 복사 (화면별로 안내 문구를 덧붙임). 매출 채우는 중(pending)·실패 있으면 보관 안 함.
+# 근무 기록(SQL_ROLE) 수정은 비용 재저장 전까지 최대 LOAD_TTL초 늦게 반영. 끄기 = 환경변수 ANALYSIS_LOAD_CACHE=0
+LOAD_TTL = 300
+LOAD_MAX = 6
+LOAD_CACHE = os.environ.get("ANALYSIS_LOAD_CACHE", "1") != "0"
+SQL_LOAD_VER = """
+SELECT (SELECT MAX(saved_at) FROM fact_day WHERE work_date BETWEEN :a AND :b) AS rev_at,
+       (SELECT COUNT(*) FROM fact_day WHERE work_date BETWEEN :a AND :b) AS rev_n,
+       (SELECT COALESCE(SUM(net_revenue), 0) FROM fact_day WHERE work_date BETWEEN :a AND :b) AS rev_sum,
+       (SELECT MAX(saved_at) FROM fact_cost_month WHERE month BETWEEN :m AND :b) AS cost_at,
+       (SELECT MAX(alloc_saved_at) FROM fact_cost_month WHERE month BETWEEN :m AND :b) AS alloc_at,
+       (SELECT COALESCE(SUM(cost_total), 0) FROM fact_cost_day WHERE work_date BETWEEN :a AND :b) AS cost_sum
+"""
+_load_cache: dict = {}
+_load_locks: dict = {}
+_load_guard = threading.Lock()
+load_stats = {"build": 0, "hit": 0}
+
+
+def load_invalidate() -> None:
+    with _load_guard:
+        _load_cache.clear()
+
+
+def _load_ver(a: date, b: date):
+    try:
+        r = dash_db.rows(SQL_LOAD_VER, {"a": a, "b": b, "m": a.replace(day=1)})[0]
+        return tuple(str(r.get(k)) for k in ("rev_at", "rev_n", "rev_sum", "cost_at", "alloc_at", "cost_sum"))
+    except Exception:  # noqa: BLE001 - 버전 못 읽으면 재사용 안 함
+        logger.exception("분석 저장 버전 조회 실패 — 재사용 안 함")
+        return None
+
+
+def _load_view(x: dict) -> dict:
+    y = dict(x)
+    y["notes"] = list(x["notes"])
+    return y
+
+
+def _load(frm: date, to: date, meal: str) -> dict:
+    """[P8-b-2j-1] _build 결과 재사용 — 같은 키는 한 번만 계산 (동시에 온 요청은 기다렸다 받음). 금액 계산 = _build 그대로."""
+    if not LOAD_CACHE:
+        return _build(frm, to, meal)
+    calc.check(meal=meal)
+    today_ = datetime.now(KST).date()
+    st = saved_to()
+    a, b, _ = ac.clip(frm, to, today_, st)
+    ver = _load_ver(a, b)
+    if ver is None:
+        return _build(frm, to, meal)
+    key = (a, b, meal, today_, st, ver)
+    with _load_guard:
+        lock = _load_locks.setdefault(key, threading.Lock())
+    with lock:
+        hit = _load_cache.get(key)
+        if hit and time.time() - hit[0] < LOAD_TTL:
+            load_stats["hit"] += 1
+            return _load_view(hit[1])
+        x = _build(frm, to, meal)
+        load_stats["build"] += 1
+        cur = x.get("cur") or {}
+        if not cur.get("pending") and not cur.get("failed"):
+            for fn in (lambda: _places(x, meal), lambda: basis._calc(x)):   # 화면마다 다시 하던 계산 미리 (실패 = 화면에서 다시)
+                try:
+                    fn()
+                except Exception:  # noqa: BLE001
+                    logger.exception("분석 재사용 준비 실패 — 화면에서 다시 계산")
+            with _load_guard:
+                now_t = time.time()
+                _load_cache[key] = (now_t, x)
+                for k in [k for k, v in _load_cache.items() if now_t - v[0] >= LOAD_TTL]:
+                    _load_cache.pop(k, None)
+                while len(_load_cache) > LOAD_MAX:
+                    _load_cache.pop(min(_load_cache, key=lambda k: _load_cache[k][0]), None)
+                for k in [k for k in _load_locks if k not in _load_cache and k != key]:
+                    _load_locks.pop(k, None)
+        return _load_view(x)
 
 
 def _meta(x: dict, meal: str) -> dict:

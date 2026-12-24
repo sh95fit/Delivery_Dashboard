@@ -344,4 +344,16 @@ def roads(legs, origin=None) -> dict:
     for x in by.values():
         x.pop("last", None)
     return by
+COV_TYPES = ("array", "null", None)   # [P8-b-2j-1] path_type이 이 안이면 본문 없이 판정
+
+
+def road_cov(legs) -> dict:
+    """[P8-b-2j-1] 순위 보기 일자별 저장 도로 구간 수 — path 본문 대신 SQL path_type·path_n. roads()와 같은 판정 (점 2개 이상 = 도로)."""
+    by: dict = {}
+    for lg in legs:
+        x = by.setdefault(str(lg["route_date"]), {"n": 0, "road": 0})
+        x["n"] += 1
+        if lg.get("path_type") == "array" and int(lg.get("path_n") or 0) >= 2:
+            x["road"] += 1
+    return by
 # END analysis_route_calc.py

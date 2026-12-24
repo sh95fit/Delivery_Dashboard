@@ -676,8 +676,9 @@ export default function AnalysisPage() {
     setError("");
     (async () => {
       try {
-        const [ov, ex] = await Promise.all([api.getOverview(qf, qt, meal), api.getExplain(qf, qt).catch(() => null)]);
-        const [mg, ac, rg] = await Promise.all([api.getBreakdown("manager", qf, qt, meal), api.getBreakdown("account", qf, qt, meal), api.getBreakdown("region", qf, qt, meal)]);
+        // [P8-b-2j-1] 5개 동시 요청 — 서버는 같은 원천 계산(_load)을 한 번만 하고 나눠 씀 (전 = 2단계 대기)
+        const [ov, ex, mg, ac, rg] = await Promise.all([api.getOverview(qf, qt, meal), api.getExplain(qf, qt).catch(() => null),
+          api.getBreakdown("manager", qf, qt, meal), api.getBreakdown("account", qf, qt, meal), api.getBreakdown("region", qf, qt, meal)]);
         if (alive) setData({ ov, mgr: mg.rows, acc: ac.rows, reg: rg.rows, ex });
       } catch (e) {
         if (alive) { setData(null); setError(errText(e)); }

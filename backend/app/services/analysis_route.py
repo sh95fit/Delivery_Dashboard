@@ -17,7 +17,13 @@ SQL_COST = """SELECT work_date, manager_name, cost_total, extras, labor, labor_e
 WHERE manager_key = :m AND work_date BETWEEN :a AND :b"""
 SQL_STOPS = """SELECT work_date, stop_key, address_id, address_name, net_revenue, cancelled FROM fact_stop_day
 WHERE manager_id = :m AND work_date BETWEEN :a AND :b AND NOT is_internal"""
-SQL_LEGS = """SELECT route_date, seq, to_lat, to_lng, distance_m, status, to_stop_ids, path FROM route_legs
+# [P8-b-2j-1] 순위 보기 = path 본문 대신 형식·점 수만 (염슬기 9~11월 2,228구간 path 2.1MB 읽기 0.28s → 0.02s)
+SQL_LEGS_FULL = """SELECT route_date, seq, to_lat, to_lng, distance_m, status, to_stop_ids, path FROM route_legs
+WHERE manager_id = :m AND route_date BETWEEN :a AND :b ORDER BY route_date, seq"""
+SQL_LEGS = """SELECT route_date, seq, to_lat, to_lng, distance_m, status, to_stop_ids,
+       jsonb_typeof(path) AS path_type,
+       CASE WHEN jsonb_typeof(path) = 'array' THEN jsonb_array_length(path) ELSE 0 END AS path_n
+FROM route_legs
 WHERE manager_id = :m AND route_date BETWEEN :a AND :b ORDER BY route_date, seq"""
 SQL_PATH = """SELECT seq, path, to_stop_ids, to_lat, to_lng, status FROM route_legs
 WHERE manager_id = :m AND route_date = :d ORDER BY seq"""
@@ -77,7 +83,10 @@ def route_view(frm: date, to: date, manager: int, day: date | None = None) -> di
     except Exception:  # noqa: BLE001
         logger.exception("출발지 좌표 조회 실패")
         origin = None
-    roads = rc.roads(legs, origin)   # [P8-b-2i] 순위 보기 경로는 선택 일자만 (route_paths) — 여기선 저장 구간 수만
+    if all(lg.get("path_type") in rc.COV_TYPES for lg in legs):   # [P8-b-2j-1] 저장 구간 수만 (본문 없이)
+        roads = rc.road_cov(legs)
+    else:   # 배열 아닌 형식 있음 → 예전처럼 본문 읽어 판정
+        roads = rc.roads(dash_db.rows(SQL_LEGS_FULL, p), origin)
     for d in out["days"]:
         r = roads.get(d["date"])
         if r:
