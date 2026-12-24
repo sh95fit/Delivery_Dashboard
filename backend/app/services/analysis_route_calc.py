@@ -27,7 +27,7 @@ RARE_MIN = 2
 RARE_MIN_DAYS = 5
 FEW_SHARE = 0.25   # [P8-b-2f] 소량 배송일 = 같은 달 배송 곳 중앙값의 25% 이하 (최소 FEW_MIN곳)
 FEW_MIN = 2
-ROAD_MAX = 120   # [P8-b-2f] 순위 보기 하루 도로 경로 점 상한 · [P8-b-2g-3] 200→120 (응답 300KB 이하)
+ROAD_MAX = 100   # [P8-b-2f] 순위 보기 하루 도로 경로 점 상한 · [P8-b-2g-3] 200→120 · [P8-b-2h] 120→100 (최대 306KB → 300KB 이하)
 PER_KEYS = ("per_stop", "ratio", "km_per")   # 소량 배송일 제외하고 중앙값 계산
 PARTS = (("labor", ("labor", "labor_est", "ot_expected"), "인건비"),
          ("incentive", ("incentive",), "실적(인센티브)"),
