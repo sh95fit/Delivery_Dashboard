@@ -9,6 +9,7 @@ import type { BasisView, MapBase, MapCellM, MapGu, MapPoint, MapRoute, MapView, 
 import { errText } from "@/lib/form";
 import { num, won } from "@/lib/format";
 import { loadNaverMaps } from "@/features/map/MapSection";
+import { arrowPoints, metersPerPixel, offsetPath, type GeoPt } from "@/features/map/routeGeom";   // [P8-b-2j-2] 대시보드 배송 지도와 같은 선 그리기
 
 /* [P8-b-2d · P8-b-2e · P8-b-2f] 매출·비용 지도 — 탭 [권역 현황 | 배송지 | 권역 분석 | 격자 | 노선]. 금액 = /analysis/map·/analysis/route 그대로 (합계·저장값 불변)
  * 선택 = 그림자 + 진한 색 + 흰 테두리로 띄움 · 해제 = 같은 대상 다시 클릭 · 빈 지도 클릭 · Esc · '해제' 버튼 */
@@ -284,6 +285,8 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
   const [pick, setPick] = useState<string[]>([]);   // [P8-b-2i] 지도에 그릴 일자 (최대 PICK_MAX일, 날짜별 색)
   const [paths, setPaths] = useState<Record<string, DayPathI>>({});
   const [dayHover, setDayHover] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(12);   // [P8-b-2j-2] 화면 px 기준 띄우기·화살표 간격
+  const fxRef = useRef<any[]>([]);
   const togglePick = (ds: string) => setPick((cur) => (cur.includes(ds) ? cur.filter((x) => x !== ds) : cur.length >= PICK_MAX ? cur : [...cur, ds]));
   const clearOne = () => {
     if (pt) setPt(null);
@@ -340,6 +343,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
       const nv = (window as any).naver;
       const map = new nv.maps.Map(boxRef.current, { center: new nv.maps.LatLng(CENTER.lat, CENTER.lng), zoom: 12, scaleControl: true, mapDataControl: false });
       nv.maps.Event.addListener(map, "click", () => { if (!hitRef.current) clearRef.current(); });
+      nv.maps.Event.addListener(map, "zoom_changed", () => setZoom(map.getZoom()));   // [P8-b-2j-2]
       mapRef.current = map;
       setReady(true);
     }).catch((e) => { if (alive) setMapErr(e instanceof Error ? e.message : String(e)); });
@@ -484,6 +488,53 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
     } else fitCoords(rv.days.flatMap((d) => (d.road && d.road.length > 1 ? d.road : d.line)));
   }, [rv]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  // [P8-b-2j-2] 노선 선 — 대시보드 배송 지도(routeGeom)와 같은 방식. 하루 상세 = 저장 도로 경로 원본 + 진행 방향 오른쪽 3px 띄우기(왕복 = 두 줄) + 화살표
+  // 여러 날 = 기존 선 유지, 마우스 올린 날만 화살표. 확대 단계가 바뀌면 이 선만 다시 그림 (다른 마커는 그대로)
+  useEffect(() => {
+    const map = mapRef.current;
+    const nv = (window as any).naver;
+    if (!ready || !map || !nv || tab !== "routes" || routeSel == null || !rv) return;
+    const FX_OFFSET_PX = 3, FX_GAP_PX = 90, FX_ARROWS = 400;
+    const out: any[] = [];
+    const LL = (la: number, ln: number) => new nv.maps.LatLng(la, ln);
+    const toPts = (path: LL2[]): GeoPt[] => path.map(([lat, lng]) => ({ lat, lng }));
+    let budget = FX_ARROWS;
+    const arrows = (pts: GeoPt[], color: string, mpp: number, z: number) => {
+      if (budget <= 0) return;
+      for (const a of arrowPoints(pts, FX_GAP_PX * mpp, budget)) {
+        budget -= 1;
+        out.push(new nv.maps.Marker({ map, position: LL(a.lat, a.lng), clickable: false, zIndex: z,
+          icon: { content: `<div style="width:12px;height:12px;line-height:12px;text-align:center;font-size:10px;color:${color};text-shadow:0 0 2px #fff,0 0 2px #fff;transform:rotate(${Math.round(a.deg)}deg)">▲</div>`,
+                  anchor: new nv.maps.Point(6, 6) } }));
+      }
+    };
+    if (rv.detail) {
+      const d = rv.detail;
+      const segs: Array<{ road: boolean; path: LL2[] }> = d.segs && d.segs.length ? d.segs : d.path.length > 1 ? [{ road: true, path: d.path }] : [];
+      const mpp = metersPerPixel(zoom, segs.find((g) => g.path.length)?.path[0]?.[0] ?? CENTER.lat);
+      for (const g of segs) {
+        if (g.path.length < 2) continue;
+        if (g.road) {
+          const pts = offsetPath(toPts(g.path), FX_OFFSET_PX * mpp);
+          out.push(new nv.maps.Polyline({ map, path: pts.map((q) => LL(q.lat, q.lng)), strokeColor: "#b91c1c", strokeWeight: 4, strokeOpacity: 0.9,
+            strokeLineCap: "round", strokeLineJoin: "round", clickable: false, zIndex: 5 }));
+          arrows(pts, "#7f1d1d", mpp, 6);
+        } else {
+          out.push(new nv.maps.Polyline({ map, path: g.path.map(([la, ln]) => LL(la, ln)), strokeColor: "#64748b", strokeWeight: 2.5, strokeOpacity: 0.85,
+            strokeStyle: "shortdash", clickable: false, zIndex: 4 }));
+        }
+      }
+    } else if (dayHover && paths[dayHover]) {
+      const k = pick.indexOf(dayHover);
+      const col = PICK_PAL[(k < 0 ? 0 : k) % PICK_PAL.length];
+      const segs = paths[dayHover].segs.filter((g) => g.road && g.path.length > 1);
+      const mpp = metersPerPixel(zoom, segs[0]?.path[0]?.[0] ?? CENTER.lat);
+      for (const g of segs) arrows(toPts(g.path), col, mpp, 31);
+    }
+    fxRef.current = out;
+    return () => { out.forEach((o) => o.setMap(null)); fxRef.current = []; };
+  }, [ready, tab, routeSel, rv, paths, pick, dayHover, zoom]);
+
   useEffect(() => {   // 그리기
     const map = mapRef.current;
     const nv = (window as any).naver;
@@ -554,10 +605,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
       } else if (rv) {
         const o = rv.origin;
         if (rv.detail) {
-          const segs = rv.detail.segs ?? [];
-          if (segs.length) segs.forEach((g) => { if (g.path.length > 1) line(g.path, g.road ? { strokeColor: "#b91c1c", strokeWeight: 5, strokeOpacity: 0.85, clickable: false, zIndex: 5 }
-            : { strokeColor: "#64748b", strokeWeight: 3, strokeOpacity: 0.85, strokeStyle: "shortdash", clickable: false, zIndex: 4 }); });
-          else if (rv.detail.path.length > 1) line(rv.detail.path, { strokeColor: "#b91c1c", strokeWeight: 5, strokeOpacity: 0.85, clickable: false, zIndex: 5 });
+          // [P8-b-2j-2] 하루 상세 선 = 아래 노선 선 효과 (fxRef)
           rv.detail.stops.forEach((s) => {
             if (s.lat == null || s.lng == null) return;
             const html = `<div title="${(s.name ?? "").replace(/"/g, "")}" style="transform:translate(-50%,-50%);min-width:20px;height:20px;padding:0 4px;border-radius:10px;background:${s.rare ? "#f97316" : "#1e3a8a"};`

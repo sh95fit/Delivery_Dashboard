@@ -66,6 +66,7 @@ SELECT c.work_date, c.manager_key, c.meal, c.stop_key, c.account_id, c.is_intern
 FROM fact_cost_stop c
 LEFT JOIN fact_stop_day s ON s.work_date = c.work_date AND s.stop_key = c.stop_key
 WHERE c.row_kind = 'stop' AND c.work_date BETWEEN :a AND :b
+ORDER BY c.work_date, c.manager_key, c.line_no   -- [P8-b-2j-2] 순서 고정 (묶음 이름 순서·대표 이름이 조회마다 바뀌던 것)
 """
 SQL_STREETS = "SELECT id, street_address FROM addresses WHERE id IN :ids"
 STREET_TTL = 600
