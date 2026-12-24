@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import math
 from collections import Counter
 
 from app.services.cost_alloc_calc import split_int
@@ -211,6 +212,32 @@ def hull(coords: list) -> list:
     return [list(p) for p in lo[:-1] + up[:-1]]
 
 
+CORE_SHARE = 0.9   # [P8-b-2i] 노선 핵심 영역 = 방문 90%
+
+
+def core_hull(pts_w, share=CORE_SHARE):
+    """[P8-b-2i] 노선 핵심 영역 — pts_w = [(위도, 경도, 방문 수)].
+    방문 가중 중심에서 가까운 배송지부터 방문 누적이 share 이상 될 때까지 담은 볼록 껍질.
+    반환 (껍질, 중심 [위도, 경도], 영역 밖 배송지 수). 드물게 가는 먼 곳 하나가 영역을 키우지 않게 함."""
+    pts_w = [(float(a), float(b), max(int(w or 0), 0)) for a, b, w in pts_w]
+    if not pts_w:
+        return [], None, 0
+    tot = sum(w for _, _, w in pts_w)
+    if tot <= 0:
+        return hull([(a, b) for a, b, _ in pts_w]), None, 0
+    clat = sum(a * w for a, _, w in pts_w) / tot
+    clng = sum(b * w for _, b, w in pts_w) / tot
+    k = math.cos(math.radians(clat))
+    srt = sorted(pts_w, key=lambda p: (p[0] - clat) ** 2 + ((p[1] - clng) * k) ** 2)
+    keep, cum = [], 0
+    for a, b, w in srt:
+        keep.append((a, b))
+        cum += w
+        if cum >= tot * share:
+            break
+    return hull(keep), [round(clat, 5), round(clng, 5)], len(pts_w) - len(keep)
+
+
 def route_rows(routes: dict, by_id: dict, use_est: bool, avg, days: int) -> list:
     out = []
     for mk, r in routes.items():
@@ -218,10 +245,14 @@ def route_rows(routes: dict, by_id: dict, use_est: bool, avg, days: int) -> list
         mul = round(c / rv / avg, 2) if rv > 0 and avg else None
         coords = [(by_id[a]["lat"], by_id[a]["lng"]) for a in r["addr"]
                   if a in by_id and by_id[a].get("lat") is not None]
+        wts = [(by_id[a]["lat"], by_id[a]["lng"], dict((int(k), v) for k, v in by_id[a].get("routes") or []).get(int(mk), 0))
+               for a in r["addr"] if a in by_id and by_id[a].get("lat") is not None]   # [P8-b-2i] 노선별 방문 수
+        core, center, outside = core_hull(wts)
         out.append({"key": mk, "rev": rv, "cost": c, "est": r["est"], "n": r["n"], "addr": len(r["addr"]),
                     "per_day": round(r["n"] / days, 2) if days else None,
                     "km_per": round(r["dist_m"] / r["n"] / 1000, 2) if r["n"] else None,
                     "mul": mul, "band": band(mul) if rv > 0 else None,
-                    "excess": int(round(c - rv * avg)) if avg else c, "hull": hull(coords)})
+                    "excess": int(round(c - rv * avg)) if avg else c, "hull": hull(coords),
+                    "core": core, "center": center, "outside": outside})
     return sorted(out, key=lambda v: -v["rev"])
 # END analysis_map_calc.py

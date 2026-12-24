@@ -52,7 +52,9 @@ def get_map(from_date: date_type = Query(..., alias="from"), to_date: date_type 
 @router.get("/route")   # [P8-b-2d] 노선 일자별 경로·비용 순위·비싼 이유 (day = 그날 실제 경로)
 def get_route(manager: int = Query(...), from_date: date_type = Query(..., alias="from"),
               to_date: date_type = Query(..., alias="to"), day: Optional[date_type] = Query(None),
-              _: str = Depends(require_admin)):
+              paths: Optional[str] = Query(None), _: str = Depends(require_admin)):
+    if paths:   # [P8-b-2i] 선택 일자 도로 경로만 (쉼표 구분, 최대 10일)
+        return guard(analysis_route.route_paths, from_date, to_date, manager, paths, fail="노선 경로 조회 실패")
     return guard(analysis_route.route_view, from_date, to_date, manager, day, fail="노선 조회 실패")
 
 

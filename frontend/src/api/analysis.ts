@@ -171,6 +171,7 @@ export interface MapCellM {
 export interface MapRoute {
   key: number; name: string; rev: number; cost: number; est: number; n: number; addr: number; per_day: number | null; km_per: number | null;
   mul: number | null; band: number | null; excess: number; hull: Array<[number, number]>;
+  core?: Array<[number, number]>; center?: [number, number] | null; outside?: number;   // [P8-b-2i] 핵심 영역 (방문 90%)
 }
 /* [P8-b-2g-2] 데이터 대사 — 배송 건 전체 = 지도 반영 + 제외 사유 (금액: 직원식 = 직원식 매출, 취소 = 취소 손실) */
 export interface MapReconRow { n: number; meals: number; net: number }
@@ -227,3 +228,7 @@ export interface RouteView {
 }
 export const getRoute = (from: string, to: string, manager: number, day?: string) =>
   http<RouteView>(`/api/analysis/route?from=${from}&to=${to}&manager=${manager}${day ? `&day=${day}` : ""}`);
+/* [P8-b-2i] 선택 일자 저장 도로 경로 (구간별 · 단순화 · 최대 10일) */
+export interface DayPath { segs: Array<{ road: boolean; path: Array<[number, number]> }>; cov: { n: number; road: number } }
+export const getRoutePaths = (from: string, to: string, manager: number, days: string[]) =>
+  http<{ manager: number; paths: Record<string, DayPath> }>(`/api/analysis/route?from=${from}&to=${to}&manager=${manager}&paths=${days.join(",")}`);

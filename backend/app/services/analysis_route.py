@@ -77,11 +77,10 @@ def route_view(frm: date, to: date, manager: int, day: date | None = None) -> di
     except Exception:  # noqa: BLE001
         logger.exception("출발지 좌표 조회 실패")
         origin = None
-    roads = rc.roads(legs, origin)   # [P8-b-2f] 순위 보기도 실제 도로 경로 (하루 최대 ROAD_MAX점)
+    roads = rc.roads(legs, origin)   # [P8-b-2i] 순위 보기 경로는 선택 일자만 (route_paths) — 여기선 저장 구간 수만
     for d in out["days"]:
         r = roads.get(d["date"])
         if r:
-            d["road"] = rc.thin([q for g in r["segs"] for q in g["path"]], rc.ROAD_MAX)
             d["road_cov"] = {"n": r["n"], "road": r["road"]}
     detail = None
     if day is not None:
@@ -110,4 +109,31 @@ def route_view(frm: date, to: date, manager: int, day: date | None = None) -> di
         detail = {"date": ds, "path": path, "stops": stops, "segs": rd["segs"], "cov": {"n": rd["n"], "road": rd["road"]}}
     return {"manager": int(manager), "name": name, "from": a.isoformat(), "to": b.isoformat(),
             "origin": origin, **out, "detail": detail, "rev_basis": basis}
+def route_paths(frm: date, to: date, manager: int, days: str) -> dict:
+    """[P8-b-2i] 선택 일자(쉼표 구분, 최대 rc.PATHS_MAX일) 저장 도로 경로 — 구간별 (road = 저장 경로 / 아니면 직선), 단순화 rc.SIMPLIFY_M."""
+    a, b = _range(frm, to)
+    try:
+        ds = sorted({date.fromisoformat(x.strip()) for x in str(days).split(",") if x.strip()})
+    except ValueError:
+        raise ValueError("날짜 형식은 YYYY-MM-DD입니다") from None
+    if len(ds) > rc.PATHS_MAX:
+        raise ValueError(f"한 번에 {rc.PATHS_MAX}일까지 그릴 수 있습니다")
+    try:
+        from app.services import route_leg_service as rls
+        o = rls._origin()
+        origin = {"lat": float(o["lat"]), "lng": float(o["lng"])}
+    except Exception:  # noqa: BLE001
+        logger.exception("출발지 좌표 조회 실패")
+        origin = None
+    out = {}
+    for d in ds:
+        if not (a <= d <= b):
+            continue
+        ks = d.isoformat()
+        legs = dash_db.rows(SQL_PATH, {"m": int(manager), "d": d})
+        r = rc.roads([{**lg, "route_date": ks} for lg in legs], origin).get(ks)
+        if r:
+            out[ks] = {"segs": [{"road": g["road"], "path": rc.simplify(g["path"])} for g in r["segs"]],
+                       "cov": {"n": r["n"], "road": r["road"]}}
+    return {"manager": int(manager), "paths": out}
 # END analysis_route.py

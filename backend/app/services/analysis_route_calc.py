@@ -288,6 +288,38 @@ def thin(xs, n=ROAD_MAX):
     return out
 
 
+SIMPLIFY_M = 4      # [P8-b-2i] 도로 경로 단순화 허용 오차(m) — 꺾이는 점은 남김 (일정 간격 솎기 대신)
+PATHS_MAX = 10      # [P8-b-2i] 한 번에 그리는 일자 수 상한
+
+
+def simplify(path, tol_m=SIMPLIFY_M) -> list:
+    """[P8-b-2i] Douglas-Peucker — [[위도, 경도]] 모양 유지하며 점 줄임 (블록 가로지르는 선 방지)."""
+    if len(path) < 3:
+        return list(path)
+    k = math.cos(math.radians(path[0][0]))
+    xy = [(p[1] * 111320 * k, p[0] * 111320) for p in path]
+    keep = [False] * len(path)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(path) - 1)]
+    tol2 = tol_m * tol_m
+    while stack:
+        a, b = stack.pop()
+        ax, ay = xy[a]
+        dx, dy = xy[b][0] - ax, xy[b][1] - ay
+        L = dx * dx + dy * dy
+        best, bi = -1.0, -1
+        for i in range(a + 1, b):
+            px, py = xy[i][0] - ax, xy[i][1] - ay
+            t = max(0.0, min(1.0, (px * dx + py * dy) / L)) if L else 0.0
+            d = (px - t * dx) ** 2 + (py - t * dy) ** 2
+            if d > best:
+                best, bi = d, i
+        if bi > 0 and best > tol2:
+            keep[bi] = True
+            stack += [(a, bi), (bi, b)]
+    return [p for p, f in zip(path, keep) if f]
+
+
 def roads(legs, origin=None) -> dict:
     by: dict = {}
     for lg in legs:
