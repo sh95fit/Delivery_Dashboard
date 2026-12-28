@@ -172,6 +172,9 @@ export interface MapRoute {
   key: number; name: string; rev: number; cost: number; est: number; n: number; addr: number; per_day: number | null; km_per: number | null;
   mul: number | null; band: number | null; excess: number; hull: Array<[number, number]>;
   core?: Array<[number, number]>; center?: [number, number] | null; outside?: number;   // [P8-b-2i] 핵심 영역 (방문 90%)
+  // [P8-b-2j-4] 500m 칸 묶음 영역 — cells = [i, j, 방문, 핵심 1/0, 배송지 수] · edges = 바깥 테두리 · cell_deg = 칸 크기(도)
+  cells?: Array<[number, number, number, number, number]>; edges?: Array<Array<[number, number]>>;
+  cell_outside?: number; cell_out_share?: number; cell_deg?: [number, number];
 }
 /* [P8-b-2g-2] 데이터 대사 — 배송 건 전체 = 지도 반영 + 제외 사유 (금액: 직원식 = 직원식 매출, 취소 = 취소 손실) */
 export interface MapReconRow { n: number; meals: number; net: number }

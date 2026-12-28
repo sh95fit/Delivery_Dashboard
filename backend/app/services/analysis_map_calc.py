@@ -238,6 +238,81 @@ def core_hull(pts_w, share=CORE_SHARE):
     return hull(keep), [round(clat, 5), round(clng, 5)], len(pts_w) - len(keep)
 
 
+CELL_DEG = GRIDS[500]   # [P8-b-2j-4] 노선 영역 칸 = 격자 탭 500m와 같은 크기 (칸 위치 = 위도·경도 0 기준)
+CELL_SHARE = 0.9
+
+
+def cell_core(pts_w, share=CELL_SHARE):
+    """[P8-b-2j-4] 노선 영역 = 500m 칸 묶음. 방문 많은 칸부터 방문 share까지 = 핵심(1).
+    볼록 껍질과 달리 안 다니는 빈 땅을 칠하지 않고, 떨어진 동네는 따로 남음 (측정 P8-b-2j-4-0).
+    반환 = (cells [[i, j, 방문, 핵심 1/0, 배송지 수]] 방문 많은 순, 핵심 밖 배송지 수, 핵심 밖 방문 비중 %)."""
+    dl, dg = CELL_DEG
+    acc: dict = {}
+    for la, ln, w in pts_w:
+        k = (math.floor(float(la) / dl), math.floor(float(ln) / dg))
+        x = acc.setdefault(k, [0, 0])
+        x[0] += max(int(w or 0), 0)
+        x[1] += 1
+    if not acc:
+        return [], 0, 0.0
+    tot = sum(v[0] for v in acc.values())
+    out, cum, out_n, full = [], 0, 0, False
+    for (i, j), (v, n) in sorted(acc.items(), key=lambda kv: (-kv[1][0], kv[0])):
+        core = 1 if (tot <= 0 or not full) else 0
+        if core:
+            cum += v
+            if tot > 0 and cum >= tot * share:
+                full = True
+        else:
+            out_n += n
+        out.append([i, j, v, core, n])
+    return out, out_n, (round((tot - cum) * 100 / tot, 1) if tot > 0 else 0.0)
+
+
+def cell_edges(cells) -> list:
+    """[P8-b-2j-4] 칸 묶음 바깥 테두리 — 이웃 칸과 맞닿은 변은 빼고 이어 붙인 선 [[[위도, 경도], ...], ...] (같은 줄 위 중간 꼭짓점 생략)."""
+    st = {(int(i), int(j)) for i, j in cells}
+    segs = []
+    for i, j in st:
+        if (i - 1, j) not in st:
+            segs.append(((i, j), (i, j + 1)))
+        if (i + 1, j) not in st:
+            segs.append(((i + 1, j), (i + 1, j + 1)))
+        if (i, j - 1) not in st:
+            segs.append(((i, j), (i + 1, j)))
+        if (i, j + 1) not in st:
+            segs.append(((i, j + 1), (i + 1, j + 1)))
+    adj: dict = {}
+    for n, (a, b) in enumerate(segs):
+        adj.setdefault(a, []).append(n)
+        adj.setdefault(b, []).append(n)
+    used = [False] * len(segs)
+    dl, dg = CELL_DEG
+    out = []
+    for n0 in sorted(range(len(segs)), key=lambda n: segs[n]):
+        if used[n0]:
+            continue
+        used[n0] = True
+        line = list(segs[n0])
+        while True:
+            cur = line[-1]
+            nx = next((m for m in adj[cur] if not used[m]), None)
+            if nx is None:
+                break
+            used[nx] = True
+            p, q = segs[nx]
+            line.append(q if p == cur else p)
+        pts = [line[0]]
+        for k in range(1, len(line) - 1):
+            p0, p1, p2 = pts[-1], line[k], line[k + 1]
+            if p0[0] == p1[0] == p2[0] or p0[1] == p1[1] == p2[1]:
+                continue
+            pts.append(p1)
+        pts.append(line[-1])
+        out.append([[round(i * dl, 6), round(j * dg, 6)] for i, j in pts])
+    return out
+
+
 def route_rows(routes: dict, by_id: dict, use_est: bool, avg, days: int) -> list:
     out = []
     for mk, r in routes.items():
@@ -248,11 +323,14 @@ def route_rows(routes: dict, by_id: dict, use_est: bool, avg, days: int) -> list
         wts = [(by_id[a]["lat"], by_id[a]["lng"], dict((int(k), v) for k, v in by_id[a].get("routes") or []).get(int(mk), 0))
                for a in r["addr"] if a in by_id and by_id[a].get("lat") is not None]   # [P8-b-2i] 노선별 방문 수
         core, center, outside = core_hull(wts)
+        cells, c_out, c_share = cell_core(wts)   # [P8-b-2j-4] 칸 묶음 영역
         out.append({"key": mk, "rev": rv, "cost": c, "est": r["est"], "n": r["n"], "addr": len(r["addr"]),
                     "per_day": round(r["n"] / days, 2) if days else None,
                     "km_per": round(r["dist_m"] / r["n"] / 1000, 2) if r["n"] else None,
                     "mul": mul, "band": band(mul) if rv > 0 else None,
                     "excess": int(round(c - rv * avg)) if avg else c, "hull": hull(coords),
-                    "core": core, "center": center, "outside": outside})
+                    "core": core, "center": center, "outside": outside,
+                    "cells": cells, "edges": cell_edges([(c[0], c[1]) for c in cells if c[3]]),
+                    "cell_outside": c_out, "cell_out_share": c_share, "cell_deg": list(CELL_DEG)})
     return sorted(out, key=lambda v: -v["rev"])
 # END analysis_map_calc.py
