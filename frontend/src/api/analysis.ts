@@ -245,8 +245,8 @@ export interface RouteArea {
   run_days: number; need_days: number; overlap: Array<[number, number, number]>;
 }
 export interface RouteAreasView {
-  meta: { from: string; to: string; legs: number; dep_legs: number; origin: boolean; share: number; min_days: number; grow_m: number; shrink_m: number; read_s: number; calc_s: number };
+  meta: { from: string; to: string; legs: number; dep_legs: number; origin: boolean; share: number; min_days: number; grow_m: number; shrink_m: number; read_s: number; calc_s: number; support?: number[]; simplify_m?: number; hole_fill?: number; finish_s?: number };
   routes: RouteArea[];
 }
-export const getRouteAreas = (from: string, to: string, olat?: number | null, olng?: number | null) =>
-  http<RouteAreasView>(`/api/analysis/route-areas?from=${from}&to=${to}${olat != null && olng != null ? `&olat=${olat}&olng=${olng}` : ""}`);
+export const getRouteAreas = (from: string, to: string, olat?: number | null, olng?: number | null, support: number[] = []) =>   // [P8-b-2j-9] support = 대신·임시 노선 (색·이름표 순서 뒤로)
+  http<RouteAreasView>(`/api/analysis/route-areas?from=${from}&to=${to}${olat != null && olng != null ? `&olat=${olat}&olng=${olng}` : ""}${support.length ? `&support=${support.join(",")}` : ""}`);

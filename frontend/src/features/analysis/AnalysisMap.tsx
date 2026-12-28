@@ -494,16 +494,17 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
     setPick(rv.days.filter((d) => d.by[rmetric]?.rank != null).sort((a, b) => (a.by[rmetric].rank ?? 0) - (b.by[rmetric].rank ?? 0)).slice(0, 5).map((d) => d.date));
   }, [rv?.manager, rv?.from, rv?.to, rmetric]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {   // [P8-b-2j-8] 노선 탭을 열 때 노선 영역 받기 (서버 30분 재사용)
-    if (tab !== "routes") return;
-    if (areas && areas.meta.from === from && areas.meta.to === to) return;
+  const supKeys = useMemo(() => routes.filter((r) => r.kind === "support").map((r) => r.key).sort((x, y) => x - y).join(","), [routes]);   // [P8-b-2j-9]
+  useEffect(() => {   // [P8-b-2j-8] 노선 탭을 열 때 노선 영역 받기 (서버 30분 재사용) · [P8-b-2j-9] 지도 결과(출발지·대신 노선)가 온 뒤에만
+    if (tab !== "routes" || data == null) return;
+    if (areas && areas.meta.from === from && areas.meta.to === to && (areas.meta.support ?? []).join(",") === supKeys) return;
     let alive = true;
     setAreas(null); setAreaErr("");
-    api.getRouteAreas(from, to, origin?.lat ?? null, origin?.lng ?? null)
+    api.getRouteAreas(from, to, origin?.lat ?? null, origin?.lng ?? null, supKeys ? supKeys.split(",").map(Number) : [])
       .then((v) => { if (alive) setAreas(v); })
       .catch((e) => { if (alive) setAreaErr(errText(e)); });
     return () => { alive = false; };
-  }, [tab, from, to, origin?.lat, origin?.lng]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tab, data, supKeys]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const pathKey = `${routeSel ?? ""}|${from}|${to}`;
   useEffect(() => {   // [P8-b-2j-3a] 선택 일자 저장 도로 경로 — 받은 날은 다시 받지 않음 (노선·기간 바뀌면 비움) · PATHS_CHUNK일씩 동시 요청

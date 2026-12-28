@@ -61,8 +61,9 @@ def get_route(manager: int = Query(...), from_date: date_type = Query(..., alias
 
 @router.get("/route-areas")   # [P8-b-2j-8] 노선 영역 = 저장 도로 경로 기반 (출발 이동 구간 제외 · 자주 다닌 길)
 def get_route_areas(from_date: date_type = Query(..., alias="from"), to_date: date_type = Query(..., alias="to"),
-                    olat: Optional[float] = Query(None), olng: Optional[float] = Query(None), _: str = Depends(require_admin)):
-    return guard(analysis_route_area.route_areas, from_date, to_date, olat, olng, fail="노선 영역 조회 실패")
+                    olat: Optional[float] = Query(None), olng: Optional[float] = Query(None),
+                    support: Optional[str] = Query(None), _: str = Depends(require_admin)):   # [P8-b-2j-9] support = 대신·임시 노선 키 (쉼표)
+    return guard(analysis_route_area.route_areas, from_date, to_date, olat, olng, support, fail="노선 영역 조회 실패")
 
 
 class LinkIn(BaseModel):   # [P8-b-1c] 묶음 설정 — same 같은 고객사 · attach 부속 배송지 · keep 묶지 않음
