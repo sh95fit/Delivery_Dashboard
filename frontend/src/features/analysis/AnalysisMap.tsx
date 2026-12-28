@@ -1062,7 +1062,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
                 ))}
                 <tr><td>이동 · 건당</td><td className="num">{kmTxt(day.km)} · {kmTxt(day.km_per)}</td><td className="num">{kmTxt(mb?.km)} · {kmTxt(mb?.km_per)}</td><td /></tr>
               </DataTable>
-              {rv.detail?.cov && rv.detail.cov.n > 0 && <p className="small muted">도로 경로 {rv.detail.cov.road}/{rv.detail.cov.n}구간{rv.detail.cov.road < rv.detail.cov.n ? " — 나머지는 저장된 도로 경로가 없어 회색 점선(직선)으로 표시" : ""}</p>}
+              {rv.detail?.cov && rv.detail.cov.n > 0 && <p className="small muted">도로 경로 {rv.detail.cov.road}/{rv.detail.cov.n}구간{rv.detail.cov.road < rv.detail.cov.n ? " — 나머지는 저장된 도로 경로가 없어 회색 점선(직선)으로 표시" : ""}{sameN(rv.detail.cov) ? ` · 같은 건물 연속 배송 ${sameN(rv.detail.cov)}구간 (이동 0m · 구간 수에서 제외)` : ""}</p>}
               {rv.detail && (
                 <DataTable columns={[{ label: "순서" }, { label: `배송지 (주황 = 드문 곳: 기간 ${rv.rare_max}일 이하)` }, { label: "순매출", num: true }]}>
                   {rv.detail.stops.map((x) => (
@@ -1262,4 +1262,6 @@ function overlapCells(routes: Array<{ key: number; cells?: Array<[number, number
   }
   return [...mm.values()];
 }
+/* [P8-b-2j-5] 이동 없는 구간 수 (같은 건물 연속 배송) */
+const sameN = (cov: unknown): number => Number((cov as { same?: number } | null)?.same ?? 0);
 // END AnalysisMap.tsx

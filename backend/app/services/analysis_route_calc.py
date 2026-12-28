@@ -320,6 +320,11 @@ def simplify(path, tol_m=SIMPLIFY_M) -> list:
     return [p for p, f in zip(path, keep) if f]
 
 
+def _same(lg) -> bool:
+    """[P8-b-2j-5] 이동 없는 구간 = 같은 건물 연속 배송 (route_legs.status 'same' · 거리 0) — 도로 경로가 없는 게 정상."""
+    return str(lg.get("status") or "") == "same"
+
+
 def roads(legs, origin=None) -> dict:
     by: dict = {}
     for lg in legs:
@@ -327,9 +332,12 @@ def roads(legs, origin=None) -> dict:
         x = by.get(d)
         if x is None:
             st = [round(float(origin["lat"]), 5), round(float(origin["lng"]), 5)] if origin else None
-            x = by[d] = {"segs": [], "n": 0, "road": 0, "last": st}
-        x["n"] += 1
+            x = by[d] = {"segs": [], "n": 0, "road": 0, "same": 0, "last": st}
         seg = road_path(lg.get("path"))
+        if len(seg) < 2 and _same(lg):   # [P8-b-2j-5] 구간 수에서 빼고 따로 셈 · 점선 안 그림
+            x["same"] += 1
+            continue
+        x["n"] += 1
         to = None
         if lg.get("to_lat") is not None and lg.get("to_lng") is not None and lg.get("status") != "unreachable":
             to = [round(float(lg["to_lat"]), 5), round(float(lg["to_lng"]), 5)]
@@ -351,7 +359,10 @@ def road_cov(legs) -> dict:
     """[P8-b-2j-1] 순위 보기 일자별 저장 도로 구간 수 — path 본문 대신 SQL path_type·path_n. roads()와 같은 판정 (점 2개 이상 = 도로)."""
     by: dict = {}
     for lg in legs:
-        x = by.setdefault(str(lg["route_date"]), {"n": 0, "road": 0})
+        x = by.setdefault(str(lg["route_date"]), {"n": 0, "road": 0, "same": 0})
+        if _same(lg) and not (lg.get("path_type") == "array" and int(lg.get("path_n") or 0) >= 2):   # [P8-b-2j-5]
+            x["same"] += 1
+            continue
         x["n"] += 1
         if lg.get("path_type") == "array" and int(lg.get("path_n") or 0) >= 2:
             x["road"] += 1

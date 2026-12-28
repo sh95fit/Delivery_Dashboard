@@ -90,7 +90,7 @@ def route_view(frm: date, to: date, manager: int, day: date | None = None) -> di
     for d in out["days"]:
         r = roads.get(d["date"])
         if r:
-            d["road_cov"] = {"n": r["n"], "road": r["road"]}
+            d["road_cov"] = {"n": r["n"], "road": r["road"], "same": r.get("same", 0)}   # [P8-b-2j-5]
     detail = None
     if day is not None:
         ds = day.isoformat()
@@ -115,7 +115,7 @@ def route_view(frm: date, to: date, manager: int, day: date | None = None) -> di
                           "meal": s.get("meal"), "rev": int(s.get("net_revenue") or 0),
                           "rare": s.get("address_id") in rare, "visits": rare.get(s.get("address_id"))})
         stops.sort(key=lambda s: (s["order"] is None, s["order"] or 0))
-        detail = {"date": ds, "path": path, "stops": stops, "segs": rd["segs"], "cov": {"n": rd["n"], "road": rd["road"]}}
+        detail = {"date": ds, "path": path, "stops": stops, "segs": rd["segs"], "cov": {"n": rd["n"], "road": rd["road"], "same": rd.get("same", 0)}}
     return {"manager": int(manager), "name": name, "from": a.isoformat(), "to": b.isoformat(),
             "origin": origin, **out, "detail": detail, "rev_basis": basis}
 def route_paths(frm: date, to: date, manager: int, days: str) -> dict:
@@ -143,6 +143,6 @@ def route_paths(frm: date, to: date, manager: int, days: str) -> dict:
         r = rc.roads([{**lg, "route_date": ks} for lg in legs], origin).get(ks)
         if r:
             out[ks] = {"segs": [{"road": g["road"], "path": rc.simplify(g["path"])} for g in r["segs"]],
-                       "cov": {"n": r["n"], "road": r["road"]}}
+                       "cov": {"n": r["n"], "road": r["road"], "same": r.get("same", 0)}}
     return {"manager": int(manager), "paths": out}
 # END analysis_route.py
