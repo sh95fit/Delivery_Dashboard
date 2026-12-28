@@ -422,7 +422,7 @@ def _ring_dp(ring, tol_m=BLOB_SIMPLIFY_M, min_pts=12):
     return out if len(out) >= min_pts else ring
 
 
-def blob(pts, grow_m=BLOB_GROW_M, shrink_m=BLOB_SHRINK_M):
+def blob(pts, grow_m=BLOB_GROW_M, shrink_m=BLOB_SHRINK_M, simplify_m=BLOB_SIMPLIFY_M):   # [P8-b-2j-8] simplify_m
     """[P8-b-2j-6] 배송지 점 → 둥근 영역 고리 [[[위도, 경도], ...], ...] + 칸 집합(겹침 면적용).
     넓히기 후 줄이기 = 가까운 배송지끼리 이어지고, 빈 땅·멀리 떨어진 동네는 따로."""
     if not pts:
@@ -432,7 +432,7 @@ def blob(pts, grow_m=BLOB_GROW_M, shrink_m=BLOB_SHRINK_M):
     big = {(i + di, j + dj) for i, j in base for di, dj in g}
     sh = _disk(shrink_m)   # [P8-b-2j-6] 줄이는 폭 = shrink_m (넓힘 600 − 줄임 350 = 배송지 주변 약 250m)
     cells = {c for c in big if all((c[0] + di, c[1] + dj) in big for di, dj in sh)} | base
-    rings = [_ring_dp(_chaikin(r)) for r in cell_edges(cells, (_BDL, _BDG)) if len(r) >= 4]   # [P8-b-2j-7] 단순화
+    rings = [_ring_dp(_chaikin(r), simplify_m) for r in cell_edges(cells, (_BDL, _BDG)) if len(r) >= 4]   # [P8-b-2j-7] 단순화
     return rings, cells
 
 

@@ -287,6 +287,21 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
   const [dayHover, setDayHover] = useState<string | null>(null);
   const [zoom, setZoom] = useState(12);   // [P8-b-2j-2] 화면 px 기준 띄우기·화살표 간격
   const fxRef = useRef<any[]>([]);
+  // [P8-b-2j-8] 노선 영역 (저장 도로 경로 기반) · 색 = 붙은 노선끼리 다른 색
+  const [areas, setAreas] = useState<AreaV | null>(null);
+  const [areaErr, setAreaErr] = useState("");
+  const areaColor = (k: number): string => {
+    const c = areas?.routes.find((x) => x.key === k)?.color;
+    return c != null ? AREA_PAL[c % AREA_PAL.length] : routeColor.get(k) ?? "#64748b";
+  };
+  const ovList = (r: { key: number; kind?: string; overlap?: Array<[number, number, number, (number | null)?]> }): Array<[number, number, number, (number | null)?]> => {
+    const ar = areas?.routes.find((x) => x.key === r.key);
+    if (!ar) return r.overlap ?? [];
+    const same = new Map((r.overlap ?? []).map((x) => [x[0], x[3] ?? null] as [number, number | null]));
+    const kindOf = (k: number) => routes.find((y) => y.key === k)?.kind;
+    return ar.overlap.filter((x) => kindOf(x[0]) !== "few" && (r.kind !== "main" || kindOf(x[0]) === "main"))
+      .map((x) => [x[0], x[1], x[2], same.get(x[0]) ?? null] as [number, number, number, number | null]);
+  };
   // [P8-b-2j-3a] 노선 고정 · 여러 날 색 기준 · 한 날씩 보기 · 받은 경로 재사용
   const lockRef = useRef(false);
   const [dayFocus, setDayFocus] = useState<string | null>(null);
@@ -479,6 +494,17 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
     setPick(rv.days.filter((d) => d.by[rmetric]?.rank != null).sort((a, b) => (a.by[rmetric].rank ?? 0) - (b.by[rmetric].rank ?? 0)).slice(0, 5).map((d) => d.date));
   }, [rv?.manager, rv?.from, rv?.to, rmetric]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {   // [P8-b-2j-8] 노선 탭을 열 때 노선 영역 받기 (서버 30분 재사용)
+    if (tab !== "routes") return;
+    if (areas && areas.meta.from === from && areas.meta.to === to) return;
+    let alive = true;
+    setAreas(null); setAreaErr("");
+    api.getRouteAreas(from, to, origin?.lat ?? null, origin?.lng ?? null)
+      .then((v) => { if (alive) setAreas(v); })
+      .catch((e) => { if (alive) setAreaErr(errText(e)); });
+    return () => { alive = false; };
+  }, [tab, from, to, origin?.lat, origin?.lng]);   // eslint-disable-line react-hooks/exhaustive-deps
+
   const pathKey = `${routeSel ?? ""}|${from}|${to}`;
   useEffect(() => {   // [P8-b-2j-3a] 선택 일자 저장 도로 경로 — 받은 날은 다시 받지 않음 (노선·기간 바뀌면 비움) · PATHS_CHUNK일씩 동시 요청
     if (pathKeyRef.current !== pathKey) { pathKeyRef.current = pathKey; pathsRef.current = {}; setPaths({}); }
@@ -666,23 +692,38 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
       if (origin) tag(origin.lat, origin.lng, ORIGIN_HTML, 30);
     } else if (tab === "routes") {
       if (routeSel == null) {
-        for (const r of routes) {   // [P8-b-2j-6] 노선 영역 = 자주 가는 배송지(방문 90%) 주변을 이은 둥근 영역 · 떨어진 동네는 따로
-          const col = routeColor.get(r.key) ?? "#64748b";
+        const amap = new Map((areas?.routes ?? []).map((x) => [x.key, x]));   // [P8-b-2j-8] 경로 기반 영역 + 이름표 (실패 시 배송지 기준)
+        const hr = rtHover != null ? routes.find((x) => x.key === rtHover) : undefined;
+        for (const r of routes) {
+          if (r.kind === "few") continue;
+          const sup = r.kind === "support";
+          const col = areaColor(r.key);
           const hv = rtHover === r.key, dim = rtHover != null && !hv;
-          const ov = dim && (routes.find((x) => x.key === rtHover)?.overlap ?? []).some((x) => x[0] === r.key);
-          if (r.kind === "few") continue;   // [P8-b-2j-7] 운행 적음 = 영역 생략 (점만)
-          const sup = r.kind === "support";   // 대신·임시 운행 = 점선 테두리 · 색 없음
-          const rings = r.blob && r.blob.length ? r.blob : r.core && r.core.length >= 3 ? [r.core] : r.hull.length >= 3 ? [r.hull] : [];
-          if (!rings.length) continue;
-          const pg = new nv.maps.Polygon({ map, paths: rings.map((rg) => rg.map(([la, ln]) => LL(la, ln))), fillColor: col,
-            fillOpacity: sup ? (hv ? 0.12 : 0) : hv ? 0.3 : ov ? 0.08 : dim ? 0.02 : 0.1, strokeColor: col, strokeWeight: hv ? 3 : ov ? 2.2 : sup ? 1.4 : 1.6,
-            strokeOpacity: hv ? 1 : ov ? 0.9 : dim ? 0.12 : sup ? 0.7 : 0.9, strokeStyle: sup ? "shortdash" : "solid", clickable: true, zIndex: hv ? 3 : ov ? 2 : sup ? 0 : 1 });
-          nv.maps.Event.addListener(pg, "click", hit(() => pickRoute(r.key)));
-          out.push(pg);
-          if (hv && r.center) tag(r.center[0], r.center[1], tagHtml(r.name, `영역 ${r.blob_km2 ?? "-"}㎢ · 영역 밖 ${r.blob_outside ?? r.outside ?? 0}곳${r.blob_out_share != null ? ` · 방문 ${r.blob_out_share}%` : ""}`, true), 35);
+          const ov = dim && !sup && !!hr && ovList(hr).some((x) => x[0] === r.key);
+          const ar = amap.get(r.key);
+          const rings = ar ? ar.rings : areaErr ? (r.blob ?? []) : [];
+          if (rings.length) {
+            const pg = new nv.maps.Polygon({ map, paths: rings.map((rg) => rg.map(([la, ln]) => LL(la, ln))), fillColor: col,
+              fillOpacity: sup ? (hv ? 0.1 : 0) : hv ? 0.38 : ov ? 0.12 : dim ? 0.03 : 0.16,
+              strokeColor: col, strokeWeight: hv ? 3.5 : ov ? 2.5 : sup ? 1.6 : 2.2,
+              strokeOpacity: hv ? 1 : ov ? 0.95 : dim ? 0.2 : sup ? 0.75 : 0.9, strokeStyle: sup ? "shortdash" : "solid",
+              clickable: true, zIndex: hv ? 5 : ov ? 3 : sup ? 1 : 2 });
+            nv.maps.Event.addListener(pg, "click", hit(() => pickRoute(r.key)));
+            out.push(pg);
+          }
+          const lb = ar?.label ?? (rings.length ? r.center : null);
+          if (lb && (!dim || ov)) {
+            const html = `<div style="transform:translate(-50%,-50%);white-space:nowrap;padding:2px 7px;border-radius:10px;font-size:${hv ? 12 : 11}px;font-weight:700;cursor:pointer;`
+              + (sup ? `background:#fff;color:${col};border:1.5px dashed ${col};` : `background:${col};color:#fff;border:1.5px solid #fff;`)
+              + `box-shadow:0 1px 4px rgba(0,0,0,.35)">${shortRoute(r.name)}${hv ? ` · ${ar ? ar.km2 : r.blob_km2 ?? "-"}㎢` : ""}</div>`;
+            const mk = new nv.maps.Marker({ map, position: LL(lb[0], lb[1]), icon: { content: html, anchor: new nv.maps.Point(0, 0) }, zIndex: hv ? 70 : 45 });
+            nv.maps.Event.addListener(mk, "click", hit(() => pickRoute(r.key)));
+            out.push(mk);
+          }
         }
         hot.forEach((list, rk) => list.forEach((p, i) => {
-          const rc0 = routeColor.get(rk) ?? "#dc2626"; const dim = rtHover != null && rtHover !== rk; const rn = (routes.find((x) => x.key === rk)?.name ?? "").replace(/"/g, "");
+          if (rtHover !== rk && pt?.address_id !== p.address_id) return;   // [P8-b-2j-8] 핀 = 마우스 올린 노선만
+          const rc0 = areaColor(rk); const dim = rtHover != null && rtHover !== rk; const rn = (routes.find((x) => x.key === rk)?.name ?? "").replace(/"/g, "");
           const on = pt?.address_id === p.address_id;
           const html = `<div title="${rn} · ${i + 1}위 · ${(p.name ?? "").replace(/"/g, "")} · 초과 ${num(p.excess)}원" style="transform:translate(-50%,-50%);width:${on ? 26 : rtHover === rk ? 20 : 12}px;height:${on ? 26 : rtHover === rk ? 20 : 12}px;border-radius:50%;background:${rc0};opacity:${dim ? 0.18 : 1};color:#fff;font-size:11px;font-weight:700;`
             + `display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.5);cursor:pointer">${on || rtHover === rk ? i + 1 : ""}</div>`;
@@ -717,7 +758,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
       out.push(mk);
     }
     overlaysRef.current = out;
-  }, [ready, tab, stat, statBr, gst, guShapes, guBy, guMetric, guBr, guMax, guSel, cells, gridMetric, cellBr, cellMax, cellSel, origin, routes, routeSel, rv, rmetric, hot, routeColor, rtHover, shown, colorBy, maxRev, pt]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, tab, stat, statBr, gst, guShapes, guBy, guMetric, guBr, guMax, guSel, cells, gridMetric, cellBr, cellMax, cellSel, origin, routes, routeSel, rv, rmetric, hot, routeColor, rtHover, shown, colorBy, maxRev, pt, areas, areaErr]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {   // 조회 조건이 바뀔 때만 화면 맞춤
     if (!ready || pts.length === 0) return;
@@ -875,16 +916,19 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
     if (routeSel == null) return (
       <>
         <p className="small" style={BOX}><b>보는 법</b><br />
-          · 영역 = 그 노선이 자주 가는 배송지(방문 많은 곳부터 방문 90%) 주변 약 250m를 이은 범위 — 1.2km 안쪽으로 붙은 배송지는 한 영역으로 이어지고, 멀리 떨어진 동네는 따로 보임. 드물게 가는 곳은 영역 밖 (표의 '영역 밖 N곳 · 방문 %')<br />
+          · 영역 = 그 노선 차량이 실제로 자주 다닌 길(저장 도로 경로 · 운행일 15% 이상 지난 길)을 따라 그린 범위 — 출발지에서 나가는 구간은 모든 노선이 같아서 제외. 색·이름표 = 노선 (붙어 있는 노선은 다른 색) · 이름표·영역 클릭 = 그 노선 보기<br />
           · 표 행에 마우스 = 그 노선 영역 진하게 + 영역이 겹치는 노선 테두리 강조 · '겹침' = 담당 노선끼리 겹친 비중 (같은 날 운행 없음 = 기간을 나눠 맡은 것)<br />
           · 점선 테두리 = 대신·임시 운행 (방문의 절반 이상이 다른 노선 담당 배송지 — 백업·인수인계 등) · 운행 적음(5일 이하 또는 방문 50회 미만) = 영역 생략<br />
           · 점 = 노선별 초과 비용 상위 3곳 (초과 비용 = 물류비 − 순매출 × 평균 물류비율 {pctTxt(s?.avg_ratio)}). 표 행에 마우스를 올리면 그 노선만 강조되고 점에 노선 안 순위 번호 표시<br />
           · 노선을 누르면 일자별 실제 도로 경로와 비용 순위</p>
+        {!areas && !areaErr && <p className="small muted">경로 기반 영역 계산 중… (기간을 바꾼 뒤 처음 한 번은 몇 초 걸림)</p>}
+        {areaErr && <p className="small muted">경로 기반 영역을 읽지 못해 배송지 기준 영역으로 표시 — {areaErr}</p>}
+        {areas && <p className="small muted">도로 구간 {num(areas.meta.legs)}개 중 출발 이동 {num(areas.meta.dep_legs)}개 제외{areas.meta.origin ? "" : " (출발지 좌표 없음 — 제외 안 함)"} · 식사 구분 없이 전체 경로</p>}
         <DataTable columns={[{ label: "노선" }, { label: "평균 대비", num: true }, { label: "초과", num: true }, { label: "하루 건", num: true }]}>
           {rtRows.map((r) => (
             <tr key={r.key} style={{ ...CLICK, background: rtHover === r.key ? "#f1f5f9" : undefined }} onClick={() => pickRoute(r.key)} onMouseEnter={() => setRtHover(r.key)} onMouseLeave={() => setRtHover(null)}>
-              <td><span style={{ ...DOT, background: routeColor.get(r.key) ?? "#64748b" }} />{r.name}
-                <div className="small muted">{(hot.get(r.key) ?? []).map((p, i) => `${i + 1}.${p.name ?? p.address_id}`).join(" · ") || "끌어올리는 배송지 없음"}{(r.blob_outside ?? r.outside) ? ` · 영역 밖 ${r.blob_outside ?? r.outside}곳${r.blob_out_share != null ? ` (방문 ${r.blob_out_share}%)` : ""}` : ""}{r.kind && KIND_TXT[r.kind] ? ` · ${KIND_TXT[r.kind]}${r.kind === "support" && r.other_share != null ? ` (다른 노선 담당 배송지 방문 ${r.other_share}%)` : ""}${r.run_days != null ? ` · 운행 ${r.run_days}일` : ""}` : ""}{r.overlap && r.overlap.length ? ` · ${r.kind === "support" ? "대신 뛰는 구역" : "겹침"} ${r.overlap.slice(0, 2).map((x) => `${routes.find((y) => y.key === x[0])?.name ?? x[0]} ${x[2]}%${x[3] === 0 ? " (같은 날 운행 없음 = 기간 나눔)" : ""}`).join(", ")}` : ""}</div></td>
+              <td><span style={{ ...DOT, background: areaColor(r.key) }} />{r.name}
+                <div className="small muted">{(hot.get(r.key) ?? []).map((p, i) => `${i + 1}.${p.name ?? p.address_id}`).join(" · ") || "끌어올리는 배송지 없음"}{(r.blob_outside ?? r.outside) ? ` · 영역 밖 ${r.blob_outside ?? r.outside}곳${r.blob_out_share != null ? ` (방문 ${r.blob_out_share}%)` : ""}` : ""}{r.kind && KIND_TXT[r.kind] ? ` · ${KIND_TXT[r.kind]}${r.kind === "support" && r.other_share != null ? ` (다른 노선 담당 배송지 방문 ${r.other_share}%)` : ""}${r.run_days != null ? ` · 운행 ${r.run_days}일` : ""}` : ""}{ovList(r).length ? ` · ${r.kind === "support" ? "대신 뛰는 구역" : "겹침"} ${ovList(r).slice(0, 2).map((x) => `${routes.find((y) => y.key === x[0])?.name ?? x[0]} ${x[2]}%${x[3] === 0 ? " (같은 날 운행 없음 = 기간 나눔)" : ""}`).join(", ")}` : ""}</div></td>
               <td className="num">{mulTxt(r.mul)}</td><td className="num">{num(r.excess)}</td><td className="num">{r.per_day ?? "-"}</td>
             </tr>
           ))}
@@ -1123,7 +1167,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
           )}
           {tab === "routes" && (
             <p className="small">
-              {routeSel == null ? <span className="muted">색 = 노선 구분 (목록 점과 같은 색) · 영역 = 자주 가는 배송지 주변을 이은 범위 (떨어진 동네는 따로 · 겹친 곳은 색이 섞여 보임) · 점선 = 대신·임시 운행 · 노선을 고르면 그 노선으로 고정 · 번호 핀 = 그 노선 비용률을 끌어올리는 배송지 1~3위 (초과 비용 큰 순 · 마우스 = 노선·금액) · 목록에 마우스를 올리면 그 노선만 강조</span>
+              {routeSel == null ? <span className="muted">색 = 노선 구분 (목록 점과 같은 색) · 영역 = 자주 다닌 도로 경로 기준 (출발 이동 구간 제외) · 이름표 = 노선 · 점선 = 대신·임시 운행 · 번호 핀 = 표에 마우스를 올린 노선의 비용률을 끌어올리는 배송지 1~3위 · 노선을 고르면 그 노선으로 고정 · 번호 핀 = 그 노선 비용률을 끌어올리는 배송지 1~3위 (초과 비용 큰 순 · 마우스 = 노선·금액) · 목록에 마우스를 올리면 그 노선만 강조</span>
                 : daySel ? <span className="muted">빨간 선 = 그날 실제 도로 경로 · 회색 점선 = 도로 경로가 저장되지 않은 구간(직선) · 번호 = 배송 순서 · 주황 = 드문 곳</span>
                 : dayLegend}
             </p>
@@ -1209,4 +1253,8 @@ function seqColor(t: number): string {
 const sameN = (cov: unknown): number => Number((cov as { same?: number } | null)?.same ?? 0);
 /* [P8-b-2j-7] 노선 성격 */
 const KIND_TXT: Record<string, string> = { support: "대신·임시 운행", few: "운행 적음 (영역 생략)" };
+/* [P8-b-2j-8] 노선 영역 색 (서버 color 번호 — 붙은 노선끼리 다름) · 이름표 짧게 */
+type AreaV = Awaited<ReturnType<typeof api.getRouteAreas>>;
+const AREA_PAL = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#0fa3b1", "#f032e6", "#9a6324", "#469990", "#800000", "#000075", "#808000"];
+const shortRoute = (n: string | null | undefined): string => (n ?? "").replace(/^배송매니저\((.+)\)$/, "$1");
 // END AnalysisMap.tsx

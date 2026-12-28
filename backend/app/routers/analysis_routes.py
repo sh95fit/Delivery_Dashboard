@@ -12,6 +12,7 @@ from app.services import analysis_explain   # [P8-a-20]
 from app.services import analysis_map   # [P8-b-1]
 from app.services import analysis_links   # [P8-b-1c]
 from app.services import analysis_route   # [P8-b-2d]
+from app.services import analysis_route_area   # [P8-b-2j-8]
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
 
@@ -56,6 +57,12 @@ def get_route(manager: int = Query(...), from_date: date_type = Query(..., alias
     if paths:   # [P8-b-2i] 선택 일자 도로 경로만 (쉼표 구분, 최대 10일)
         return guard(analysis_route.route_paths, from_date, to_date, manager, paths, fail="노선 경로 조회 실패")
     return guard(analysis_route.route_view, from_date, to_date, manager, day, fail="노선 조회 실패")
+
+
+@router.get("/route-areas")   # [P8-b-2j-8] 노선 영역 = 저장 도로 경로 기반 (출발 이동 구간 제외 · 자주 다닌 길)
+def get_route_areas(from_date: date_type = Query(..., alias="from"), to_date: date_type = Query(..., alias="to"),
+                    olat: Optional[float] = Query(None), olng: Optional[float] = Query(None), _: str = Depends(require_admin)):
+    return guard(analysis_route_area.route_areas, from_date, to_date, olat, olng, fail="노선 영역 조회 실패")
 
 
 class LinkIn(BaseModel):   # [P8-b-1c] 묶음 설정 — same 같은 고객사 · attach 부속 배송지 · keep 묶지 않음

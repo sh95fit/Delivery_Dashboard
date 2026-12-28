@@ -239,3 +239,14 @@ export const getRoute = (from: string, to: string, manager: number, day?: string
 export interface DayPath { segs: Array<{ road: boolean; path: Array<[number, number]> }>; cov: { n: number; road: number } }
 export const getRoutePaths = (from: string, to: string, manager: number, days: string[]) =>
   http<{ manager: number; paths: Record<string, DayPath> }>(`/api/analysis/route?from=${from}&to=${to}&manager=${manager}&paths=${days.join(",")}`);
+/* [P8-b-2j-8] 노선 영역 = 저장 도로 경로 기반 (출발 이동 구간 제외 · 자주 다닌 길) · color = 붙은 노선끼리 다른 번호 */
+export interface RouteArea {
+  key: number; rings: Array<Array<[number, number]>>; km2: number; label: [number, number] | null; color: number | null;
+  run_days: number; need_days: number; overlap: Array<[number, number, number]>;
+}
+export interface RouteAreasView {
+  meta: { from: string; to: string; legs: number; dep_legs: number; origin: boolean; share: number; min_days: number; grow_m: number; shrink_m: number; read_s: number; calc_s: number };
+  routes: RouteArea[];
+}
+export const getRouteAreas = (from: string, to: string, olat?: number | null, olng?: number | null) =>
+  http<RouteAreasView>(`/api/analysis/route-areas?from=${from}&to=${to}${olat != null && olng != null ? `&olat=${olat}&olng=${olng}` : ""}`);
