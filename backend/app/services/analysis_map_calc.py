@@ -367,6 +367,61 @@ def _chaikin(ring, n=2):
     return out + [out[0]]
 
 
+BLOB_SIMPLIFY_M = 12   # [P8-b-2j-7] 영역 테두리 단순화 (측정: 10m 114KB · 15m 106KB ← 206KB)
+FEW_VISITS = 50        # [P8-b-2j-7] 운행 적음 = 방문 50회 미만 또는 운행 5일 이하 → 영역 생략
+FEW_DAYS = 5
+SUPPORT_SHARE = 50     # [P8-b-2j-7] 대신·임시 운행 = 다른 노선 담당 배송지 방문 50% 이상 (측정: 최재경 99% · 최정길 92% · 담당 노선 0~10%)
+
+
+def route_kind(n, run_days, other_share) -> str:
+    """[P8-b-2j-7] 노선 성격 — few(운행 적음) · support(대신·임시 운행) · main(담당 노선)."""
+    if int(n or 0) < FEW_VISITS or (run_days is not None and run_days <= FEW_DAYS):
+        return "few"
+    if other_share is not None and other_share >= SUPPORT_SHARE:
+        return "support"
+    return "main"
+
+
+def _dp(pts, tol_m):
+    if len(pts) < 3:
+        return list(pts)
+    k = math.cos(math.radians(BLOB_LAT0))
+    xy = [(p[1] * 111320 * k, p[0] * 111320) for p in pts]
+    keep = [False] * len(pts)
+    keep[0] = keep[-1] = True
+    st, t2 = [(0, len(pts) - 1)], tol_m * tol_m
+    while st:
+        i, j = st.pop()
+        if j - i < 2:
+            continue
+        (x1, y1), (x2, y2) = xy[i], xy[j]
+        dx, dy = x2 - x1, y2 - y1
+        L = dx * dx + dy * dy
+        best, bi = -1.0, -1
+        for m in range(i + 1, j):
+            x, y = xy[m]
+            u = 0.0 if L == 0 else max(0.0, min(1.0, ((x - x1) * dx + (y - y1) * dy) / L))
+            d = (x1 + u * dx - x) ** 2 + (y1 + u * dy - y) ** 2
+            if d > best:
+                best, bi = d, m
+        if best > t2:
+            keep[bi] = True
+            st += [(i, bi), (bi, j)]
+    return [p for p, kp in zip(pts, keep) if kp]
+
+
+def _ring_dp(ring, tol_m=BLOB_SIMPLIFY_M, min_pts=12):
+    """[P8-b-2j-7] 닫힌 고리 단순화 — 시작점에서 가장 먼 점으로 나눠 Douglas-Peucker. 점 min_pts 미만이면 그대로."""
+    if len(ring) < min_pts:
+        return ring
+    k = math.cos(math.radians(BLOB_LAT0))
+    far = max(range(len(ring)), key=lambda m: (ring[m][0] - ring[0][0]) ** 2 + ((ring[m][1] - ring[0][1]) * k) ** 2)
+    if far in (0, len(ring) - 1):
+        return ring
+    out = _dp(ring[:far + 1], tol_m) + _dp(ring[far:], tol_m)[1:]
+    return out if len(out) >= min_pts else ring
+
+
 def blob(pts, grow_m=BLOB_GROW_M, shrink_m=BLOB_SHRINK_M):
     """[P8-b-2j-6] 배송지 점 → 둥근 영역 고리 [[[위도, 경도], ...], ...] + 칸 집합(겹침 면적용).
     넓히기 후 줄이기 = 가까운 배송지끼리 이어지고, 빈 땅·멀리 떨어진 동네는 따로."""
@@ -377,11 +432,11 @@ def blob(pts, grow_m=BLOB_GROW_M, shrink_m=BLOB_SHRINK_M):
     big = {(i + di, j + dj) for i, j in base for di, dj in g}
     sh = _disk(shrink_m)   # [P8-b-2j-6] 줄이는 폭 = shrink_m (넓힘 600 − 줄임 350 = 배송지 주변 약 250m)
     cells = {c for c in big if all((c[0] + di, c[1] + dj) in big for di, dj in sh)} | base
-    rings = [_chaikin(r) for r in cell_edges(cells, (_BDL, _BDG)) if len(r) >= 4]
+    rings = [_ring_dp(_chaikin(r)) for r in cell_edges(cells, (_BDL, _BDG)) if len(r) >= 4]   # [P8-b-2j-7] 단순화
     return rings, cells
 
 
-def route_rows(routes: dict, by_id: dict, use_est: bool, avg, days: int) -> list:
+def route_rows(routes: dict, by_id: dict, use_est: bool, avg, days: int, run_days=None) -> list:
     out = []
     bc: dict = {}   # [P8-b-2j-6] 노선별 영역 칸 (겹침 면적)
     for mk, r in routes.items():
@@ -395,6 +450,14 @@ def route_rows(routes: dict, by_id: dict, use_est: bool, avg, days: int) -> list
         bpts, b_out, b_share = blob_core(wts)   # [P8-b-2j-6] 둥근 영역
         rings, bcells = blob(bpts)
         bc[mk] = bcells
+        tot_v = sum(w for _, _, w in wts)   # [P8-b-2j-7] 노선 성격 — 다른 노선이 주로 맡는 배송지 방문 비중 · 운행일
+        oth_v = sum(dict((int(k), v) for k, v in by_id[a].get("routes") or []).get(int(mk), 0)
+                    for a in r["addr"] if a in by_id and by_id[a].get("lat") is not None
+                    and by_id[a].get("route") is not None and int(by_id[a]["route"]) != int(mk))
+        o_sh = round(oth_v * 100 / tot_v, 1) if tot_v else None
+        rd = run_days.get(int(mk)) if run_days is not None else None
+        r_n = (len(rd) if rd is not None else 0) if run_days is not None else None
+        kind = route_kind(r["n"], r_n, o_sh)
         out.append({"key": mk, "rev": rv, "cost": c, "est": r["est"], "n": r["n"], "addr": len(r["addr"]),
                     "per_day": round(r["n"] / days, 2) if days else None,
                     "km_per": round(r["dist_m"] / r["n"] / 1000, 2) if r["n"] else None,
@@ -402,16 +465,21 @@ def route_rows(routes: dict, by_id: dict, use_est: bool, avg, days: int) -> list
                     "excess": int(round(c - rv * avg)) if avg else c, "hull": hull(coords),
                     "core": core, "center": center, "outside": outside,
                     "blob": rings, "blob_km2": round(len(bcells) * BLOB_CELL_KM2, 2),
-                    "blob_outside": b_out, "blob_out_share": b_share})
-    for o in out:   # [P8-b-2j-6] 영역 겹침 = [상대 노선, 겹친 면적 km², 내 영역 중 비중 %] (0.1km² 이상 · 큰 순 5개)
+                    "blob_outside": b_out, "blob_out_share": b_share,
+                    "kind": kind, "other_share": o_sh, "run_days": r_n})
+    kinds = {o["key"]: o["kind"] for o in out}
+    for o in out:   # [P8-b-2j-7] 겹침 = [상대, km², 내 영역 중 %, 같은 날 운행 일수] · 담당 노선은 담당 노선끼리만 · 운행 적음 제외
         a = bc.get(o["key"]) or set()
         ov = []
         for k2, b in bc.items():
-            if k2 == o["key"] or not a:
+            if k2 == o["key"] or not a or kinds.get(k2) == "few":
+                continue
+            if o["kind"] == "main" and kinds.get(k2) != "main":
                 continue
             n = len(a & b)
             if n * BLOB_CELL_KM2 >= 0.1:
-                ov.append([k2, round(n * BLOB_CELL_KM2, 2), round(n * 100 / len(a), 1)])
+                same = len((run_days.get(int(o["key"])) or set()) & (run_days.get(int(k2)) or set())) if run_days is not None else None
+                ov.append([k2, round(n * BLOB_CELL_KM2, 2), round(n * 100 / len(a), 1), same])
         o["overlap"] = sorted(ov, key=lambda x: -x[1])[:5]
     return sorted(out, key=lambda v: -v["rev"])
 # END analysis_map_calc.py

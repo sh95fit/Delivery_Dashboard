@@ -670,11 +670,13 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
           const col = routeColor.get(r.key) ?? "#64748b";
           const hv = rtHover === r.key, dim = rtHover != null && !hv;
           const ov = dim && (routes.find((x) => x.key === rtHover)?.overlap ?? []).some((x) => x[0] === r.key);
+          if (r.kind === "few") continue;   // [P8-b-2j-7] 운행 적음 = 영역 생략 (점만)
+          const sup = r.kind === "support";   // 대신·임시 운행 = 점선 테두리 · 색 없음
           const rings = r.blob && r.blob.length ? r.blob : r.core && r.core.length >= 3 ? [r.core] : r.hull.length >= 3 ? [r.hull] : [];
           if (!rings.length) continue;
           const pg = new nv.maps.Polygon({ map, paths: rings.map((rg) => rg.map(([la, ln]) => LL(la, ln))), fillColor: col,
-            fillOpacity: hv ? 0.3 : ov ? 0.08 : dim ? 0.02 : 0.1, strokeColor: col, strokeWeight: hv ? 3 : ov ? 2.2 : 1.6,
-            strokeOpacity: hv ? 1 : ov ? 0.9 : dim ? 0.12 : 0.9, clickable: true, zIndex: hv ? 3 : ov ? 2 : 1 });
+            fillOpacity: sup ? (hv ? 0.12 : 0) : hv ? 0.3 : ov ? 0.08 : dim ? 0.02 : 0.1, strokeColor: col, strokeWeight: hv ? 3 : ov ? 2.2 : sup ? 1.4 : 1.6,
+            strokeOpacity: hv ? 1 : ov ? 0.9 : dim ? 0.12 : sup ? 0.7 : 0.9, strokeStyle: sup ? "shortdash" : "solid", clickable: true, zIndex: hv ? 3 : ov ? 2 : sup ? 0 : 1 });
           nv.maps.Event.addListener(pg, "click", hit(() => pickRoute(r.key)));
           out.push(pg);
           if (hv && r.center) tag(r.center[0], r.center[1], tagHtml(r.name, `영역 ${r.blob_km2 ?? "-"}㎢ · 영역 밖 ${r.blob_outside ?? r.outside ?? 0}곳${r.blob_out_share != null ? ` · 방문 ${r.blob_out_share}%` : ""}`, true), 35);
@@ -874,14 +876,15 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
       <>
         <p className="small" style={BOX}><b>보는 법</b><br />
           · 영역 = 그 노선이 자주 가는 배송지(방문 많은 곳부터 방문 90%) 주변 약 250m를 이은 범위 — 1.2km 안쪽으로 붙은 배송지는 한 영역으로 이어지고, 멀리 떨어진 동네는 따로 보임. 드물게 가는 곳은 영역 밖 (표의 '영역 밖 N곳 · 방문 %')<br />
-          · 표 행에 마우스 = 그 노선 영역 진하게 + 영역이 겹치는 노선 테두리 강조 · '겹침' = 겹치는 노선과 내 영역 중 겹친 비중<br />
+          · 표 행에 마우스 = 그 노선 영역 진하게 + 영역이 겹치는 노선 테두리 강조 · '겹침' = 담당 노선끼리 겹친 비중 (같은 날 운행 없음 = 기간을 나눠 맡은 것)<br />
+          · 점선 테두리 = 대신·임시 운행 (방문의 절반 이상이 다른 노선 담당 배송지 — 백업·인수인계 등) · 운행 적음(5일 이하 또는 방문 50회 미만) = 영역 생략<br />
           · 점 = 노선별 초과 비용 상위 3곳 (초과 비용 = 물류비 − 순매출 × 평균 물류비율 {pctTxt(s?.avg_ratio)}). 표 행에 마우스를 올리면 그 노선만 강조되고 점에 노선 안 순위 번호 표시<br />
           · 노선을 누르면 일자별 실제 도로 경로와 비용 순위</p>
         <DataTable columns={[{ label: "노선" }, { label: "평균 대비", num: true }, { label: "초과", num: true }, { label: "하루 건", num: true }]}>
           {rtRows.map((r) => (
             <tr key={r.key} style={{ ...CLICK, background: rtHover === r.key ? "#f1f5f9" : undefined }} onClick={() => pickRoute(r.key)} onMouseEnter={() => setRtHover(r.key)} onMouseLeave={() => setRtHover(null)}>
               <td><span style={{ ...DOT, background: routeColor.get(r.key) ?? "#64748b" }} />{r.name}
-                <div className="small muted">{(hot.get(r.key) ?? []).map((p, i) => `${i + 1}.${p.name ?? p.address_id}`).join(" · ") || "끌어올리는 배송지 없음"}{(r.blob_outside ?? r.outside) ? ` · 영역 밖 ${r.blob_outside ?? r.outside}곳${r.blob_out_share != null ? ` (방문 ${r.blob_out_share}%)` : ""}` : ""}{r.overlap && r.overlap.length ? ` · 겹침 ${r.overlap.slice(0, 2).map((x) => `${routes.find((y) => y.key === x[0])?.name ?? x[0]} ${x[2]}%`).join(", ")}` : ""}</div></td>
+                <div className="small muted">{(hot.get(r.key) ?? []).map((p, i) => `${i + 1}.${p.name ?? p.address_id}`).join(" · ") || "끌어올리는 배송지 없음"}{(r.blob_outside ?? r.outside) ? ` · 영역 밖 ${r.blob_outside ?? r.outside}곳${r.blob_out_share != null ? ` (방문 ${r.blob_out_share}%)` : ""}` : ""}{r.kind && KIND_TXT[r.kind] ? ` · ${KIND_TXT[r.kind]}${r.kind === "support" && r.other_share != null ? ` (다른 노선 담당 배송지 방문 ${r.other_share}%)` : ""}${r.run_days != null ? ` · 운행 ${r.run_days}일` : ""}` : ""}{r.overlap && r.overlap.length ? ` · ${r.kind === "support" ? "대신 뛰는 구역" : "겹침"} ${r.overlap.slice(0, 2).map((x) => `${routes.find((y) => y.key === x[0])?.name ?? x[0]} ${x[2]}%${x[3] === 0 ? " (같은 날 운행 없음 = 기간 나눔)" : ""}`).join(", ")}` : ""}</div></td>
               <td className="num">{mulTxt(r.mul)}</td><td className="num">{num(r.excess)}</td><td className="num">{r.per_day ?? "-"}</td>
             </tr>
           ))}
@@ -1120,7 +1123,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
           )}
           {tab === "routes" && (
             <p className="small">
-              {routeSel == null ? <span className="muted">색 = 노선 구분 (목록 점과 같은 색) · 영역 = 자주 가는 배송지 주변을 이은 범위 (떨어진 동네는 따로 · 겹친 곳은 색이 섞여 보임) · 노선을 고르면 그 노선으로 고정 · 번호 핀 = 그 노선 비용률을 끌어올리는 배송지 1~3위 (초과 비용 큰 순 · 마우스 = 노선·금액) · 목록에 마우스를 올리면 그 노선만 강조</span>
+              {routeSel == null ? <span className="muted">색 = 노선 구분 (목록 점과 같은 색) · 영역 = 자주 가는 배송지 주변을 이은 범위 (떨어진 동네는 따로 · 겹친 곳은 색이 섞여 보임) · 점선 = 대신·임시 운행 · 노선을 고르면 그 노선으로 고정 · 번호 핀 = 그 노선 비용률을 끌어올리는 배송지 1~3위 (초과 비용 큰 순 · 마우스 = 노선·금액) · 목록에 마우스를 올리면 그 노선만 강조</span>
                 : daySel ? <span className="muted">빨간 선 = 그날 실제 도로 경로 · 회색 점선 = 도로 경로가 저장되지 않은 구간(직선) · 번호 = 배송 순서 · 주황 = 드문 곳</span>
                 : dayLegend}
             </p>
@@ -1204,4 +1207,6 @@ function seqColor(t: number): string {
 }
 /* [P8-b-2j-5] 이동 없는 구간 수 (같은 건물 연속 배송) */
 const sameN = (cov: unknown): number => Number((cov as { same?: number } | null)?.same ?? 0);
+/* [P8-b-2j-7] 노선 성격 */
+const KIND_TXT: Record<string, string> = { support: "대신·임시 운행", few: "운행 적음 (영역 생략)" };
 // END AnalysisMap.tsx

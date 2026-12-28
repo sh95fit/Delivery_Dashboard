@@ -157,7 +157,11 @@ def map_view(frm: date, to: date, meal: str = "all", est: bool = False) -> dict:
     else:
         basis._meal_note(x, meal)
     by_id = {q["address_id"]: q for q in pts}
-    rts = mc.route_rows(routes, by_id, use_est, avg, days)
+    run: dict = {}   # [P8-b-2j-7] 노선별 운행일 (배송 건 줄 기준) — 노선 성격·같은 날 운행
+    for r in lines:
+        if r.get("row_kind") == "stop" and not r.get("is_internal") and r.get("manager_key") is not None:
+            run.setdefault(int(r["manager_key"]), set()).add(str(r.get("work_date")))
+    rts = mc.route_rows(routes, by_id, use_est, avg, days, run_days=run)
     for r in rts:
         r["name"] = "계정 없음" if r["key"] == mc.NO_KEY else (mgr_name.get(r["key"]) or f"계정 {r['key']}")
 

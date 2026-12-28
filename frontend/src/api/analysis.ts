@@ -176,7 +176,9 @@ export interface MapRoute {
   cells?: Array<[number, number, number, number, number]>; edges?: Array<Array<[number, number]>>;
   cell_outside?: number; cell_out_share?: number; cell_deg?: [number, number];
   // [P8-b-2j-6] 둥근 영역 고리 · 면적 · 영역 밖 · 겹침 [상대 노선, km², 내 영역 중 %]
-  blob?: Array<Array<[number, number]>>; blob_km2?: number; blob_outside?: number; blob_out_share?: number; overlap?: Array<[number, number, number]>;
+  blob?: Array<Array<[number, number]>>; blob_km2?: number; blob_outside?: number; blob_out_share?: number; overlap?: Array<[number, number, number, (number | null)?]>;
+  // [P8-b-2j-7] 노선 성격 — main 담당 · support 대신·임시 운행 · few 운행 적음 / 다른 노선 담당 배송지 방문 % / 운행일
+  kind?: "main" | "support" | "few"; other_share?: number | null; run_days?: number | null;
 }
 /* [P8-b-2g-2] 데이터 대사 — 배송 건 전체 = 지도 반영 + 제외 사유 (금액: 직원식 = 직원식 매출, 취소 = 취소 손실) */
 export interface MapReconRow { n: number; meals: number; net: number }
