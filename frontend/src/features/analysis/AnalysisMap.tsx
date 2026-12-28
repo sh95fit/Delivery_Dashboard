@@ -287,6 +287,13 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
   const [dayHover, setDayHover] = useState<string | null>(null);
   const [zoom, setZoom] = useState(12);   // [P8-b-2j-2] 화면 px 기준 띄우기·화살표 간격
   const fxRef = useRef<any[]>([]);
+  // [P8-b-2j-3a] 노선 고정 · 여러 날 색 기준 · 한 날씩 보기 · 받은 경로 재사용
+  const lockRef = useRef(false);
+  const [dayFocus, setDayFocus] = useState<string | null>(null);
+  const [dcol, setDcol] = useState<DayColorBy>("metric");
+  const dayLineRef = useRef<Map<string, Array<{ pl: any; road: boolean }>>>(new Map());
+  const pathsRef = useRef<Record<string, DayPathI>>({});
+  const pathKeyRef = useRef("");
   const togglePick = (ds: string) => setPick((cur) => (cur.includes(ds) ? cur.filter((x) => x !== ds) : cur.length >= PICK_MAX ? cur : [...cur, ds]));
   const clearOne = () => {
     if (pt) setPt(null);
@@ -295,6 +302,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
     else { setGuSel(null); setCellSel(null); }
   };
   clearRef.current = clearOne;
+  lockRef.current = tab === "routes" && routeSel != null;   // [P8-b-2j-3a] 노선을 고른 동안 지도 빈 곳 클릭으로 해제하지 않음
   const hit = (fn: () => void) => () => { hitRef.current = true; window.setTimeout(() => { hitRef.current = false; }, 60); fn(); };
 
   useEffect(() => {
@@ -342,7 +350,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
       if (!alive || !boxRef.current || mapRef.current) return;
       const nv = (window as any).naver;
       const map = new nv.maps.Map(boxRef.current, { center: new nv.maps.LatLng(CENTER.lat, CENTER.lng), zoom: 12, scaleControl: true, mapDataControl: false });
-      nv.maps.Event.addListener(map, "click", () => { if (!hitRef.current) clearRef.current(); });
+      nv.maps.Event.addListener(map, "click", () => { if (!hitRef.current && !lockRef.current) clearRef.current(); });   // [P8-b-2j-3a]
       nv.maps.Event.addListener(map, "zoom_changed", () => setZoom(map.getZoom()));   // [P8-b-2j-2]
       mapRef.current = map;
       setReady(true);
@@ -459,7 +467,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
     fitBox(...c.bounds, 80);
   };
   const pickRoute = (k: number) => {
-    setPt(null); setDaySel(null); setRv(null); setRtHover(null);
+    setPt(null); setDaySel(null); setRv(null); setRtHover(null); setDayFocus(null);
     setRouteSel(routeSel === k ? null : k);
   };
   const pickPt = (p: MapPoint) => { setPt(p); go(p.lat, p.lng); };
@@ -471,14 +479,80 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
     setPick(rv.days.filter((d) => d.by[rmetric]?.rank != null).sort((a, b) => (a.by[rmetric].rank ?? 0) - (b.by[rmetric].rank ?? 0)).slice(0, 5).map((d) => d.date));
   }, [rv?.manager, rv?.from, rv?.to, rmetric]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {   // [P8-b-2i] 선택 일자 저장 도로 경로
-    if (routeSel == null || daySel || pick.length === 0) { setPaths({}); return; }
+  const pathKey = `${routeSel ?? ""}|${from}|${to}`;
+  useEffect(() => {   // [P8-b-2j-3a] 선택 일자 저장 도로 경로 — 받은 날은 다시 받지 않음 (노선·기간 바뀌면 비움) · PATHS_CHUNK일씩 동시 요청
+    if (pathKeyRef.current !== pathKey) { pathKeyRef.current = pathKey; pathsRef.current = {}; setPaths({}); }
+    if (routeSel == null || !rv || rv.manager !== routeSel || pick.length === 0) return;
+    const need = pick.filter((d) => !pathsRef.current[d]);
+    if (need.length === 0) return;
     let alive = true;
-    api.getRoutePaths(from, to, routeSel, pick)
-      .then((v) => { if (alive) setPaths(v.paths); })
+    const chunks: string[][] = [];
+    for (let i = 0; i < need.length; i += PATHS_CHUNK) chunks.push(need.slice(i, i + PATHS_CHUNK));
+    Promise.all(chunks.map((c) => api.getRoutePaths(from, to, routeSel, c)))
+      .then((vs) => {
+        if (!alive) return;
+        const nx: Record<string, DayPathI> = { ...pathsRef.current };
+        for (const d of need) nx[d] = { segs: [], cov: { n: 0, road: 0 } };   // 경로 없는 날도 표시해 다시 묻지 않음
+        vs.forEach((v) => Object.assign(nx, v.paths));
+        pathsRef.current = nx;
+        setPaths(nx);
+      })
       .catch((e) => { if (alive) setRvErr(errText(e)); });
     return () => { alive = false; };
-  }, [routeSel, daySel, pick, from, to]);
+  }, [pathKey, pick, rv?.manager]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const dayColor = useMemo(() => {   // [P8-b-2j-3a] 선택한 날 색 — 지표 값(선택한 날 안 낮음→높음) · 요일 · 날짜
+    const m = new Map<string, string>();
+    if (!rv) return m;
+    const ds = [...pick].sort();
+    const by: Record<string, { wd: number; v: number | null }> = {};
+    for (const d of rv.days) by[d.date] = { wd: d.wd, v: d.by[rmetric]?.value ?? null };
+    if (dcol === "wd") ds.forEach((x) => m.set(x, WD_PAL[by[x]?.wd ?? 0] ?? "#64748b"));
+    else if (dcol === "date") ds.forEach((x, i) => m.set(x, ds.length <= PICK_PAL.length ? PICK_PAL[i] : `hsl(${Math.round((i * 330) / ds.length)}, 72%, 42%)`));
+    else {
+      const ok = ds.map((x) => by[x]?.v).filter((v): v is number => v != null);
+      const lo = ok.length ? Math.min(...ok) : 0, hi = ok.length ? Math.max(...ok) : 0;
+      ds.forEach((x) => { const v = by[x]?.v; m.set(x, v == null ? "#94a3b8" : seqColor(hi > lo ? (v - lo) / (hi - lo) : 0.5)); });
+    }
+    return m;
+  }, [rv, pick, dcol, rmetric]);
+  const dayEff = dayHover ?? (dayFocus && pick.includes(dayFocus) ? dayFocus : null);
+
+  useEffect(() => {   // [P8-b-2j-3a] 여러 날 선 — 날짜별 Polyline 보관 (강조 변경은 아래 효과에서 setOptions만)
+    const map = mapRef.current;
+    const nv = (window as any).naver;
+    const m = new Map<string, Array<{ pl: any; road: boolean }>>();
+    if (ready && map && nv && tab === "routes" && routeSel != null && rv && !rv.detail) {
+      for (const ds of [...pick].sort()) {
+        const p = paths[ds];
+        if (!p) continue;
+        const col = dayColor.get(ds) ?? "#64748b";
+        const arr: Array<{ pl: any; road: boolean }> = [];
+        for (const g of p.segs) {
+          if (g.path.length < 2) continue;
+          const pl = new nv.maps.Polyline({ map, path: g.path.map(([la, ln]) => new nv.maps.LatLng(la, ln)), strokeColor: col, strokeWeight: 2, strokeOpacity: 0.6,
+            strokeStyle: g.road ? "solid" : "shortdash", strokeLineCap: "round", strokeLineJoin: "round", clickable: true, zIndex: 10 });
+          nv.maps.Event.addListener(pl, "click", hit(() => setDaySel(ds)));
+          nv.maps.Event.addListener(pl, "mouseover", () => setDayHover(ds));
+          nv.maps.Event.addListener(pl, "mouseout", () => setDayHover(null));
+          arr.push({ pl, road: g.road });
+        }
+        m.set(ds, arr);
+      }
+    }
+    dayLineRef.current = m;
+    return () => { m.forEach((arr) => arr.forEach((x) => x.pl.setMap(null))); };
+  }, [ready, tab, routeSel, rv, pick, paths, dayColor]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {   // [P8-b-2j-3a] 강조 = 그날만 (띄운 선·▲는 노선 선 효과) · 나머지 흐리게 · 날 수 많을수록 기본 선 연하게 → 겹친 길이 진해 보임
+    const n = dayLineRef.current.size;
+    const op = n <= 8 ? 0.85 : n <= 16 ? 0.6 : 0.42;
+    const w = n <= 8 ? 2.5 : 2;
+    dayLineRef.current.forEach((arr, ds) => arr.forEach(({ pl, road }) => {
+      const on = dayEff === ds, dim = dayEff != null && !on;
+      pl.setOptions({ strokeWeight: road ? (on ? 2 : w) : (on ? 2.5 : 1.5), strokeOpacity: on ? (road ? 0.2 : 0.9) : dim ? 0.06 : road ? op : op * 0.7, zIndex: on ? 29 : 10 });
+    }));
+  }, [dayEff, ready, tab, routeSel, rv, pick, paths, dayColor]);
 
   useEffect(() => {   // 노선 조회 결과에 화면 맞춤
     if (!rv) return;
@@ -524,16 +598,24 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
             strokeStyle: "shortdash", clickable: false, zIndex: 4 }));
         }
       }
-    } else if (dayHover && paths[dayHover]) {
-      const k = pick.indexOf(dayHover);
-      const col = PICK_PAL[(k < 0 ? 0 : k) % PICK_PAL.length];
-      const segs = paths[dayHover].segs.filter((g) => g.road && g.path.length > 1);
+    } else if (dayEff && paths[dayEff]) {   // [P8-b-2j-3a] 강조한 날 = 오른쪽 3px 띄운 선 + ▲ 진행 방향 + 끝 지점
+      const col = dayColor.get(dayEff) ?? "#dc2626";
+      const segs = paths[dayEff].segs.filter((g) => g.road && g.path.length > 1);
       const mpp = metersPerPixel(zoom, segs[0]?.path[0]?.[0] ?? CENTER.lat);
-      for (const g of segs) arrows(toPts(g.path), col, mpp, 31);
+      for (const g of segs) {
+        const pts = offsetPath(toPts(g.path), FX_OFFSET_PX * mpp);
+        out.push(new nv.maps.Polyline({ map, path: pts.map((q) => LL(q.lat, q.lng)), strokeColor: col, strokeWeight: 4, strokeOpacity: 0.95,
+          strokeLineCap: "round", strokeLineJoin: "round", clickable: false, zIndex: 30 }));
+        arrows(pts, col, mpp, 31);
+      }
+      const last = segs[segs.length - 1]?.path.slice(-1)[0];
+      if (last) out.push(new nv.maps.Marker({ map, position: LL(last[0], last[1]), clickable: false, zIndex: 32,
+        icon: { content: `<div style="transform:translate(-50%,-50%);padding:1px 5px;border-radius:8px;background:${col};color:#fff;font-size:10px;font-weight:700;white-space:nowrap;border:1.5px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)">끝 ${dayEff.slice(5)}</div>`,
+                anchor: new nv.maps.Point(0, 0) } }));
     }
     fxRef.current = out;
     return () => { out.forEach((o) => o.setMap(null)); fxRef.current = []; };
-  }, [ready, tab, routeSel, rv, paths, pick, dayHover, zoom]);
+  }, [ready, tab, routeSel, rv, paths, dayEff, dayColor, zoom]);
 
   useEffect(() => {   // 그리기
     const map = mapRef.current;
@@ -612,22 +694,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
               + `color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)">${s.order ?? "·"}</div>`;
             out.push(new nv.maps.Marker({ map, position: LL(s.lat, s.lng), clickable: false, icon: { content: html, anchor: new nv.maps.Point(0, 0) }, zIndex: s.rare ? 30 : 20 }));
           });
-        } else {
-          pick.forEach((ds, i) => {   // [P8-b-2i] 선택 일자만 · 날짜별 색 · 가는 선 (저장 도로 경로, 점선 = 미저장 구간 직선)
-            const p = paths[ds];
-            if (!p) return;
-            const col = PICK_PAL[i % PICK_PAL.length];
-            const hv = dayHover === ds;
-            const dim = dayHover != null && !hv;
-            p.segs.forEach((g) => {
-              if (g.path.length < 2) return;
-              const pl = line(g.path, g.road
-                ? { strokeColor: col, strokeWeight: hv ? 5 : 2.5, strokeOpacity: dim ? 0.12 : 0.9, strokeLineCap: "round", strokeLineJoin: "round", clickable: true, zIndex: hv ? 30 : 10 + pick.length - i }
-                : { strokeColor: col, strokeWeight: hv ? 2.5 : 1.5, strokeOpacity: dim ? 0.1 : 0.55, strokeStyle: "shortdash", clickable: true, zIndex: hv ? 29 : 5 });
-              nv.maps.Event.addListener(pl, "click", hit(() => setDaySel(ds)));
-            });
-          });
-        }
+        }   // [P8-b-2j-3a] 여러 날 선 = dayLines 효과 (강조 변경은 setOptions만 — 지도 전체를 다시 그리지 않음)
         if (o) tag(o.lat, o.lng, ORIGIN_HTML, 50);
       }
     }
@@ -644,7 +711,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
       out.push(mk);
     }
     overlaysRef.current = out;
-  }, [ready, tab, stat, statBr, gst, guShapes, guBy, guMetric, guBr, guMax, guSel, cells, gridMetric, cellBr, cellMax, cellSel, origin, routes, routeSel, rv, rmetric, hot, routeColor, rtHover, shown, colorBy, maxRev, pt, pick, paths, dayHover]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, tab, stat, statBr, gst, guShapes, guBy, guMetric, guBr, guMax, guSel, cells, gridMetric, cellBr, cellMax, cellSel, origin, routes, routeSel, rv, rmetric, hot, routeColor, rtHover, shown, colorBy, maxRev, pt]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {   // 조회 조건이 바뀔 때만 화면 맞춤
     if (!ready || pts.length === 0) return;
@@ -667,6 +734,14 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
   const rtRows = [...routes].sort((a, b) => b.excess - a.excess);
   const selRoute = routes.find((r) => r.key === routeSel) ?? null;
   const day = rv && daySel ? rv.days.find((d) => d.date === daySel) ?? null : null;
+  const dayLegend = (   // [P8-b-2j-3b] 여러 날 범례
+    <>
+      {dcol === "metric" ? <><span style={{ display: "inline-block", width: 90, height: 8, borderRadius: 4, verticalAlign: "middle", marginRight: 4, background: `linear-gradient(90deg, ${SEQ_PAL.join(",")})` }} /><span style={{ marginRight: 10 }}>{RMETRIC_NAME[rmetric]} 낮음 → 높음 (선택한 날 안에서 · 회색 = 순위 제외 날)</span></>
+        : dcol === "wd" ? WD_PAL.map((c, i) => <span key={c} style={{ marginRight: 8 }}><span style={{ display: "inline-block", width: 14, height: 3, background: c, verticalAlign: "middle", marginRight: 3 }} />{WDS[i]}</span>)
+        : <span style={{ marginRight: 10 }}>날짜마다 다른 색 (오른쪽 목록과 같은 색)</span>}
+      <span className="muted">· 겹쳐 진한 길 = 여러 날 다닌 길 · 점선 = 도로 경로 미저장 구간(직선) · 선이나 날짜에 마우스 = 그날만 강조 + ▲ 진행 방향 · 선 클릭 = 그날 상세</span>
+    </>
+  );
   const seg = <T extends string>(cur: T, set: (v: T) => void, opts: Array<[T, string]>) => (
     <div className="seg">{opts.map(([k, l]) => <button key={k} type="button" className={cur === k ? "on" : undefined} onClick={() => set(k)}>{l}</button>)}</div>
   );
@@ -814,6 +889,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
     return (
       <>
         <button type="button" style={PILL} onClick={() => (daySel ? setDaySel(null) : pickRoute(routeSel))}>{daySel ? "← 일자 순위" : "← 전체 노선"}</button>
+        <span className="small muted" style={{ marginLeft: 8 }}>노선 고정 — 지도 빈 곳을 눌러도 풀리지 않음 (해제 = 이 버튼 · 해제 ✕ · Esc)</span>
         <p><b>{rv?.name ?? selRoute?.name ?? `노선 ${routeSel}`}</b> <span className="muted small">{rv ? `${rv.from} ~ ${rv.to} · 운행 ${rv.base.n}일` : ""}</span></p>
         {rvErr && <ErrorBox message={rvErr} />}
         {rvLoading && <Spinner label="노선 계산 중…" />}
@@ -849,22 +925,48 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
                   <span className="num">{mFmt(rmetric, v)} ({w.n}일)</span>
                 </div>
               ); })}
-              <div className="calc-step">지도에 그릴 날 (최대 {PICK_MAX}일 · 날짜마다 다른 색 · 실선 = 저장된 도로 경로, 점선 = 경로 미저장 구간 직선)</div>
+              <div className="calc-step">지도에 그릴 날 (최대 {PICK_MAX}일 · 선택 {pick.length}일) · 색 기준</div>
+              <div style={{ margin: "4px 0" }}>{seg(dcol, setDcol, DCOLS)}</div>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "4px 0" }}>
                 <button type="button" style={PILL} onClick={() => setPick(ranked.slice(0, 5).map((d) => d.date))}>상위 5</button>
                 <button type="button" style={PILL} onClick={() => setPick(ranked.filter((d) => d.by[rmetric].high).slice(0, PICK_MAX).map((d) => d.date))}>높음 {Math.min(highN, PICK_MAX)}일</button>
                 <button type="button" style={PILL} onClick={() => { const mid = Math.floor(ranked.length / 2); setPick([...ranked.slice(0, 3), ...ranked.slice(Math.max(3, mid - 1), Math.max(3, mid - 1) + 3)].map((d) => d.date)); }}>상위 3 + 중간 3 (비교)</button>
-                <button type="button" style={PILL} onClick={() => setPick([])}>지우기</button>
+                {ms.map((mo) => { const xs = rv.days.filter((d) => d.month === mo && !d.no_delivery).map((d) => d.date).slice(0, PICK_MAX); return xs.length ? <button key={mo} type="button" style={PILL} onClick={() => setPick(xs)}>{Number(mo.slice(5))}월 전체 {xs.length}일</button> : null; })}
+                <button type="button" style={PILL} onClick={() => { setPick([]); setDayFocus(null); }}>지우기</button>
               </div>
-              {pick.length > 0 && <p className="small">{pick.map((ds, i) => { const p = paths[ds]; return (
-                <span key={ds} style={{ marginRight: 10, cursor: "pointer", fontWeight: dayHover === ds ? 700 : undefined }} onMouseEnter={() => setDayHover(ds)} onMouseLeave={() => setDayHover(null)} onClick={() => setDaySel(ds)}>
-                  <span style={{ display: "inline-block", width: 16, height: 3, background: PICK_PAL[i % PICK_PAL.length], verticalAlign: "middle", marginRight: 4 }} />{ds.slice(5)}{p ? ` (도로 ${p.cov.road}/${p.cov.n}구간)` : " …"}
-                </span>); })}</p>}
+              {pick.length > 0 && (() => {   /* [P8-b-2j-3b] 한 날씩 보기 */
+                const ds = [...pick].sort();
+                const n = ds.length;
+                const cur = dayFocus && ds.includes(dayFocus) ? ds.indexOf(dayFocus) : -1;
+                const prev = cur < 0 ? n - 1 : (cur - 1 + n) % n, next = cur < 0 ? 0 : (cur + 1) % n;
+                const fd = cur >= 0 ? rv.days.find((d) => d.date === ds[cur]) ?? null : null;
+                const loaded = ds.filter((x) => paths[x]).length;
+                const eff = dayHover ?? (cur >= 0 ? ds[cur] : null);
+                return (
+                  <>
+                    <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", margin: "4px 0" }}>
+                      <button type="button" style={PILL} onClick={() => setDayFocus(ds[prev])}>◀ 이전 날</button>
+                      <b className="small" style={{ minWidth: 150, textAlign: "center" }}>{fd ? `${fd.date.slice(5)} (${WDS[fd.wd]}) · ${mFmt(rmetric, fd.by[rmetric]?.value ?? null)}` : "한 날씩 보기"}</b>
+                      <button type="button" style={PILL} onClick={() => setDayFocus(ds[next])}>다음 날 ▶</button>
+                      {fd && <button type="button" style={PILL} onClick={() => setDayFocus(null)}>모두 보기</button>}
+                      {fd && <button type="button" style={PILL} onClick={() => setDaySel(fd.date)}>이날 상세</button>}
+                    </div>
+                    {loaded < n && <p className="small muted">경로 불러오는 중 {loaded}/{n}일…</p>}
+                    <div className="small" style={{ display: "flex", flexWrap: "wrap", gap: "2px 10px", maxHeight: 120, overflowY: "auto" }}>
+                      {ds.map((x) => { const p = paths[x]; const on = eff === x; return (
+                        <span key={x} style={{ cursor: "pointer", fontWeight: on ? 700 : undefined, opacity: eff && !on ? 0.5 : 1 }} onMouseEnter={() => setDayHover(x)} onMouseLeave={() => setDayHover(null)} onClick={() => setDayFocus(dayFocus === x ? null : x)}>
+                          <span style={{ display: "inline-block", width: 16, height: 3, background: dayColor.get(x) ?? "#64748b", verticalAlign: "middle", marginRight: 4 }} />{x.slice(5)}{p ? (p.cov.n && p.cov.road < p.cov.n ? ` (도로 ${p.cov.road}/${p.cov.n})` : "") : " …"}
+                        </span>); })}
+                    </div>
+                    <p className="small muted">날짜 클릭 = 그날만 지도에 강조 (▲ 진행 방향 · 끝 지점) · 다시 클릭 = 해제 · 표 행 클릭 = 그날 상세</p>
+                  </>
+                );
+              })()}
               <div className="calc-step">{nm} 순위 · 높음 {highN}일 (체크 = 지도에 표시 · 행 클릭 = 그날 상세 경로·이유)</div>
               <DataTable columns={[{ label: "순위" }, { label: "날짜" }, { label: nm, num: true }, { label: "일 비용", num: true }, { label: "배송", num: true }, { label: "이유 (높음만)" }]}>
                 {ranked.map((d) => { const r = d.by[rmetric]; return (
                   <tr key={d.date} style={{ ...CLICK, fontWeight: r.high ? 700 : undefined, background: dayHover === d.date ? "#f1f5f9" : undefined }} onClick={() => setDaySel(d.date)} onMouseEnter={() => setDayHover(d.date)} onMouseLeave={() => setDayHover(null)}>
-                    <td title="지도에 표시" onClick={(e) => { e.stopPropagation(); togglePick(d.date); }}><input type="checkbox" readOnly checked={pick.includes(d.date)} style={{ marginRight: 4 }} /><span style={{ ...DOT, background: pick.includes(d.date) ? PICK_PAL[pick.indexOf(d.date) % PICK_PAL.length] : RANK_COLOR[r.band ?? 4] }} />{r.rank}</td>
+                    <td title="지도에 표시" onClick={(e) => { e.stopPropagation(); togglePick(d.date); }}><input type="checkbox" readOnly checked={pick.includes(d.date)} style={{ marginRight: 4 }} /><span style={{ ...DOT, background: pick.includes(d.date) ? (dayColor.get(d.date) ?? "#64748b") : RANK_COLOR[r.band ?? 4] }} title={RANK_LABEL[r.band ?? 4]} />{r.rank}</td>
                     <td>{d.date.slice(5)} ({WDS[d.wd]}){r.high && <> <Chip tone="caution">높음</Chip></>}</td>
                     <td className="num">{mFmt(rmetric, r.value)}</td><td className="num">{num(d.cost)}</td><td className="num">{d.stops}</td>
                     <td className="small">{r.reasons.filter((x) => x.key !== rmetric).map((x) => REASON_SHORT[x.key] ?? x.key).join("·")}</td>
@@ -1013,9 +1115,9 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
           )}
           {tab === "routes" && (
             <p className="small">
-              {routeSel == null ? <span className="muted">색 = 노선 구분 (목록 점과 같은 색) · 영역 = 담당 배송지를 감싼 범위 · 번호 핀 = 그 노선 비용률을 끌어올리는 배송지 1~3위 (초과 비용 큰 순 · 마우스 = 노선·금액) · 목록에 마우스를 올리면 그 노선만 강조</span>
+              {routeSel == null ? <span className="muted">색 = 노선 구분 (목록 점과 같은 색) · 영역 = 방문 90%가 들어가는 핵심 범위 (드문 먼 곳 제외) · 노선을 고르면 그 노선으로 고정 · 번호 핀 = 그 노선 비용률을 끌어올리는 배송지 1~3위 (초과 비용 큰 순 · 마우스 = 노선·금액) · 목록에 마우스를 올리면 그 노선만 강조</span>
                 : daySel ? <span className="muted">빨간 선 = 그날 실제 도로 경로 · 회색 점선 = 도로 경로가 저장되지 않은 구간(직선) · 번호 = 배송 순서 · 주황 = 드문 곳</span>
-                : <>{RANK_COLOR.map((c, i) => <span key={c} style={{ marginRight: 10 }}><span style={{ ...DOT, background: c }} />{RANK_LABEL[i]}</span>)}<span className="muted">· 굵은 선 = 상위 3일 · 선 = 그날 실제 도로 경로 (저장 안 된 구간은 직선) · 날짜 클릭 = 그날만 자세히</span></>}
+                : dayLegend}
             </p>
           )}
         </>
@@ -1078,7 +1180,21 @@ function Recon({ r, s, checks, meal }: { r: ReconData; s: { rev: number; rev_tot
   );
 }
 /* [P8-b-2i] 노선 일자별 경로 — 선택 일자만 날짜별 색 (구분 잘 되는 8색) */
-const PICK_MAX = 8;
+const PICK_MAX = 31;   // [P8-b-2j-3a] 한 달
 const PICK_PAL = ["#dc2626", "#2563eb", "#16a34a", "#9333ea", "#ea580c", "#0891b2", "#ca8a04", "#db2777"];
 type DayPathI = { segs: Array<{ road: boolean; path: LL2[] }>; cov: { n: number; road: number } };
+/* [P8-b-2j-3a] 여러 날 색 기준 — 지표 값(선택한 날 안 낮음→높음) · 요일 · 날짜 */
+type DayColorBy = "metric" | "wd" | "date";
+const DCOLS: Array<[DayColorBy, string]> = [["metric", "지표 값"], ["wd", "요일"], ["date", "날짜"]];
+const SEQ_PAL = ["#2563eb", "#06b6d4", "#65a30d", "#f59e0b", "#dc2626"];
+const WD_PAL = ["#2563eb", "#16a34a", "#ea580c", "#9333ea", "#dc2626", "#0891b2", "#ca8a04"];
+const PATHS_CHUNK = 10;   // 서버 analysis_route_calc.PATHS_MAX와 같게
+function seqColor(t: number): string {
+  const x = Math.max(0, Math.min(1, t)) * (SEQ_PAL.length - 1);
+  const i = Math.min(SEQ_PAL.length - 2, Math.floor(x));
+  const f = x - i;
+  const a = SEQ_PAL[i], b = SEQ_PAL[i + 1];
+  const ch = (h: string, k: number) => parseInt(h.slice(1 + k * 2, 3 + k * 2), 16);
+  return "#" + [0, 1, 2].map((k) => Math.round(ch(a, k) + (ch(b, k) - ch(a, k)) * f).toString(16).padStart(2, "0")).join("");
+}
 // END AnalysisMap.tsx
