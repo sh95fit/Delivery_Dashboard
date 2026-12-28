@@ -287,8 +287,6 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
   const [dayHover, setDayHover] = useState<string | null>(null);
   const [zoom, setZoom] = useState(12);   // [P8-b-2j-2] 화면 px 기준 띄우기·화살표 간격
   const fxRef = useRef<any[]>([]);
-  const [rview, setRview] = useState<RView>("area");   // [P8-b-2j-4] 전체 노선 = 노선 영역 / 겹침 보기
-  const [ovCell, setOvCell] = useState<string | null>(null);
   // [P8-b-2j-3a] 노선 고정 · 여러 날 색 기준 · 한 날씩 보기 · 받은 경로 재사용
   const lockRef = useRef(false);
   const [dayFocus, setDayFocus] = useState<string | null>(null);
@@ -301,7 +299,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
     if (pt) setPt(null);
     else if (daySel) setDaySel(null);
     else if (routeSel != null) { setRouteSel(null); setRv(null); }
-    else { setGuSel(null); setCellSel(null); setOvCell(null); }
+    else { setGuSel(null); setCellSel(null); }
   };
   clearRef.current = clearOne;
   lockRef.current = tab === "routes" && routeSel != null;   // [P8-b-2j-3a] 노선을 고른 동안 지도 빈 곳 클릭으로 해제하지 않음
@@ -668,43 +666,20 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
       if (origin) tag(origin.lat, origin.lng, ORIGIN_HTML, 30);
     } else if (tab === "routes") {
       if (routeSel == null) {
-        const dg = routes.find((r) => r.cell_deg)?.cell_deg;   // [P8-b-2j-4] 500m 칸 묶음 영역 (없으면 예전 다각형)
-        const cellB = (i: number, j: number) => (dg ? new nv.maps.LatLngBounds(LL(i * dg[0], j * dg[1]), LL((i + 1) * dg[0], (j + 1) * dg[1])) : null);
-        if (dg && rview === "overlap") {
-          for (const c of overlapCells(routes)) {
-            const b = cellB(c.i, c.j);
-            if (!b) continue;
-            const on = ovCell === c.key;
-            const rect = new nv.maps.Rectangle({ map, bounds: b, fillColor: OV_PAL[Math.min(c.core.length, 3)], fillOpacity: on ? 0.85 : ovCell ? 0.25 : 0.55,
-              strokeColor: on ? "#0f172a" : "#ffffff", strokeWeight: on ? 2 : 0.6, strokeOpacity: 0.9, clickable: true, zIndex: on ? 8 : 3 });
-            nv.maps.Event.addListener(rect, "click", hit(() => setOvCell(on ? null : c.key)));
-            out.push(rect);
-          }
-        } else for (const r of routes) {
+        for (const r of routes) {   // [P8-b-2j-6] 노선 영역 = 자주 가는 배송지(방문 90%) 주변을 이은 둥근 영역 · 떨어진 동네는 따로
           const col = routeColor.get(r.key) ?? "#64748b";
           const hv = rtHover === r.key, dim = rtHover != null && !hv;
-          if (dg && r.cells && r.edges) {
-            for (const [i, j, , core] of r.cells) {
-              if (!core) continue;
-              const b = cellB(i, j);
-              if (!b) continue;
-              const rect = new nv.maps.Rectangle({ map, bounds: b, fillColor: col, fillOpacity: hv ? 0.28 : dim ? 0.02 : 0.08, strokeOpacity: 0, clickable: true, zIndex: hv ? 3 : 1 });
-              nv.maps.Event.addListener(rect, "click", hit(() => pickRoute(r.key)));
-              out.push(rect);
-            }
-            for (const e of r.edges) out.push(new nv.maps.Polyline({ map, path: e.map(([la, ln]) => LL(la, ln)), strokeColor: col, strokeWeight: hv ? 3.5 : 2,
-              strokeOpacity: dim ? 0.12 : 0.9, clickable: false, zIndex: hv ? 4 : 2 }));
-          } else {
-            const ring = r.core && r.core.length >= 3 ? r.core : r.hull;
-            if (ring.length < 3) continue;
-            const pg = new nv.maps.Polygon({ map, paths: [ring.map(([la, ln]) => LL(la, ln))], fillColor: col, fillOpacity: hv ? 0.2 : dim ? 0.02 : 0.06,
-              strokeColor: col, strokeWeight: hv ? 3 : 1.5, strokeOpacity: dim ? 0.15 : 0.85, clickable: true, zIndex: hv ? 3 : 1 });
-            nv.maps.Event.addListener(pg, "click", hit(() => pickRoute(r.key)));
-            out.push(pg);
-          }
-          if (hv && r.center) tag(r.center[0], r.center[1], tagHtml(r.name, `영역 밖 ${r.cell_outside ?? r.outside ?? 0}곳${r.cell_out_share != null ? ` · 방문 ${r.cell_out_share}%` : ""}`, true), 35);
+          const ov = dim && (routes.find((x) => x.key === rtHover)?.overlap ?? []).some((x) => x[0] === r.key);
+          const rings = r.blob && r.blob.length ? r.blob : r.core && r.core.length >= 3 ? [r.core] : r.hull.length >= 3 ? [r.hull] : [];
+          if (!rings.length) continue;
+          const pg = new nv.maps.Polygon({ map, paths: rings.map((rg) => rg.map(([la, ln]) => LL(la, ln))), fillColor: col,
+            fillOpacity: hv ? 0.3 : ov ? 0.08 : dim ? 0.02 : 0.1, strokeColor: col, strokeWeight: hv ? 3 : ov ? 2.2 : 1.6,
+            strokeOpacity: hv ? 1 : ov ? 0.9 : dim ? 0.12 : 0.9, clickable: true, zIndex: hv ? 3 : ov ? 2 : 1 });
+          nv.maps.Event.addListener(pg, "click", hit(() => pickRoute(r.key)));
+          out.push(pg);
+          if (hv && r.center) tag(r.center[0], r.center[1], tagHtml(r.name, `영역 ${r.blob_km2 ?? "-"}㎢ · 영역 밖 ${r.blob_outside ?? r.outside ?? 0}곳${r.blob_out_share != null ? ` · 방문 ${r.blob_out_share}%` : ""}`, true), 35);
         }
-        if (rview !== "overlap") hot.forEach((list, rk) => list.forEach((p, i) => {
+        hot.forEach((list, rk) => list.forEach((p, i) => {
           const rc0 = routeColor.get(rk) ?? "#dc2626"; const dim = rtHover != null && rtHover !== rk; const rn = (routes.find((x) => x.key === rk)?.name ?? "").replace(/"/g, "");
           const on = pt?.address_id === p.address_id;
           const html = `<div title="${rn} · ${i + 1}위 · ${(p.name ?? "").replace(/"/g, "")} · 초과 ${num(p.excess)}원" style="transform:translate(-50%,-50%);width:${on ? 26 : rtHover === rk ? 20 : 12}px;height:${on ? 26 : rtHover === rk ? 20 : 12}px;border-radius:50%;background:${rc0};opacity:${dim ? 0.18 : 1};color:#fff;font-size:11px;font-weight:700;`
@@ -740,7 +715,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
       out.push(mk);
     }
     overlaysRef.current = out;
-  }, [ready, tab, stat, statBr, gst, guShapes, guBy, guMetric, guBr, guMax, guSel, cells, gridMetric, cellBr, cellMax, cellSel, origin, routes, routeSel, rv, rmetric, hot, routeColor, rtHover, shown, colorBy, maxRev, pt, rview, ovCell]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, tab, stat, statBr, gst, guShapes, guBy, guMetric, guBr, guMax, guSel, cells, gridMetric, cellBr, cellMax, cellSel, origin, routes, routeSel, rv, rmetric, hot, routeColor, rtHover, shown, colorBy, maxRev, pt]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {   // 조회 조건이 바뀔 때만 화면 맞춤
     if (!ready || pts.length === 0) return;
@@ -898,34 +873,15 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
     if (routeSel == null) return (
       <>
         <p className="small" style={BOX}><b>보는 법</b><br />
-          · 영역 = 500m 칸 중 그 노선 방문이 많은 칸부터 방문 90%까지 묶은 범위 — 안 다니는 빈 땅은 칠하지 않고, 떨어진 동네는 덩어리로 따로 보임. 나머지 방문(드문 곳)은 영역 밖 (표의 '영역 밖 N곳 · 방문 %')<br />
-          · 겹침 보기 = 칸마다 그 칸을 핵심 영역으로 가진 노선 수 — 2개 이상 = 여러 노선이 같이 다니는 지역 (회색 = 드물게만 가는 칸)<br />
+          · 영역 = 그 노선이 자주 가는 배송지(방문 많은 곳부터 방문 90%) 주변 약 250m를 이은 범위 — 1.2km 안쪽으로 붙은 배송지는 한 영역으로 이어지고, 멀리 떨어진 동네는 따로 보임. 드물게 가는 곳은 영역 밖 (표의 '영역 밖 N곳 · 방문 %')<br />
+          · 표 행에 마우스 = 그 노선 영역 진하게 + 영역이 겹치는 노선 테두리 강조 · '겹침' = 겹치는 노선과 내 영역 중 겹친 비중<br />
           · 점 = 노선별 초과 비용 상위 3곳 (초과 비용 = 물류비 − 순매출 × 평균 물류비율 {pctTxt(s?.avg_ratio)}). 표 행에 마우스를 올리면 그 노선만 강조되고 점에 노선 안 순위 번호 표시<br />
           · 노선을 누르면 일자별 실제 도로 경로와 비용 순위</p>
-        <div style={{ margin: "4px 0" }}>{seg(rview, (v: RView) => { setRview(v); setOvCell(null); }, RVIEWS)}</div>
-        {rview === "overlap" && (() => {   /* [P8-b-2j-4] 겹침 보기 */
-          const cs = overlapCells(routes);
-          const cnt = [0, 1, 2, 3].map((k) => cs.filter((c) => Math.min(c.core.length, 3) === k).length);
-          const c = ovCell ? cs.find((x) => x.key === ovCell) ?? null : null;
-          const nm = (k: number) => routes.find((x) => x.key === k)?.name ?? `노선 ${k}`;
-          const rows = c ? [...c.core.map((x) => ({ ...x, core: true })), ...c.other.map((x) => ({ ...x, core: false }))].sort((p, q) => q.v - p.v) : [];
-          return (
-            <div style={BOX} className="small">
-              <b>겹침 보기</b> — 배송 있는 500m 칸 {cs.length}개 · 칸 색 = 그 칸을 방문 90% 영역에 포함한 노선 수<br />
-              {OV_LABEL.map((l, i) => <span key={l} style={{ marginRight: 10 }}><span style={{ ...DOT, background: OV_PAL[i], borderRadius: 2 }} />{l} {cnt[i]}칸</span>)}
-              {c ? (
-                <DataTable columns={[{ label: "이 칸을 다니는 노선" }, { label: "방문", num: true }, { label: "구분" }]}>
-                  {rows.map((x) => <tr key={x.key} style={CLICK} onClick={() => pickRoute(x.key)}><td><span style={{ ...DOT, background: routeColor.get(x.key) ?? "#64748b" }} />{nm(x.key)}</td><td className="num">{num(x.v)}</td><td>{x.core ? "핵심 영역" : "드문 방문"}</td></tr>)}
-                </DataTable>
-              ) : <div className="muted">칸을 누르면 그 칸을 다니는 노선과 방문 수 (행 클릭 = 그 노선 보기)</div>}
-            </div>
-          );
-        })()}
         <DataTable columns={[{ label: "노선" }, { label: "평균 대비", num: true }, { label: "초과", num: true }, { label: "하루 건", num: true }]}>
           {rtRows.map((r) => (
             <tr key={r.key} style={{ ...CLICK, background: rtHover === r.key ? "#f1f5f9" : undefined }} onClick={() => pickRoute(r.key)} onMouseEnter={() => setRtHover(r.key)} onMouseLeave={() => setRtHover(null)}>
               <td><span style={{ ...DOT, background: routeColor.get(r.key) ?? "#64748b" }} />{r.name}
-                <div className="small muted">{(hot.get(r.key) ?? []).map((p, i) => `${i + 1}.${p.name ?? p.address_id}`).join(" · ") || "끌어올리는 배송지 없음"}{(r.cell_outside ?? r.outside) ? ` · 영역 밖 ${r.cell_outside ?? r.outside}곳${r.cell_out_share != null ? ` (방문 ${r.cell_out_share}%)` : ""}` : ""}</div></td>
+                <div className="small muted">{(hot.get(r.key) ?? []).map((p, i) => `${i + 1}.${p.name ?? p.address_id}`).join(" · ") || "끌어올리는 배송지 없음"}{(r.blob_outside ?? r.outside) ? ` · 영역 밖 ${r.blob_outside ?? r.outside}곳${r.blob_out_share != null ? ` (방문 ${r.blob_out_share}%)` : ""}` : ""}{r.overlap && r.overlap.length ? ` · 겹침 ${r.overlap.slice(0, 2).map((x) => `${routes.find((y) => y.key === x[0])?.name ?? x[0]} ${x[2]}%`).join(", ")}` : ""}</div></td>
               <td className="num">{mulTxt(r.mul)}</td><td className="num">{num(r.excess)}</td><td className="num">{r.per_day ?? "-"}</td>
             </tr>
           ))}
@@ -1164,7 +1120,7 @@ export default function AnalysisMap({ from, to, meal, est, bs }: { from: string;
           )}
           {tab === "routes" && (
             <p className="small">
-              {routeSel == null ? <span className="muted">색 = 노선 구분 (목록 점과 같은 색) · {rview === "overlap" ? "겹침 보기 = 칸 색이 그 칸을 핵심 영역으로 가진 노선 수 (회색 = 드문 방문만) · 칸 클릭 = 노선 목록" : "영역 = 방문 많은 500m 칸부터 방문 90%까지 묶은 범위 (빈 땅은 칠하지 않음 · 떨어진 동네는 따로)"} · 노선을 고르면 그 노선으로 고정 · 번호 핀 = 그 노선 비용률을 끌어올리는 배송지 1~3위 (초과 비용 큰 순 · 마우스 = 노선·금액) · 목록에 마우스를 올리면 그 노선만 강조</span>
+              {routeSel == null ? <span className="muted">색 = 노선 구분 (목록 점과 같은 색) · 영역 = 자주 가는 배송지 주변을 이은 범위 (떨어진 동네는 따로 · 겹친 곳은 색이 섞여 보임) · 노선을 고르면 그 노선으로 고정 · 번호 핀 = 그 노선 비용률을 끌어올리는 배송지 1~3위 (초과 비용 큰 순 · 마우스 = 노선·금액) · 목록에 마우스를 올리면 그 노선만 강조</span>
                 : daySel ? <span className="muted">빨간 선 = 그날 실제 도로 경로 · 회색 점선 = 도로 경로가 저장되지 않은 구간(직선) · 번호 = 배송 순서 · 주황 = 드문 곳</span>
                 : dayLegend}
             </p>
@@ -1245,22 +1201,6 @@ function seqColor(t: number): string {
   const a = SEQ_PAL[i], b = SEQ_PAL[i + 1];
   const ch = (h: string, k: number) => parseInt(h.slice(1 + k * 2, 3 + k * 2), 16);
   return "#" + [0, 1, 2].map((k) => Math.round(ch(a, k) + (ch(b, k) - ch(a, k)) * f).toString(16).padStart(2, "0")).join("");
-}
-/* [P8-b-2j-4] 전체 노선 영역 = 500m 칸 묶음 (방문 많은 칸부터 90%) · 겹침 보기 = 칸별 핵심 영역 노선 수 */
-type RView = "area" | "overlap";
-const RVIEWS: Array<[RView, string]> = [["area", "노선 영역"], ["overlap", "겹침 보기"]];
-const OV_PAL = ["#cbd5e1", "#93c5fd", "#f59e0b", "#dc2626"];
-const OV_LABEL = ["드문 방문만", "1개 노선", "2개 노선", "3개 이상"];
-type OvCell = { key: string; i: number; j: number; core: Array<{ key: number; v: number }>; other: Array<{ key: number; v: number }> };
-function overlapCells(routes: Array<{ key: number; cells?: Array<[number, number, number, number, number]> }>): OvCell[] {
-  const mm = new Map<string, OvCell>();
-  for (const r of routes) for (const [i, j, v, core] of r.cells ?? []) {
-    const k = `${i}:${j}`;
-    const x = mm.get(k) ?? { key: k, i, j, core: [], other: [] };
-    (core ? x.core : x.other).push({ key: r.key, v });
-    mm.set(k, x);
-  }
-  return [...mm.values()];
 }
 /* [P8-b-2j-5] 이동 없는 구간 수 (같은 건물 연속 배송) */
 const sameN = (cov: unknown): number => Number((cov as { same?: number } | null)?.same ?? 0);

@@ -175,6 +175,8 @@ export interface MapRoute {
   // [P8-b-2j-4] 500m 칸 묶음 영역 — cells = [i, j, 방문, 핵심 1/0, 배송지 수] · edges = 바깥 테두리 · cell_deg = 칸 크기(도)
   cells?: Array<[number, number, number, number, number]>; edges?: Array<Array<[number, number]>>;
   cell_outside?: number; cell_out_share?: number; cell_deg?: [number, number];
+  // [P8-b-2j-6] 둥근 영역 고리 · 면적 · 영역 밖 · 겹침 [상대 노선, km², 내 영역 중 %]
+  blob?: Array<Array<[number, number]>>; blob_km2?: number; blob_outside?: number; blob_out_share?: number; overlap?: Array<[number, number, number]>;
 }
 /* [P8-b-2g-2] 데이터 대사 — 배송 건 전체 = 지도 반영 + 제외 사유 (금액: 직원식 = 직원식 매출, 취소 = 취소 손실) */
 export interface MapReconRow { n: number; meals: number; net: number }

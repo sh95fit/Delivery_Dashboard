@@ -269,7 +269,7 @@ def cell_core(pts_w, share=CELL_SHARE):
     return out, out_n, (round((tot - cum) * 100 / tot, 1) if tot > 0 else 0.0)
 
 
-def cell_edges(cells) -> list:
+def cell_edges(cells, deg=None) -> list:
     """[P8-b-2j-4] 칸 묶음 바깥 테두리 — 이웃 칸과 맞닿은 변은 빼고 이어 붙인 선 [[[위도, 경도], ...], ...] (같은 줄 위 중간 꼭짓점 생략)."""
     st = {(int(i), int(j)) for i, j in cells}
     segs = []
@@ -287,7 +287,7 @@ def cell_edges(cells) -> list:
         adj.setdefault(a, []).append(n)
         adj.setdefault(b, []).append(n)
     used = [False] * len(segs)
-    dl, dg = CELL_DEG
+    dl, dg = deg or CELL_DEG
     out = []
     for n0 in sorted(range(len(segs)), key=lambda n: segs[n]):
         if used[n0]:
@@ -313,8 +313,77 @@ def cell_edges(cells) -> list:
     return out
 
 
+BLOB_CELL_M = 100     # [P8-b-2j-6] 노선 영역 = 자주 가는 배송지 주변을 이은 둥근 영역 (계산 100m · 기준 위도 고정 → 노선끼리 같은 칸)
+BLOB_LAT0 = 37.55
+BLOB_GROW_M = 600     # 넓힌 뒤
+BLOB_SHRINK_M = 350   # 줄임 → 배송지 주변 약 250m · 1.2km 안쪽 배송지끼리 이어짐 (닫힘 연산)
+BLOB_SHARE = 0.9
+BLOB_CELL_KM2 = (BLOB_CELL_M / 1000) ** 2
+_BDL = BLOB_CELL_M / 111320
+_BDG = BLOB_CELL_M / (111320 * math.cos(math.radians(BLOB_LAT0)))
+
+
+def blob_core(pts_w, share=BLOB_SHARE):
+    """[P8-b-2j-6] 방문 많은 배송지부터 방문 share까지 = 영역 배송지 (멀어도 자주 가면 포함).
+    반환 = ([(위도, 경도)], 영역 밖 배송지 수, 영역 밖 방문 %)."""
+    xs = sorted(((float(a), float(b), max(int(w or 0), 0)) for a, b, w in pts_w), key=lambda p: (-p[2], p[0], p[1]))
+    if not xs:
+        return [], 0, 0.0
+    tot = sum(p[2] for p in xs)
+    if tot <= 0:
+        return [(a, b) for a, b, _ in xs], 0, 0.0
+    keep, cum = [], 0
+    for a, b, w in xs:
+        if cum >= tot * share:
+            break
+        keep.append((a, b))
+        cum += w
+    return keep, len(xs) - len(keep), round((tot - cum) * 100 / tot, 1)
+
+
+def _disk(r_m):
+    k = r_m / BLOB_CELL_M
+    n = int(math.ceil(k))
+    return [(i, j) for i in range(-n, n + 1) for j in range(-n, n + 1) if i * i + j * j <= k * k]
+
+
+def _chaikin(ring, n=2):
+    """[P8-b-2j-6] 계단 테두리 → 매끄러운 곡선 (닫힌 고리) · 20m 안쪽 점 생략."""
+    pts = [list(p) for p in (ring[:-1] if len(ring) > 1 and ring[0] == ring[-1] else ring)]
+    if len(pts) < 3:
+        return ring
+    for _ in range(n):
+        nx = []
+        for i in range(len(pts)):
+            a, b = pts[i], pts[(i + 1) % len(pts)]
+            nx.append([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25])
+            nx.append([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75])
+        pts = nx
+    out = [pts[0]]
+    for p in pts[1:]:
+        if abs(p[0] - out[-1][0]) * 111320 + abs(p[1] - out[-1][1]) * 88000 >= 20:
+            out.append(p)
+    out = [[round(a, 5), round(b, 5)] for a, b in out]
+    return out + [out[0]]
+
+
+def blob(pts, grow_m=BLOB_GROW_M, shrink_m=BLOB_SHRINK_M):
+    """[P8-b-2j-6] 배송지 점 → 둥근 영역 고리 [[[위도, 경도], ...], ...] + 칸 집합(겹침 면적용).
+    넓히기 후 줄이기 = 가까운 배송지끼리 이어지고, 빈 땅·멀리 떨어진 동네는 따로."""
+    if not pts:
+        return [], set()
+    base = {(math.floor(a / _BDL), math.floor(b / _BDG)) for a, b in pts}
+    g = _disk(grow_m)
+    big = {(i + di, j + dj) for i, j in base for di, dj in g}
+    sh = _disk(shrink_m)   # [P8-b-2j-6] 줄이는 폭 = shrink_m (넓힘 600 − 줄임 350 = 배송지 주변 약 250m)
+    cells = {c for c in big if all((c[0] + di, c[1] + dj) in big for di, dj in sh)} | base
+    rings = [_chaikin(r) for r in cell_edges(cells, (_BDL, _BDG)) if len(r) >= 4]
+    return rings, cells
+
+
 def route_rows(routes: dict, by_id: dict, use_est: bool, avg, days: int) -> list:
     out = []
+    bc: dict = {}   # [P8-b-2j-6] 노선별 영역 칸 (겹침 면적)
     for mk, r in routes.items():
         c, rv = r["cost"] + (r["est"] if use_est else 0), r["rev"]
         mul = round(c / rv / avg, 2) if rv > 0 and avg else None
@@ -323,14 +392,26 @@ def route_rows(routes: dict, by_id: dict, use_est: bool, avg, days: int) -> list
         wts = [(by_id[a]["lat"], by_id[a]["lng"], dict((int(k), v) for k, v in by_id[a].get("routes") or []).get(int(mk), 0))
                for a in r["addr"] if a in by_id and by_id[a].get("lat") is not None]   # [P8-b-2i] 노선별 방문 수
         core, center, outside = core_hull(wts)
-        cells, c_out, c_share = cell_core(wts)   # [P8-b-2j-4] 칸 묶음 영역
+        bpts, b_out, b_share = blob_core(wts)   # [P8-b-2j-6] 둥근 영역
+        rings, bcells = blob(bpts)
+        bc[mk] = bcells
         out.append({"key": mk, "rev": rv, "cost": c, "est": r["est"], "n": r["n"], "addr": len(r["addr"]),
                     "per_day": round(r["n"] / days, 2) if days else None,
                     "km_per": round(r["dist_m"] / r["n"] / 1000, 2) if r["n"] else None,
                     "mul": mul, "band": band(mul) if rv > 0 else None,
                     "excess": int(round(c - rv * avg)) if avg else c, "hull": hull(coords),
                     "core": core, "center": center, "outside": outside,
-                    "cells": cells, "edges": cell_edges([(c[0], c[1]) for c in cells if c[3]]),
-                    "cell_outside": c_out, "cell_out_share": c_share, "cell_deg": list(CELL_DEG)})
+                    "blob": rings, "blob_km2": round(len(bcells) * BLOB_CELL_KM2, 2),
+                    "blob_outside": b_out, "blob_out_share": b_share})
+    for o in out:   # [P8-b-2j-6] 영역 겹침 = [상대 노선, 겹친 면적 km², 내 영역 중 비중 %] (0.1km² 이상 · 큰 순 5개)
+        a = bc.get(o["key"]) or set()
+        ov = []
+        for k2, b in bc.items():
+            if k2 == o["key"] or not a:
+                continue
+            n = len(a & b)
+            if n * BLOB_CELL_KM2 >= 0.1:
+                ov.append([k2, round(n * BLOB_CELL_KM2, 2), round(n * 100 / len(a), 1)])
+        o["overlap"] = sorted(ov, key=lambda x: -x[1])[:5]
     return sorted(out, key=lambda v: -v["rev"])
 # END analysis_map_calc.py
