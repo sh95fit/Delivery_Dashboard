@@ -14,4 +14,4 @@ def test_road_cov_same_as_roads():
              "path_n": len(lg["path"]) if isinstance(lg["path"], list) else 0} for lg in legs]
     new = rc.road_cov(lite)
     assert {d: (v["n"], v["road"]) for d, v in old.items()} == {d: (v["n"], v["road"]) for d, v in new.items()}
-    assert new["2026-10-01"] == {"n": 2, "road": 1} and new["2026-10-02"] == {"n": 1, "road": 0}
+    assert new["2026-10-01"] == {"n": 2, "road": 1, "same": 0} and new["2026-10-02"] == {"n": 1, "road": 0, "same": 0}   # [P8-b-2j-5] same 키
