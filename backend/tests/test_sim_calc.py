@@ -104,3 +104,28 @@ def test_few_route_ranked_last():
     rec = sc.recommend(rows)
     first = {c["key"]: c["first"] for c in rec["criteria"]}
     assert first["near"] == 2 and first["move"] == 2 and rec["overall"] == 2
+
+# [P9-1c] 대신 노선 제외 · 물류 효율 = 추가 비용 (노선 비율 희석 아님)
+def test_support_route_excluded():
+    n = [dict(_near(), day=f"2026-11-0{i}") for i in (2, 3, 4)]
+    s3 = [dict(_near(), mid=3, day=f"2026-11-0{i}") for i in (2, 3)]
+    pl = {1: n, 3: s3}
+    assert sc.support_mids(pl) == {3}
+    rows = sc.route_rows(pl, C, {}, {1: "가", 3: "대신"}, 3)
+    rec = sc.recommend(rows)
+    first = {c["key"]: c["first"] for c in rec["criteria"]}
+    assert rec["overall"] == 1 and first["move"] == 1
+    assert [r for r in rows if r["mid"] == 3][0]["support"]
+
+
+def test_cost_criterion_uses_added_cost_not_dilution():
+    pl = {1: [_near()], 2: [dict(_near(), mid=2)]}
+    costs = {1: {"cost_per_min": 200, "cost_day": 100000, "rev_day": 2000000},
+             2: {"cost_per_min": 300, "cost_day": 400000, "rev_day": 2000000}}
+    rows = sc.route_rows(pl, dict(C, daily_revenue=100000), costs, {1: "가", 2: "나"}, 1)
+    by = {r["mid"]: r for r in rows}
+    assert not by[1]["support"] and not by[2]["support"]
+    assert by[2]["d_ratio"] < by[1]["d_ratio"]
+    assert {c["key"]: c["first"] for c in sc.recommend(rows)["criteria"]}["cost"] == 1
+    assert abs(by[1]["new_ratio"] - by[1]["add_cost"] / 100000) < 1e-12
+    assert by[1]["d_total"] < by[2]["d_total"]

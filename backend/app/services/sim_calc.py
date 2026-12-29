@@ -225,24 +225,78 @@ def near_stats(plans: list[dict], cand: dict) -> dict:
     return {"near_m": m, "near_n": sum(1 for x in ds if x[0] <= NEAR_M), "near_name": nm}
 
 
-def route_rows(plans_by_mid: dict, cand: dict, cost_by_mid: dict, names: dict, n_days: int) -> list[dict]:
-    rows = []
-    new_rev = float(cand.get("daily_revenue") or 0)
+SUPPORT_SHARE = 0.5   # [P9-1c] 다른 노선이 주로 가는 배송지 방문이 절반 넘음 = 대신·임시 노선 (P8-b-2j-7: 최재경 99%·최정길 92%)
+
+
+def support_mids(plans_by_mid: dict, share: float = SUPPORT_SHARE) -> set:
+    """배송지별 주 담당 = 가장 많은 날 간 노선(동률이면 모두). 방문 중 주 담당이 아닌 곳이 share 초과 = 대신 노선."""
+    days: dict = {}
     for mid, plans in plans_by_mid.items():
-        s = summarize(plans, cand)
-        if s is None:
-            continue
-        c = cost_by_mid.get(mid) or {}
-        cpm, fpk = c.get("cost_per_min"), c.get("fuel_per_km")
-        add_cost = s["delta_med"] * cpm if cpm is not None else None
-        add_fuel = s["dkm_med"] * fpk if fpk is not None else None
-        cd, rd = c.get("cost_day"), c.get("rev_day")
-        rb = cd / rd if cd and rd else None
-        ra = (cd + (add_cost or 0)) / ((rd or 0) + new_rev) if cd is not None and (rd or 0) + new_rev > 0 else None
-        rows.append({"mid": mid, "name": names.get(mid, str(mid)), "route_days": len(plans),
-                     "few": len(plans) < FEW_SHARE * n_days, **s, **near_stats(plans, cand),
-                     "add_cost": add_cost, "add_fuel": add_fuel, "ratio_before": rb, "ratio_after": ra,
-                     "d_ratio": (ra - rb) if ra is not None and rb is not None else None})
+        for p in plans:
+            for st in p["stops"]:
+                if st.get("new"):
+                    continue
+                for a in (st.get("aids") or [st.get("id")]):
+                    if a is not None:
+                        days.setdefault(a, {}).setdefault(mid, set()).add(p["day"])
+    main = {}
+    for a, by in days.items():
+        top = max(len(v) for v in by.values())
+        main[a] = {m for m, v in by.items() if len(v) == top}
+    out = set()
+    for mid, plans in plans_by_mid.items():
+        n = other = 0
+        for p in plans:
+            for st in p["stops"]:
+                if st.get("new"):
+                    continue
+                aids = [a for a in (st.get("aids") or [st.get("id")]) if a is not None]
+                if not aids:
+                    continue
+                n += 1
+                other += all(mid not in main[a] for a in aids)
+        if n and other / n > share:
+            out.add(mid)
+    return out
+
+
+def _totals(cost_by_mid: dict) -> tuple:
+    ok = [c for c in cost_by_mid.values() if c.get("cost_day") and c.get("rev_day")]
+    return sum(c["cost_day"] for c in ok), sum(c["rev_day"] for c in ok)
+
+
+def route_row(mid, plans, cand, cost_by_mid, names, n_days, sup, tot) -> dict | None:
+    """노선 하나 판정. [P9-1c] new_ratio = 신규 고객사 자체 물류비율(추가 비용 / 하루 매출),
+    d_total = 회사 전체 물류비율 변화 (노선 비율 변화 d_ratio는 참고 — 원래 비율 높은 노선일수록 크게 떨어지는 희석 효과)."""
+    s = summarize(plans, cand)
+    if s is None:
+        return None
+    new_rev = float(cand.get("daily_revenue") or 0)
+    c = cost_by_mid.get(mid) or {}
+    cpm, fpk = c.get("cost_per_min"), c.get("fuel_per_km")
+    add_cost = s["delta_med"] * cpm if cpm is not None else None
+    add_fuel = s["dkm_med"] * fpk if fpk is not None else None
+    cd, rd = c.get("cost_day"), c.get("rev_day")
+    rb = cd / rd if cd and rd else None
+    ra = (cd + (add_cost or 0)) / ((rd or 0) + new_rev) if cd is not None and (rd or 0) + new_rev > 0 else None
+    tc, tr = tot
+    return {"mid": mid, "name": names.get(mid, str(mid)), "route_days": len(plans),
+            "few": len(plans) < FEW_SHARE * n_days, "support": mid in sup, **s, **near_stats(plans, cand),
+            "add_cost": add_cost, "add_fuel": add_fuel, "ratio_before": rb, "ratio_after": ra,
+            "d_ratio": (ra - rb) if ra is not None and rb is not None else None,
+            "new_ratio": add_cost / new_rev if add_cost is not None and new_rev > 0 else None,
+            "d_total": ((tc + add_cost) / (tr + new_rev) - tc / tr) if add_cost is not None and tr > 0 else None}
+
+
+def route_rows(plans_by_mid: dict, cand: dict, cost_by_mid: dict, names: dict, n_days: int,
+               support: set | None = None) -> list[dict]:
+    sup = support_mids(plans_by_mid) if support is None else support
+    tot = _totals(cost_by_mid)
+    rows = []
+    for mid, plans in plans_by_mid.items():
+        r = route_row(mid, plans, cand, cost_by_mid, names, n_days, sup, tot)
+        if r is not None:
+            rows.append(r)
     return rows
 
 
@@ -254,7 +308,7 @@ CRITERIA = (
     ("near", "가장 가까운 노선", lambda r: _nl(r["near_m"]) + (-r["near_n"],)),
     ("delay", "지연 최소", lambda r: (-r["ok_share"], r["late_med"], r["delta_med"])),
     ("move", "이동 증가 최소", lambda r: (r["delta_med"], r["dkm_med"])),
-    ("cost", "물류 효율", lambda r: _nl(r["d_ratio"]) + _nl(r["add_cost"])),
+    ("cost", "물류 효율", lambda r: _nl(r["add_cost"]) + _nl(r["dkm_med"])),   # [P9-1c] 추가 비용 = 회사 전체 비율 변화와 같은 순위
     ("slack", "여유 최대", lambda r: _nl(None if r["after_med"] is None else -r["after_med"]) + (r["delta_med"],)),
 )
 
@@ -267,7 +321,7 @@ def recommend(rows: list[dict]) -> dict:
         return out
     ranks: dict = {}
     for key, label, fn in CRITERIA:
-        order = sorted(rows, key=lambda r: (r["few"], fn(r), r["mid"]))   # [P9-1b] 운행 적은 노선은 뒤로
+        order = sorted(rows, key=lambda r: (r["few"] or r.get("support", False), fn(r), r["mid"]))   # [P9-1b·1c] 운행 적은·대신 노선은 뒤로
         for i, r in enumerate(order):
             ranks.setdefault(r["mid"], {})[key] = i + 1
         out["criteria"].append({"key": key, "label": label, "first": order[0]["mid"],
@@ -276,7 +330,7 @@ def recommend(rows: list[dict]) -> dict:
     for r in rows:
         r["ranks"] = ranks[r["mid"]]
         r["score"] = sum(ranks[r["mid"]].values())
-        r["eligible"] = r["ok_share"] >= OK_SHARE and not r["few"]
+        r["eligible"] = r["ok_share"] >= OK_SHARE and not r["few"] and not r.get("support", False)
         if r["eligible"]:
             el.add(r["mid"])
     pool = [r for r in rows if r["mid"] in el]
@@ -288,17 +342,27 @@ def recommend(rows: list[dict]) -> dict:
 
 
 def assign_all(plans_by_mid: dict, cands: list[dict], cost_by_mid: dict, names: dict, n_days: int) -> dict:
-    """여러 곳 순차 배치 (regret): 1·2위 노선 추가 시간 차가 가장 큰 곳부터 넣고, 넣은 결과로 다음 곳 판정."""
+    """여러 곳 순차 배치 (regret): 1·2위 노선 추가 시간 차가 가장 큰 곳부터 넣고, 넣은 결과로 다음 곳 판정.
+    [P9-1c] 대신 노선 제외 · 노선별 결과 재사용 (넣은 노선만 다시 계산 — 10곳 약 8초 → 약 2초 예상)."""
     plans = {m: list(ps) for m, ps in plans_by_mid.items()}
+    sup = support_mids(plans_by_mid)
+    tot = _totals(cost_by_mid)
+    memo: dict = {}
     left, steps = list(cands), []
     while left:
         pick = None
         for c in left:
-            rows = route_rows(plans, c, cost_by_mid, names, n_days)
+            rows = []
+            for mid, ps in plans.items():
+                k = (id(c), mid)
+                if k not in memo:
+                    memo[k] = route_row(mid, ps, c, cost_by_mid, names, n_days, sup, tot)
+                if memo[k] is not None:
+                    rows.append(memo[k])
             if not rows:
                 continue
-            el = [r for r in rows if r["ok_share"] >= OK_SHARE and not r["few"]]
-            pool = sorted(el or rows, key=lambda r: (-r["ok_share"], r["delta_med"], r["mid"]))
+            el = [r for r in rows if r["ok_share"] >= OK_SHARE and not r["few"] and not r["support"]]
+            pool = sorted(el or rows, key=lambda r: (r["few"] or r["support"], -r["ok_share"], r["delta_med"], r["mid"]))
             regret = pool[1]["delta_med"] - pool[0]["delta_med"] if len(pool) > 1 else float("inf")
             t = c.get("target")
             key = (-regret, t if t is not None else 10 ** 9, str(c.get("id")))
@@ -319,6 +383,8 @@ def assign_all(plans_by_mid: dict, cands: list[dict], cost_by_mid: dict, names: 
             ins = try_insert(p, c)
             new_ps.append(apply_insert(p, c, ins) if ins else p)
         plans[r["mid"]] = new_ps
+        for k in [k for k in memo if k[1] == r["mid"]]:
+            memo.pop(k)
         steps.append({"id": c.get("id"), "name": c.get("name"), "mid": r["mid"], "route": r["name"],
                       "delta_med": r["delta_med"], "ok_share": r["ok_share"], "eligible": ok,
                       "regret": None if math.isinf(regret) else regret, "order": len(steps) + 1})

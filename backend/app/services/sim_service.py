@@ -59,6 +59,13 @@ FROM fact_stop_day WHERE work_date BETWEEN :s AND :e AND manager_id IS NOT NULL
 SQL_KM = """SELECT manager_id, SUM(distance_m) AS m FROM route_legs
 WHERE route_date BETWEEN :s AND :e AND status = 'ok' AND manager_id IS NOT NULL GROUP BY manager_id"""
 
+# [P9-1c] 기간 유류비 0 (12월 미확정 — P9-1b 확인: 16개 노선 유류 합 0) → 직전 120일 중 유류비·도로 거리 둘 다 있는 날
+FUEL_BACK_DAYS = 120
+SQL_FUEL_HIST = """SELECT manager_id, SUM(COALESCE(fuel, 0) + COALESCE(fuel_est, 0)) AS fuel,
+  SUM(route_m) AS route_m, MIN(work_date) AS s, MAX(work_date) AS e
+FROM fact_cost_day WHERE work_date BETWEEN :s AND :e AND manager_id IS NOT NULL
+  AND COALESCE(fuel, 0) + COALESCE(fuel_est, 0) > 0 AND COALESCE(route_m, 0) > 0 GROUP BY manager_id"""
+
 _cache: dict = {}
 _lock = threading.Lock()
 
@@ -202,6 +209,8 @@ def _costs(s, e):
     cost = {int(r["manager_id"]): dict(r) for r in dash_db.rows(SQL_COST, {"s": s, "e": e})}
     tms = {int(r["manager_id"]): float(r["ms"] or 0) for r in dash_db.rows(SQL_TIME, {"s": s, "e": e})}
     kms = {int(r["manager_id"]): float(r["m"] or 0) for r in dash_db.rows(SQL_KM, {"s": s, "e": e})}
+    hist = {int(r["manager_id"]): dict(r) for r in dash_db.rows(
+        SQL_FUEL_HIST, {"s": s - timedelta(days=FUEL_BACK_DAYS), "e": s - timedelta(days=1)})}
     rev = {int(r["manager_id"]): dict(r) for r in dash_db.rows(SQL_REV, {"s": s, "e": e})}
     out = {}
     for mid in set(cost) | set(rev):
@@ -210,9 +219,13 @@ def _costs(s, e):
         fu, rm = float(c.get("fuel") or 0), float(c.get("route_m") or 0) or kms.get(mid, 0.0)
         rd, rv = int(r.get("days") or 0), float(r.get("rev") or 0)
         ms = tms.get(mid, 0.0)
-        out[mid] = {"cost_day": ct / days if days else None, "rev_day": rv / rd if rd else None,
-                    "cost_per_min": ct / (ms / 60000) if ms > 0 else None,
-                    "fuel_per_km": fu / (rm / 1000) if rm > 0 and fu > 0 else None, "cost_days": days,
+        fpk, fsrc = (fu / (rm / 1000), "period") if rm > 0 and fu > 0 else (None, None)
+        h = hist.get(mid)
+        if fpk is None and h and float(h["route_m"] or 0) > 0 and float(h["fuel"] or 0) > 0:
+            fpk, fsrc = float(h["fuel"]) / (float(h["route_m"]) / 1000), f"{h['s']}~{h['e']}"
+        out[mid] = {"cost_day": ct / days if days and ct > 0 else None, "rev_day": rv / rd if rd else None,
+                    "cost_per_min": ct / (ms / 60000) if ms > 0 and ct > 0 else None,   # [P9-1c] 0원 = 미확정
+                    "fuel_per_km": fpk, "fuel_src": fsrc, "cost_days": days,
                     "km_src": "cost_day" if c.get("route_m") else ("legs" if kms.get(mid) else None)}
     return out
 
@@ -261,7 +274,10 @@ def base(kind="all", s=None, e=None, weekdays=None, meal="lunch"):
     data = _plans(kind, s, e, wds, meal)
     n_days = len(data["days"])
     routes = [_route_summary(m, ps, data["costs"], data["names"], n_days) for m, ps in data["plans"].items()]
-    routes.sort(key=lambda r: (r["few"], -r["route_days"], r["mid"]))
+    sup = sc.support_mids(data["plans"])
+    for r in routes:
+        r["support"] = r["mid"] in sup
+    routes.sort(key=lambda r: (r["few"] or r["support"], -r["route_days"], r["mid"]))
     pts = {}
     for mid, ps in data["plans"].items():
         for p in ps:
@@ -294,7 +310,7 @@ def _cand(c, i):
             "daily_revenue": max(0.0, float(c.get("daily_revenue") or 0)), "weekdays": _wds(c.get("weekdays"))}
 
 
-ROW_KEYS = ("mid", "name", "route_days", "few", "n", "ok", "safe", "fail", "eligible", "score", "ranks",
+ROW_KEYS = ("mid", "name", "route_days", "few", "support", "n", "ok", "safe", "fail", "eligible", "score", "ranks",
             "near_n", "near_name")
 ROUND1 = ("ok_share", "safe_share", "delta_med", "delta_lo", "delta_hi", "delta_p25", "delta_p75",
           "after_med", "late_med")
@@ -307,8 +323,8 @@ def _row_out(r):
     o["dkm_med"] = _r(r.get("dkm_med"), 2)
     o["near_m"] = _r(r.get("near_m"), 0)
     o["add_cost"], o["add_fuel"] = _r(r.get("add_cost"), 0), _r(r.get("add_fuel"), 0)
-    for k in ("ratio_before", "ratio_after", "d_ratio"):
-        o[k] = _r(r[k] * 100, 2) if r.get(k) is not None else None
+    for k in ("ratio_before", "ratio_after", "d_ratio", "new_ratio", "d_total"):
+        o[k] = _r(r[k] * 100, 3 if k == "d_total" else 2) if r.get(k) is not None else None
     smp = dict(r["sample"])
     for k in ("delta", "new_slack"):
         smp[k] = _r(smp.get(k))
@@ -331,9 +347,10 @@ def evaluate(body: dict):
     t0 = time.time()
     data = _plans(kind, s, e, wds, meal)
     n_days = len(data["days"])
+    sup = sc.support_mids(data["plans"])   # [P9-1c] 대신 노선 1회 계산
     out = []
     for c in cands:
-        rows = sc.route_rows(data["plans"], c, data["costs"], data["names"], n_days)
+        rows = sc.route_rows(data["plans"], c, data["costs"], data["names"], n_days, sup)
         rec = sc.recommend(rows)
         rows.sort(key=lambda r: (not r.get("eligible"), r.get("score", 999), r["mid"]))
         out.append({"id": c["id"], "name": c["name"], "lat": c["lat"], "lng": c["lng"],
