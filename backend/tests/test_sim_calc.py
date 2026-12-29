@@ -1,0 +1,86 @@
+"""[P9-1] 시뮬레이션 순수 함수 — 끼워 넣기·시간 조건·기준별 순위·여러 곳 순차 배치."""
+from app.services import sim_calc as sc
+
+
+def _plan(mid, stops, day="2026-11-02", wd=0, origin=(37.50, 127.00)):
+    return {"key": f"{day}:{mid}", "day": day, "wd": wd, "mid": mid, "origin": origin,
+            "stops": [dict(s, new=False, aids=[s["id"]], name=s.get("name", "x")) for s in stops]}
+
+
+def _near(target_b=None):
+    return _plan(1, [
+        {"id": 1, "lat": 37.50, "lng": 127.01, "done": 600.0, "target": None, "leg_min": 5.0, "leg_km": 1.2},
+        {"id": 2, "lat": 37.50, "lng": 127.03, "done": 620.0, "target": target_b, "leg_min": 10.0, "leg_km": 2.5},
+    ])
+
+
+def _far():
+    return _plan(2, [
+        {"id": 3, "lat": 37.60, "lng": 127.20, "done": 600.0, "target": None, "leg_min": 20.0, "leg_km": 15.0},
+        {"id": 4, "lat": 37.61, "lng": 127.21, "done": 610.0, "target": None, "leg_min": 3.0, "leg_km": 1.5},
+    ], origin=(37.57, 127.07))
+
+
+C = {"id": "c1", "name": "신규", "lat": 37.50, "lng": 127.02, "target": None}
+
+
+def test_drive_min_bands():
+    assert sc.drive_min(10) == 0
+    assert abs(sc.drive_min(200) - 2.596) < 1e-6
+    assert abs(sc.drive_min(1000) - 6.33) < 1e-6
+    assert sc.road_km(10) == 0
+    assert abs(sc.road_km(1000) - 1.47) < 1e-6
+
+
+def test_hm():
+    assert sc.hm_to_min("11:30") == 690
+    assert sc.hm_to_min("9:05") == 545
+    assert sc.hm_to_min("11:30:00") == 690
+    assert sc.hm_to_min(None) is None and sc.hm_to_min("abc") is None
+    assert sc.min_to_hm(545) == "09:05"
+
+
+def test_insert_between_nearest():
+    ins = sc.try_insert(_near(), C)
+    assert ins["k"] == 1
+    assert 5 < ins["delta"] < 8
+    assert not ins["fail"] and ins["safe"]
+
+
+def test_insert_avoids_new_late():
+    ins = sc.try_insert(_near(target_b=623.0), C)
+    assert ins["k"] == 2 and not ins["fail"]
+
+
+def test_insert_all_fail_least_late():
+    ins = sc.try_insert(_near(target_b=623.0), dict(C, target=625.0))
+    assert ins["fail"] and ins["k"] == 1
+
+
+def test_apply_insert_shifts_downstream():
+    p = _near()
+    ins = sc.try_insert(p, C)
+    q = sc.apply_insert(p, C, ins)
+    assert len(q["stops"]) == 3 and q["stops"][1]["new"]
+    assert abs(q["stops"][2]["done"] - (620.0 + ins["delta"])) < 1e-6
+    assert p["stops"][1]["done"] == 620.0 and len(p["stops"]) == 2
+
+
+def test_route_rows_and_recommend():
+    rows = sc.route_rows({1: [_near()], 2: [_far()]}, C, {}, {1: "가", 2: "나"}, 1)
+    rec = sc.recommend(rows)
+    first = {c["key"]: c["first"] for c in rec["criteria"]}
+    assert first["near"] == 1 and first["move"] == 1 and first["delay"] == 1
+    assert rec["overall"] == 1 and len(rec["criteria"]) == 5
+
+
+def test_weekday_filter():
+    assert sc.route_rows({1: [_near()]}, dict(C, weekdays=[2]), {}, {}, 1) == []
+
+
+def test_assign_all_sequential():
+    c2 = dict(C, id="c2", lng=127.025)
+    out = sc.assign_all({1: [_near()], 2: [_far()]}, [C, c2], {}, {1: "가", 2: "나"}, 1)
+    assert [s["mid"] for s in out["steps"]] == [1, 1]
+    assert sum(1 for s in out["plans"][1][0]["stops"] if s["new"]) == 2
+    assert all(not s["new"] for s in out["plans"][2][0]["stops"])

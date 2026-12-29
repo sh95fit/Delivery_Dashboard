@@ -57,6 +57,9 @@ RULES: list[tuple[str, re.Pattern, str | None, str | None]] = [
     # [P8-a-1] 매출·비용 분석 조회 — 읽기만
     ("POST|PUT|DELETE", re.compile(r"^/analysis/links"), "analysis", "U"),   # [P8-b-1c] 묶음 설정 변경
     ("GET",  re.compile(r"^/analysis"), "analysis", "R"),
+    # [P9-1] 신규 배송지 시뮬레이션 — 계산·주소 검색 모두 조회(R), 저장 없음
+    ("POST", re.compile(r"^/simulation/evaluate$"), "simulation", "R"),
+    ("GET",  re.compile(r"^/simulation"), "simulation", "R"),
     # 차량·유류비 — 유류비는 차량 권한으로 통합 (내보내기 = R)
     ("GET",  re.compile(r"^/fuel/export"), "vehicles", "R"),
     ("ANY",  re.compile(r"^/vehicles"), "vehicles", None),

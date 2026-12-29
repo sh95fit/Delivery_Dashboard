@@ -1,0 +1,365 @@
+"""[P9-1] 신규 배송지 시뮬레이션 — DB 읽기(SELECT만) + sim_calc 계산 + NAVER 주소 검색. 저장 없음.
+
+기준 배송지 kind
+- all: 최근 28일(어제까지) 운행일 전체 = 배송 가능 배송지 (P9-0c: 11-30~12-27 555곳)
+- period: from~to 운행일 (최대 92일, 끝은 어제까지 — 오늘은 배송이 끝나지 않음)
+- weekday: from~to 중 고른 요일만 (0=월 … 5=토)
+하루 계획 = route_legs(배송 순서·실측 운전 시간·완료 시각) + day_cache.get_day(희망 시각 delivery_time)
+- 매번 늦는 배송지(같은 노선 5회 이상 · 절반 이상 늦음)는 희망 시각을 판정에서 뺌 → meta.late_ignored 점검 목록
+  (P9-0c 11월: 934 세트4개/추가분, 2279·2261 메종프리베의원 09:30)
+- 비용: fact_cost_day(일 비용·유류비·도로 거리) + fact_cost_stop(처리 시간 합) → 분당 배분 비용 · km당 유류비
+- 매출: fact_stop_day 순매출(직원식·취소 제외, 저장 스냅샷 — 분석 화면과 수천 원 차이 가능)
+결과는 프로세스 메모리 10분 재사용 (route_legs 건수·마지막 id 바뀌면 다시 계산).
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import threading
+import time
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta
+from statistics import median
+
+import requests
+
+from app.services import dash_db, day_cache
+from app.services import sim_calc as sc
+from app.services.day_aggregate import KST, to_kst
+from app.services.route_leg_calc import leg_meal, meal_map, stop_id, target_at
+
+ALL_DAYS = 28
+MAX_DAYS = 92
+MAX_CANDS = 10
+LATE_MIN_N = 5
+CACHE_TTL = 600
+CACHE_KEEP = 4
+MEALS = ("lunch", "dinner")
+HM = re.compile(r"^\d{1,2}:\d{2}$")
+GEO_URL = "https://maps.apigw.ntruss.com/map-geocode/v2/geocode"   # P9-0c 확인 (HTTP 200)
+
+SQL_LEGS = """SELECT id, route_date, manager_id, seq, from_lat, from_lng, to_lat, to_lng, to_stop_ids,
+  delivered_at, status, distance_m, duration_ms
+FROM route_legs WHERE route_date BETWEEN :s AND :e ORDER BY route_date, manager_id, seq"""
+SQL_SIG = "SELECT COUNT(*) AS n, MAX(id) AS last FROM route_legs WHERE route_date BETWEEN :s AND :e"
+SQL_COST = """SELECT manager_id, COUNT(*) AS days, SUM(cost_total) AS cost,
+  SUM(COALESCE(fuel, 0) + COALESCE(fuel_est, 0)) AS fuel, SUM(COALESCE(route_m, 0)) AS route_m
+FROM fact_cost_day WHERE work_date BETWEEN :s AND :e AND manager_id IS NOT NULL GROUP BY manager_id"""
+SQL_TIME = """SELECT d.manager_id,
+  SUM(COALESCE(c.drive_ms, 0) + COALESCE(c.dwell_ms, 0) + COALESCE(c.extra_ms, 0) + COALESCE(c.entry_ms, 0)) AS ms
+FROM fact_cost_stop c JOIN fact_cost_day d ON d.work_date = c.work_date AND d.manager_key = c.manager_key
+WHERE c.work_date BETWEEN :s AND :e AND d.manager_id IS NOT NULL GROUP BY d.manager_id"""
+SQL_REV = """SELECT manager_id, COUNT(DISTINCT work_date) AS days, SUM(net_revenue) AS rev
+FROM fact_stop_day WHERE work_date BETWEEN :s AND :e AND manager_id IS NOT NULL
+  AND NOT COALESCE(is_internal, false) AND NOT COALESCE(cancelled, false) GROUP BY manager_id"""
+
+_cache: dict = {}
+_lock = threading.Lock()
+
+
+def _today():
+    return datetime.now(KST).date()
+
+
+def _meal(m):
+    m = (m or "lunch").strip()
+    if m not in MEALS:
+        raise ValueError("식사는 lunch·dinner 중 하나입니다")
+    return m
+
+
+def _wds(v):
+    if v is None or v == "":
+        return []
+    items = v.split(",") if isinstance(v, str) else list(v)
+    out = sorted({int(x) for x in items if str(x).strip() != ""})
+    if any(x < 0 or x > 6 for x in out):
+        raise ValueError("요일은 0(월)~6(일)입니다")
+    return out
+
+
+def _range(kind, s, e, wds_raw):
+    if kind not in ("all", "period", "weekday"):
+        raise ValueError("기준은 all·period·weekday 중 하나입니다")
+    last = _today() - timedelta(days=1)
+    if kind == "all":
+        s, e = last - timedelta(days=ALL_DAYS - 1), last
+    if s is None or e is None:
+        raise ValueError("기간(from·to)을 넣으세요")
+    if e > last:
+        raise ValueError(f"기간 끝은 어제({last})까지입니다 — 오늘은 배송이 끝나지 않았습니다")
+    if s > e:
+        raise ValueError("기간 시작이 끝보다 늦습니다")
+    if (e - s).days + 1 > MAX_DAYS:
+        raise ValueError(f"기간은 최대 {MAX_DAYS}일입니다")
+    wds = _wds(wds_raw)
+    if kind == "weekday" and not wds:
+        raise ValueError("요일을 하나 이상 고르세요 (0=월 … 5=토)")
+    return s, e, (wds if kind == "weekday" else [])
+
+
+def _ids(v):
+    if v is None:
+        return []
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except ValueError:
+            v = [x for x in v.strip("{}").split(",") if x]
+    if not isinstance(v, (list, tuple)):
+        v = [v]
+    return [str(x).strip().strip('"') for x in v]
+
+
+def _mins(t) -> float:
+    return t.hour * 60 + t.minute + t.second / 60
+
+
+def _build(s, e, wds, meal):
+    by_day = defaultdict(lambda: defaultdict(list))
+    for r in dash_db.rows(SQL_LEGS, {"s": s, "e": e}):
+        d = r["route_date"]
+        if r["manager_id"] is None or (wds and d.weekday() not in wds):
+            continue
+        by_day[d][int(r["manager_id"])].append(r)
+    names, aname, obs, raw, origins = {}, {}, defaultdict(list), [], Counter()
+    for d in sorted(by_day):
+        stops = day_cache.get_day(d).get("stops") or []
+        by = {stop_id(x): x for x in stops}
+        mm = meal_map(stops)
+        for x in stops:
+            if x.get("manager_id") is not None and x.get("manager_name"):
+                names[int(x["manager_id"])] = x["manager_name"]
+        for mid, ls in by_day[d].items():
+            ls = [l for l in ls if leg_meal(_ids(l["to_stop_ids"]), mm) == meal]
+            if not ls or ls[0]["from_lat"] is None:
+                continue
+            origin = (float(ls[0]["from_lat"]), float(ls[0]["from_lng"]))
+            origins[(round(origin[0], 5), round(origin[1], 5))] += 1
+            rs = []
+            for l in ls:
+                at = to_kst(l["delivered_at"])
+                if at is None or l["to_lat"] is None or l["from_lat"] is None:
+                    continue
+                lat, lng = float(l["to_lat"]), float(l["to_lng"])
+                sm = sc.straight_m(l["from_lat"], l["from_lng"], lat, lng)
+                dur, dist = int(l["duration_ms"] or 0), int(l["distance_m"] or 0)
+                if l["status"] == "ok" and dur > 0:
+                    lm, lk = dur / 60000, dist / 1000
+                elif l["status"] == "same":
+                    lm, lk = 0.0, 0.0
+                else:
+                    lm, lk = sc.drive_min(sm), sc.road_km(sm)
+                done = _mins(at)
+                aids, tg, nm = [], {}, None
+                for i in _ids(l["to_stop_ids"]):
+                    x = by.get(i)
+                    if not x or x.get("cancelled") or x.get("address_id") is None:
+                        continue
+                    aid = int(x["address_id"])
+                    aids.append(aid)
+                    nm = nm or x.get("address_name")
+                    aname[(mid, aid)] = x.get("address_name")
+                    t = target_at(d, x.get("delivery_time"))
+                    if t is not None:
+                        tm = _mins(t)
+                        tg[aid] = tm
+                        obs[(mid, aid)].append((tm - done, tm))
+                rs.append({"aids": aids, "tg": tg, "name": nm, "lat": lat, "lng": lng, "done": done,
+                           "leg_min": lm, "leg_km": lk})
+            if rs:
+                raw.append((d, mid, origin, rs))
+    late = {}
+    for k, v in obs.items():
+        n_late = sum(1 for sl, _ in v if sl < 0)
+        if len(v) >= LATE_MIN_N and n_late * 2 >= len(v):
+            late[k] = {"mid": k[0], "aid": k[1], "name": aname.get(k), "n": len(v), "late": n_late,
+                       "target": sc.min_to_hm(median(t for _, t in v)),
+                       "slack_med": round(median(sl for sl, _ in v), 1)}
+    plans = defaultdict(list)
+    for d, mid, origin, rs in raw:
+        st = []
+        for x in rs:
+            ts = [t for a, t in x["tg"].items() if (mid, a) not in late]
+            st.append({"id": x["aids"][0] if x["aids"] else None, "aids": x["aids"], "name": x["name"],
+                       "lat": x["lat"], "lng": x["lng"], "done": x["done"], "target": min(ts) if ts else None,
+                       "leg_min": x["leg_min"], "leg_km": x["leg_km"], "new": False})
+        plans[mid].append({"key": f"{d}:{mid}", "day": d.isoformat(), "wd": d.weekday(), "mid": mid,
+                           "origin": origin, "stops": st})
+    return {"plans": dict(plans), "names": names,
+            "late": sorted(late.values(), key=lambda x: (x["mid"], x["slack_med"])),
+            "days": sorted({d.isoformat() for d, *_ in raw}),
+            "origin": list(origins.most_common(1)[0][0]) if origins else None}
+
+
+def _costs(s, e):
+    cost = {int(r["manager_id"]): dict(r) for r in dash_db.rows(SQL_COST, {"s": s, "e": e})}
+    tms = {int(r["manager_id"]): float(r["ms"] or 0) for r in dash_db.rows(SQL_TIME, {"s": s, "e": e})}
+    rev = {int(r["manager_id"]): dict(r) for r in dash_db.rows(SQL_REV, {"s": s, "e": e})}
+    out = {}
+    for mid in set(cost) | set(rev):
+        c, r = cost.get(mid) or {}, rev.get(mid) or {}
+        days, ct = int(c.get("days") or 0), float(c.get("cost") or 0)
+        fu, rm = float(c.get("fuel") or 0), float(c.get("route_m") or 0)
+        rd, rv = int(r.get("days") or 0), float(r.get("rev") or 0)
+        ms = tms.get(mid, 0.0)
+        out[mid] = {"cost_day": ct / days if days else None, "rev_day": rv / rd if rd else None,
+                    "cost_per_min": ct / (ms / 60000) if ms > 0 else None,
+                    "fuel_per_km": fu / (rm / 1000) if rm > 0 else None, "cost_days": days}
+    return out
+
+
+def _plans(kind, s, e, wds, meal):
+    sig = dict(dash_db.rows(SQL_SIG, {"s": s, "e": e})[0])
+    key = (kind, s, e, tuple(wds), meal, int(sig["n"] or 0), sig["last"])
+    now = time.time()
+    with _lock:
+        hit = _cache.get(key)
+        if hit and now - hit[0] < CACHE_TTL:
+            return hit[1]
+    t0 = time.time()
+    data = _build(s, e, wds, meal)
+    data["costs"] = _costs(s, e)
+    data["build_s"] = round(time.time() - t0, 2)
+    with _lock:
+        _cache[key] = (now, data)
+        for k in sorted(_cache, key=lambda k: _cache[k][0])[:-CACHE_KEEP]:
+            _cache.pop(k, None)
+    return data
+
+
+def _r(v, n=1):
+    return None if v is None else round(float(v), n)
+
+
+def _route_summary(mid, plans, costs, names, n_days):
+    finish = [p["stops"][-1]["done"] for p in plans if p["stops"]]
+    mins = [x for x in (sc.day_min_slack(p) for p in plans) if x is not None]
+    c = costs.get(mid) or {}
+    cd, rd = c.get("cost_day"), c.get("rev_day")
+    return {"mid": mid, "name": names.get(mid, str(mid)), "route_days": len(plans),
+            "few": len(plans) < sc.FEW_SHARE * n_days,
+            "stops_med": _r(median(len(p["stops"]) for p in plans), 0) if plans else None,
+            "finish_med": sc.min_to_hm(median(finish)) if finish else None,
+            "slack_med": _r(median(mins)) if mins else None, "slack_p10": _r(sc._q(mins, .1)),
+            "cost_day": _r(cd, 0), "rev_day": _r(rd, 0),
+            "ratio": _r(cd / rd * 100, 2) if cd and rd else None,
+            "cost_per_min": _r(c.get("cost_per_min"), 0), "fuel_per_km": _r(c.get("fuel_per_km"), 0)}
+
+
+def base(kind="all", s=None, e=None, weekdays=None, meal="lunch"):
+    meal = _meal(meal)
+    s, e, wds = _range(kind, s, e, weekdays)
+    data = _plans(kind, s, e, wds, meal)
+    n_days = len(data["days"])
+    routes = [_route_summary(m, ps, data["costs"], data["names"], n_days) for m, ps in data["plans"].items()]
+    routes.sort(key=lambda r: (r["few"], -r["route_days"], r["mid"]))
+    pts = {}
+    for mid, ps in data["plans"].items():
+        for p in ps:
+            for st in p["stops"]:
+                k = (round(st["lat"], 5), round(st["lng"], 5), mid)
+                v = pts.setdefault(k, {"lat": k[0], "lng": k[1], "mid": mid, "name": st.get("name"), "n": 0})
+                v["n"] += 1
+    return {"meta": {"kind": kind, "from": s.isoformat(), "to": e.isoformat(), "weekdays": wds, "meal": meal,
+                     "days": n_days, "build_s": data["build_s"], "origin": data["origin"],
+                     "late_ignored": data["late"],
+                     "model": {"short_m": sc.SHORT_M, "fit": [sc.FIT_A, sc.FIT_B], "dwell": sc.DWELL_MIN,
+                               "safe_min": sc.SAFE_MIN, "err_p75": sc.ERR_P75, "ok_share": sc.OK_SHARE}},
+            "routes": routes, "points": list(pts.values())}
+
+
+def _cand(c, i):
+    try:
+        lat, lng = float(c["lat"]), float(c["lng"])
+    except (KeyError, TypeError, ValueError):
+        raise ValueError(f"{i + 1}번째 신규 배송지 좌표가 없습니다")
+    if not (33 < lat < 39 and 124 < lng < 132):
+        raise ValueError(f"{i + 1}번째 신규 배송지 좌표가 국내 범위 밖입니다")
+    t = c.get("target")
+    if t not in (None, "") and not HM.match(str(t)):
+        raise ValueError(f"{i + 1}번째 희망 시각은 HH:MM 형식입니다")
+    dw = c.get("dwell")
+    return {"id": str(c.get("id") or f"n{i + 1}"), "name": (c.get("name") or f"신규 {i + 1}")[:60],
+            "lat": lat, "lng": lng, "target": sc.hm_to_min(t) if t else None,
+            "dwell": None if dw in (None, "") else max(0.0, min(float(dw), 60.0)),
+            "daily_revenue": max(0.0, float(c.get("daily_revenue") or 0)), "weekdays": _wds(c.get("weekdays"))}
+
+
+ROW_KEYS = ("mid", "name", "route_days", "few", "n", "ok", "safe", "fail", "eligible", "score", "ranks",
+            "near_n", "near_name")
+ROUND1 = ("ok_share", "safe_share", "delta_med", "delta_lo", "delta_hi", "delta_p25", "delta_p75",
+          "after_med", "late_med")
+
+
+def _row_out(r):
+    o = {k: r.get(k) for k in ROW_KEYS}
+    for k in ROUND1:
+        o[k] = _r(r.get(k), 3 if k.endswith("share") else 1)
+    o["dkm_med"] = _r(r.get("dkm_med"), 2)
+    o["near_m"] = _r(r.get("near_m"), 0)
+    o["add_cost"], o["add_fuel"] = _r(r.get("add_cost"), 0), _r(r.get("add_fuel"), 0)
+    for k in ("ratio_before", "ratio_after", "d_ratio"):
+        o[k] = _r(r[k] * 100, 2) if r.get(k) is not None else None
+    smp = dict(r["sample"])
+    for k in ("delta", "new_slack"):
+        smp[k] = _r(smp.get(k))
+    o["sample"] = smp
+    return o
+
+
+def evaluate(body: dict):
+    meal = _meal(body.get("meal"))
+    kind = body.get("kind") or "all"
+    def _d(v):
+        return datetime.strptime(v, "%Y-%m-%d").date() if v else None
+    s, e, wds = _range(kind, _d(body.get("from")), _d(body.get("to")), body.get("weekdays"))
+    raw = body.get("cands") or []
+    if not raw:
+        raise ValueError("신규 배송지를 하나 이상 넣으세요")
+    if len(raw) > MAX_CANDS:
+        raise ValueError(f"신규 배송지는 최대 {MAX_CANDS}곳입니다")
+    cands = [_cand(c, i) for i, c in enumerate(raw)]
+    t0 = time.time()
+    data = _plans(kind, s, e, wds, meal)
+    n_days = len(data["days"])
+    out = []
+    for c in cands:
+        rows = sc.route_rows(data["plans"], c, data["costs"], data["names"], n_days)
+        rec = sc.recommend(rows)
+        rows.sort(key=lambda r: (not r.get("eligible"), r.get("score", 999), r["mid"]))
+        out.append({"id": c["id"], "name": c["name"], "lat": c["lat"], "lng": c["lng"],
+                    "target": sc.min_to_hm(c["target"]), "weekdays": c["weekdays"],
+                    "criteria": rec["criteria"], "overall": rec["overall"], "reason": rec["reason"],
+                    "rows": [_row_out(r) for r in rows]})
+    steps = None
+    if len(cands) > 1:
+        steps = sc.assign_all(data["plans"], cands, data["costs"], data["names"], n_days)["steps"]
+        for st in steps:
+            st["delta_med"] = _r(st.get("delta_med"))
+            st["ok_share"] = _r(st.get("ok_share"), 3)
+            st["regret"] = _r(st.get("regret"))
+    return {"meta": {"kind": kind, "from": s.isoformat(), "to": e.isoformat(), "weekdays": wds, "meal": meal,
+                     "days": n_days, "build_s": data["build_s"], "calc_s": round(time.time() - t0, 2),
+                     "late_ignored": data["late"], "origin": data["origin"]},
+            "results": out, "combined": steps}
+
+
+def geocode(q: str):
+    q = (q or "").strip()
+    if len(q) < 2:
+        raise ValueError("주소를 2자 이상 넣으세요")
+    kid, key = os.environ.get("NAVER_MAPS_API_KEY_ID", ""), os.environ.get("NAVER_MAPS_API_KEY", "")
+    if not kid or not key:
+        raise ValueError("NAVER 지도 키가 설정되지 않았습니다")
+    r = requests.get(GEO_URL, params={"query": q[:200]}, timeout=10,
+                     headers={"x-ncp-apigw-api-key-id": kid, "x-ncp-apigw-api-key": key})
+    if r.status_code != 200:
+        raise RuntimeError(f"주소 검색 실패 HTTP {r.status_code}")
+    items = []
+    for a in (r.json().get("addresses") or [])[:5]:
+        items.append({"road": a.get("roadAddress"), "jibun": a.get("jibunAddress"),
+                      "lat": float(a["y"]), "lng": float(a["x"])})
+    return {"query": q, "items": items}
