@@ -227,6 +227,13 @@ def _costs(s, e):
                     "cost_per_min": ct / (ms / 60000) if ms > 0 and ct > 0 else None,   # [P9-1c] 0원 = 미확정
                     "fuel_per_km": fpk, "fuel_src": fsrc, "cost_days": days,
                     "km_src": "cost_day" if c.get("route_m") else ("legs" if kms.get(mid) else None)}
+    # [P9-1d] km당 유류비 없는 노선(직전 120일 기록 없음 — 자차·전기차 등 추정) = 확정 노선들의 중앙값
+    known = [v["fuel_per_km"] for v in out.values() if v["fuel_per_km"]]
+    if known:
+        fm = median(known)
+        for v in out.values():
+            if v["fuel_per_km"] is None and v["cost_day"] is not None:
+                v["fuel_per_km"], v["fuel_src"] = fm, "다른 노선 중앙값"
     return out
 
 
@@ -310,7 +317,7 @@ def _cand(c, i):
             "daily_revenue": max(0.0, float(c.get("daily_revenue") or 0)), "weekdays": _wds(c.get("weekdays"))}
 
 
-ROW_KEYS = ("mid", "name", "route_days", "few", "support", "n", "ok", "safe", "fail", "eligible", "score", "ranks",
+ROW_KEYS = ("mid", "name", "route_days", "few", "support", "far", "n", "ok", "safe", "fail", "eligible", "score", "ranks",
             "near_n", "near_name")
 ROUND1 = ("ok_share", "safe_share", "delta_med", "delta_lo", "delta_hi", "delta_p25", "delta_p75",
           "after_med", "late_med")

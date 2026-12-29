@@ -98,9 +98,15 @@ def test_same_spot_adds_dwell_only():
     assert abs(ins["delta"] - sc.DWELL_MIN) < 1e-9 and ins["dkm"] == 0
 
 
-def test_few_route_ranked_last():
-    far2 = dict(_far(), day="2026-11-03")
-    rows = sc.route_rows({1: [_near()], 2: [_far(), far2]}, C, {}, {1: "가", 2: "나"}, 3)
+def _mid(day):
+    return _plan(2, [
+        {"id": 5, "lat": 37.505, "lng": 127.04, "done": 600.0, "target": None, "leg_min": 8.0, "leg_km": 3.0},
+        {"id": 6, "lat": 37.505, "lng": 127.05, "done": 610.0, "target": None, "leg_min": 3.0, "leg_km": 1.2},
+    ], day=day)
+
+
+def test_few_route_ranked_last():   # [P9-1d] 비교 노선을 원거리 아닌 곳(약 1.9km)으로
+    rows = sc.route_rows({1: [_near()], 2: [_mid("2026-11-02"), _mid("2026-11-03")]}, C, {}, {1: "가", 2: "나"}, 3)
     rec = sc.recommend(rows)
     first = {c["key"]: c["first"] for c in rec["criteria"]}
     assert first["near"] == 2 and first["move"] == 2 and rec["overall"] == 2
@@ -129,3 +135,25 @@ def test_cost_criterion_uses_added_cost_not_dilution():
     assert {c["key"]: c["first"] for c in sc.recommend(rows)["criteria"]}["cost"] == 1
     assert abs(by[1]["new_ratio"] - by[1]["add_cost"] / 100000) < 1e-12
     assert by[1]["d_total"] < by[2]["d_total"]
+
+
+# [P9-1d] 원거리 제외 · 동률 폭 · 개별 종합 = 함께 배치
+def test_far_route_excluded_and_tie_rank():
+    rows = sc.route_rows({1: [_near()], 2: [_far()]}, C, {}, {1: "가", 2: "나"}, 1)
+    sc.recommend(rows)
+    by = {r["mid"]: r for r in rows}
+    assert by[2]["far"] and not by[1]["far"] and not by[2]["eligible"] and by[1]["eligible"]
+    rk = sc._order([{"mid": 1, "v": 10.0}, {"mid": 2, "v": 10.5}, {"mid": 3, "v": 12.0}],
+                   lambda r: r["v"], lambda r: 0, 1.0)[1]
+    assert rk == {1: 1, 2: 1, 3: 3}
+
+
+def test_assign_matches_overall():
+    pl = {1: [_near()], 2: [_mid("2026-11-02")]}
+    costs = {1: {"cost_per_min": 300, "cost_day": 100000, "rev_day": 2000000},
+             2: {"cost_per_min": 200, "cost_day": 100000, "rev_day": 2000000}}
+    rows = sc.route_rows(pl, C, costs, {1: "가", 2: "나"}, 1)
+    overall = sc.recommend(rows)["overall"]
+    out = sc.assign_all(pl, [C], costs, {1: "가", 2: "나"}, 1)
+    assert overall is not None and out["steps"][0]["mid"] == overall
+

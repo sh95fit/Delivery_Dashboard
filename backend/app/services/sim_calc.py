@@ -304,46 +304,80 @@ def _nl(v):
     return (v is None, v if v is not None else 0)
 
 
+# [P9-1d] 원거리 = 자주 가는 배송지 3km 밖 또는 추가 30분 초과 (P9-1c: 여의도 → 최환영 +55분이 지연 최소 1순위)
+#   30분 = 하루 운전 중앙 161분(P9-0)의 약 19%. 원거리·운행 적음·대신 노선 = 기준별 순위 뒤 · 종합 제외
+FAR_M, FAR_MIN = 3000, 30.0
+
+
+def _bad(r) -> bool:
+    return bool(r.get("few") or r.get("support") or r.get("far"))
+
+
+def _order(rows, prim, sec, tol):
+    """순위 = 같은 묶음(_bad) 안에서 1위 값과 차이가 tol 이하면 같은 순위 (P9-1c: 32원 차이로 1·2·3위 갈림).
+    prim None = 맨 뒤. 반환 (정렬 목록, {mid: 순위})."""
+    def k(r):
+        p = prim(r)
+        return (_bad(r), p is None, p if p is not None else 0, sec(r), r["mid"])
+    order = sorted(rows, key=k)
+    ranks, lead = {}, None
+    for i, r in enumerate(order):
+        p = prim(r)
+        if (lead is not None and _bad(r) == _bad(lead[0]) and p is not None and lead[1] is not None
+                and p - lead[1] <= tol):
+            ranks[r["mid"]] = lead[2]
+        else:
+            lead = (r, p, i + 1)
+            ranks[r["mid"]] = i + 1
+    return order, ranks
+
+
+def _neg(v):
+    return None if v is None else -v
+
+
+# (키, 이름, 주 값(작을수록 좋음), 보조 값, 동률 폭)
 CRITERIA = (
-    ("near", "가장 가까운 노선", lambda r: _nl(r["near_m"]) + (-r["near_n"],)),
-    ("delay", "지연 최소", lambda r: (-r["ok_share"], r["late_med"], r["delta_med"])),
-    ("move", "이동 증가 최소", lambda r: (r["delta_med"], r["dkm_med"])),
-    ("cost", "물류 효율", lambda r: _nl(r["add_cost"]) + _nl(r["dkm_med"])),   # [P9-1c] 추가 비용 = 회사 전체 비율 변화와 같은 순위
-    ("slack", "여유 최대", lambda r: _nl(None if r["after_med"] is None else -r["after_med"]) + (r["delta_med"],)),
+    ("near", "가장 가까운 노선", lambda r: r["near_m"], lambda r: -r["near_n"], 200.0),
+    ("delay", "지연 최소", lambda r: -r["ok_share"], lambda r: (r["late_med"] or 0, r["delta_med"]), 0.05),
+    ("move", "이동 증가 최소", lambda r: r["delta_med"], lambda r: r["dkm_med"] or 0, 1.0),
+    ("cost", "물류 효율", lambda r: r["add_cost"], lambda r: r["dkm_med"] or 0, 300.0),   # 추가 비용 = 전체 비율 변화와 같은 순위
+    ("slack", "여유 최대", lambda r: _neg(r["after_med"]), lambda r: r["delta_med"], 5.0),
 )
 
 
 def recommend(rows: list[dict]) -> dict:
-    """기준별 1·2순위 + 종합 (시간 조건 80% 이상 · 운행 적은 노선 제외 중 순위 합 최소)."""
+    """기준별 1·2순위 + 종합 (시간 조건 80% 이상 · 운행 적음·대신·원거리 아님 중 순위 합 최소)."""
     out = {"criteria": [], "overall": None, "reason": None}
     if not rows:
         out["reason"] = "평가할 운행일 없음 (요일·기간 확인)"
         return out
+    for r in rows:
+        r["far"] = r.get("near_m") is None or r["near_m"] > FAR_M or r["delta_med"] > FAR_MIN
     ranks: dict = {}
-    for key, label, fn in CRITERIA:
-        order = sorted(rows, key=lambda r: (r["few"] or r.get("support", False), fn(r), r["mid"]))   # [P9-1b·1c] 운행 적은·대신 노선은 뒤로
-        for i, r in enumerate(order):
-            ranks.setdefault(r["mid"], {})[key] = i + 1
+    for key, label, prim, sec, tol in CRITERIA:
+        order, rk = _order(rows, prim, sec, tol)
+        for mid, v in rk.items():
+            ranks.setdefault(mid, {})[key] = v
         out["criteria"].append({"key": key, "label": label, "first": order[0]["mid"],
-                                "second": order[1]["mid"] if len(order) > 1 else None})
-    el = set()
+                                "second": order[1]["mid"] if len(order) > 1 else None, "tol": tol})
     for r in rows:
         r["ranks"] = ranks[r["mid"]]
-        r["score"] = sum(ranks[r["mid"]].values())
-        r["eligible"] = r["ok_share"] >= OK_SHARE and not r["few"] and not r.get("support", False)
-        if r["eligible"]:
-            el.add(r["mid"])
-    pool = [r for r in rows if r["mid"] in el]
+        r["score"] = sum(r["ranks"].values())
+        r["eligible"] = r["ok_share"] >= OK_SHARE and not _bad(r)
+    pool = [r for r in rows if r["eligible"]]
     if pool:
         out["overall"] = min(pool, key=lambda r: (r["score"], r["delta_med"], r["mid"]))["mid"]
     else:
-        out["reason"] = f"시간 조건을 지킨 날 {int(OK_SHARE * 100)}% 이상인 담당 노선 없음"
+        out["reason"] = (f"시간 조건을 지킨 날 {int(OK_SHARE * 100)}% 이상이면서 자주 가는 배송지 "
+                         f"{FAR_M // 1000}km 안 · 추가 {int(FAR_MIN)}분 이하인 담당 노선 없음")
     return out
 
 
 def assign_all(plans_by_mid: dict, cands: list[dict], cost_by_mid: dict, names: dict, n_days: int) -> dict:
-    """여러 곳 순차 배치 (regret): 1·2위 노선 추가 시간 차가 가장 큰 곳부터 넣고, 넣은 결과로 다음 곳 판정.
-    [P9-1c] 대신 노선 제외 · 노선별 결과 재사용 (넣은 노선만 다시 계산 — 10곳 약 8초 → 약 2초 예상)."""
+    """여러 곳 순차 배치. [P9-1d] 노선 선택 = 종합 추천(recommend)과 같은 규칙 (P9-1c: 역삼 개별 최환영 ↔ 함께 배치 염슬기).
+    순서 = 손해(regret) 큰 곳부터: 다른 가능 노선의 최소 추가 시간 − 종합 노선 추가 시간 (다른 가능 노선 없으면 맨 먼저,
+    가능 노선 자체가 없으면 맨 나중). 넣은 노선만 다시 계산."""
     plans = {m: list(ps) for m, ps in plans_by_mid.items()}
     sup = support_mids(plans_by_mid)
     tot = _totals(cost_by_mid)
@@ -358,16 +392,21 @@ def assign_all(plans_by_mid: dict, cands: list[dict], cost_by_mid: dict, names: 
                 if k not in memo:
                     memo[k] = route_row(mid, ps, c, cost_by_mid, names, n_days, sup, tot)
                 if memo[k] is not None:
-                    rows.append(memo[k])
+                    rows.append(dict(memo[k]))
             if not rows:
                 continue
-            el = [r for r in rows if r["ok_share"] >= OK_SHARE and not r["few"] and not r["support"]]
-            pool = sorted(el or rows, key=lambda r: (r["few"] or r["support"], -r["ok_share"], r["delta_med"], r["mid"]))
-            regret = pool[1]["delta_med"] - pool[0]["delta_med"] if len(pool) > 1 else float("inf")
+            rec = recommend(rows)
+            if rec["overall"] is not None:
+                r = next(x for x in rows if x["mid"] == rec["overall"])
+                others = [x["delta_med"] for x in rows if x["eligible"] and x["mid"] != r["mid"]]
+                regret, ok = ((min(others) - r["delta_med"]) if others else float("inf")), True
+            else:
+                r = min(rows, key=lambda x: (_bad(x), -x["ok_share"], x["delta_med"], x["mid"]))
+                regret, ok = float("-inf"), False
             t = c.get("target")
             key = (-regret, t if t is not None else 10 ** 9, str(c.get("id")))
             if pick is None or key < pick[0]:
-                pick = (key, c, pool[0], bool(el), regret)
+                pick = (key, c, r, ok, regret)
         if pick is None:
             for c in left:
                 steps.append({"id": c.get("id"), "name": c.get("name"), "mid": None, "route": None,
