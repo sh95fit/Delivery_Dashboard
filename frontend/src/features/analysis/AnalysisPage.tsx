@@ -19,6 +19,7 @@ import TrendPanel from "./TrendChart";
 import TermsPanel, { ANALYSIS_FROM_LABEL, KIND_INFO } from "./terms";
 import AnalysisExplain, { PeriodNotice } from "./AnalysisExplain";   // [P8-a-20b]
 import AnalysisMap from "./AnalysisMap";   // [P8-b-2]
+import AccountMix from "./AccountMix";   // [P8-b-3] 고객사 4분면·고래 곡선
 
 /* [P8-a-2 · P8-a-4] 매출·비용 분석 — /analysis/overview·breakdown. 용어 = terms.tsx */
 type Dir = "desc" | "asc";
@@ -636,6 +637,8 @@ function Body({ d, meal, withEst }: { d: Data; meal: Meal; withEst: boolean }) {
         detail={(r) => r.pin ? <DinnerAdjDetail /> : <>{r.dinner_est ? <DinnerNote r={r} days={estDays[r.key] ?? 0} /> : null}<PlaceTree r={r} /><div className="calc-step">배송 건별 산출 (통합 전 · 층별 배송지 1줄씩)</div><AccountDetail accountId={r.key} from={from} to={to} meal={meal} /></>}
         check={(s) => `검산: 고객사 ${won(costOf(s, "normal"))} + 직원식 ${won(c.internal_cost)} + 예외 비용 ${won(c.exc)} + 배분 불가 공통비 ${won(c.ops_unalloc)}${est ? ` + 추정·예상(직원식·노선 공통) ${won(est.internal + est.common)}` : ""} = ${won(costOf(s, "normal") + c.internal_cost + c.exc + c.ops_unalloc + (est ? est.internal + est.common : 0))} (물류비 ${won(c.cost)}) · 배송 건 합계는 공유 주소 건이 고객사마다 표시돼 카드보다 많을 수 있음`}
       />
+      {/* [P8-b-3] 고객사 4분면·고래 곡선 = 고객사 순위 행 그대로 */}
+      <AccountMix rows={accRows} />
       <RankPanel
         title="권역 순위" nameLabel="권역(시·구)" rows={d.reg} exc={false}
         modes={[["normal", "공통비 포함"], ["direct", "직접비만"]]}
