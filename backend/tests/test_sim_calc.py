@@ -84,3 +84,23 @@ def test_assign_all_sequential():
     assert [s["mid"] for s in out["steps"]] == [1, 1]
     assert sum(1 for s in out["plans"][1][0]["stops"] if s["new"]) == 2
     assert all(not s["new"] for s in out["plans"][2][0]["stops"])
+
+# [P9-1b] 추가 시간 = 같은 추정식 차이 × 실측 배율 + 머무는 시간
+def test_delta_not_below_dwell_when_actual_leg_long():
+    p = _near()
+    p["stops"][1]["leg_min"] = 30.0
+    ins = sc.try_insert(p, C)
+    assert ins["delta"] >= sc.DWELL_MIN and ins["dkm"] >= 0
+
+
+def test_same_spot_adds_dwell_only():
+    ins = sc.try_insert(_near(), dict(C, lng=127.01))
+    assert abs(ins["delta"] - sc.DWELL_MIN) < 1e-9 and ins["dkm"] == 0
+
+
+def test_few_route_ranked_last():
+    far2 = dict(_far(), day="2026-11-03")
+    rows = sc.route_rows({1: [_near()], 2: [_far(), far2]}, C, {}, {1: "가", 2: "나"}, 3)
+    rec = sc.recommend(rows)
+    first = {c["key"]: c["first"] for c in rec["criteria"]}
+    assert first["near"] == 2 and first["move"] == 2 and rec["overall"] == 2

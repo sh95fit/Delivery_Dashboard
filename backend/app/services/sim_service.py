@@ -55,6 +55,10 @@ SQL_REV = """SELECT manager_id, COUNT(DISTINCT work_date) AS days, SUM(net_reven
 FROM fact_stop_day WHERE work_date BETWEEN :s AND :e AND manager_id IS NOT NULL
   AND NOT COALESCE(is_internal, false) AND NOT COALESCE(cancelled, false) GROUP BY manager_id"""
 
+# [P9-1b] km당 유류비 분모 — fact_cost_day.route_m이 비면 route_legs 실측 거리 합 (P9-1 확인: 유류 전부 None)
+SQL_KM = """SELECT manager_id, SUM(distance_m) AS m FROM route_legs
+WHERE route_date BETWEEN :s AND :e AND status = 'ok' AND manager_id IS NOT NULL GROUP BY manager_id"""
+
 _cache: dict = {}
 _lock = threading.Lock()
 
@@ -197,17 +201,19 @@ def _build(s, e, wds, meal):
 def _costs(s, e):
     cost = {int(r["manager_id"]): dict(r) for r in dash_db.rows(SQL_COST, {"s": s, "e": e})}
     tms = {int(r["manager_id"]): float(r["ms"] or 0) for r in dash_db.rows(SQL_TIME, {"s": s, "e": e})}
+    kms = {int(r["manager_id"]): float(r["m"] or 0) for r in dash_db.rows(SQL_KM, {"s": s, "e": e})}
     rev = {int(r["manager_id"]): dict(r) for r in dash_db.rows(SQL_REV, {"s": s, "e": e})}
     out = {}
     for mid in set(cost) | set(rev):
         c, r = cost.get(mid) or {}, rev.get(mid) or {}
         days, ct = int(c.get("days") or 0), float(c.get("cost") or 0)
-        fu, rm = float(c.get("fuel") or 0), float(c.get("route_m") or 0)
+        fu, rm = float(c.get("fuel") or 0), float(c.get("route_m") or 0) or kms.get(mid, 0.0)
         rd, rv = int(r.get("days") or 0), float(r.get("rev") or 0)
         ms = tms.get(mid, 0.0)
         out[mid] = {"cost_day": ct / days if days else None, "rev_day": rv / rd if rd else None,
                     "cost_per_min": ct / (ms / 60000) if ms > 0 else None,
-                    "fuel_per_km": fu / (rm / 1000) if rm > 0 else None, "cost_days": days}
+                    "fuel_per_km": fu / (rm / 1000) if rm > 0 and fu > 0 else None, "cost_days": days,
+                    "km_src": "cost_day" if c.get("route_m") else ("legs" if kms.get(mid) else None)}
     return out
 
 

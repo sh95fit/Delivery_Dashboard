@@ -27,6 +27,16 @@ ROAD_RATIO = ((300, 2.49), (1000, 1.68), (3000, 1.47), (10000, 1.45), (float("in
 OK_SHARE = 0.8      # 종합 추천 = 시간 조건 지킨 날 80% 이상
 FEW_SHARE = 0.5     # 기준 운행일의 절반 미만 = 운행 적은 노선 (대신·임시) → 종합 추천 제외
 NEAR_M = 1000
+# [P9-1b] 추가 시간 = (추정 앞→신규 + 추정 신규→뒤 − 추정 앞→뒤) × 실측 배율 + 머무는 시간
+#   P9-1은 추정 구간에서 실측(NAVER) 앞→뒤를 빼서 음수 → 0분·0원 (확인: 공용3 +0.0분, 이용희 +1.7분인데 +2.89km)
+#   배율 = 실측 앞→뒤 / 추정 앞→뒤, 0.8~2.5 제한 (추정 0.5 미만이면 1) → 추가 시간 ≥ 머무는 시간
+RATIO_LO, RATIO_HI, MIN_EST = 0.8, 2.5, 0.5
+
+
+def _ratio(actual, est):
+    if not actual or est < MIN_EST:
+        return 1.0
+    return min(max(float(actual) / est, RATIO_LO), RATIO_HI)
 
 
 def straight_m(a_lat, a_lng, b_lat, b_lng) -> float:
@@ -115,10 +125,14 @@ def try_insert(plan: dict, cand: dict) -> dict | None:
             n = stops[k]
             m2 = straight_m(cand["lat"], cand["lng"], n["lat"], n["lng"])
             a2, km2 = drive_min(m2), road_km(m2)
-            delta = max(a1 + dw + a2 - n["leg_min"], 0.0)
-            dkm = max(km1 + km2 - n["leg_km"], 0.0)
+            m0 = straight_m(p_lat, p_lng, n["lat"], n["lng"])
+            e0, k0 = drive_min(m0), road_km(m0)
+            f, fk = _ratio(n["leg_min"], e0), _ratio(n["leg_km"], k0)
+            delta = max(a1 + a2 - e0, 0.0) * f + dw
+            dkm = max(km1 + km2 - k0, 0.0) * fk
         else:
             a2 = km2 = None
+            f = fk = 1.0
             delta, dkm = a1 + dw, km1
         done = p_done + a1 + dw
         new_slack = None if tgt is None else tgt - done
@@ -134,7 +148,7 @@ def try_insert(plan: dict, cand: dict) -> dict | None:
         r = {"k": k, "delta": delta, "dkm": dkm, "a1": a1, "km1": km1, "a2": a2, "km2": km2, "done": done,
              "new_slack": new_slack, "down_min": down_min, "after_min": after_min, "late_add": late_add,
              "newly": newly, "fail": fail, "safe": (not fail) and (after_min is None or after_min >= SAFE_MIN),
-             "dwell": dw}
+             "dwell": dw, "f": f, "fk": fk}
         key = (fail, round(late_add, 3), round(delta, 3), k)
         if best is None or key < best[0]:
             best = (key, r)
@@ -146,13 +160,13 @@ def apply_insert(plan: dict, cand: dict, ins: dict) -> dict:
     k, old = ins["k"], plan["stops"]
     new = {"id": cand.get("id"), "aids": [], "name": cand.get("name"), "lat": float(cand["lat"]),
            "lng": float(cand["lng"]), "done": ins["done"], "target": cand.get("target"),
-           "leg_min": ins["a1"], "leg_km": ins["km1"], "new": True}
+           "leg_min": ins["a1"] * ins.get("f", 1.0), "leg_km": ins["km1"] * ins.get("fk", 1.0), "new": True}
     stops = list(old[:k]) + [new]
     for i, s in enumerate(old[k:]):
         s2 = dict(s)
         s2["done"] = s["done"] + ins["delta"]
         if i == 0 and ins["a2"] is not None:
-            s2["leg_min"], s2["leg_km"] = ins["a2"], ins["km2"]
+            s2["leg_min"], s2["leg_km"] = ins["a2"] * ins.get("f", 1.0), ins["km2"] * ins.get("fk", 1.0)
         stops.append(s2)
     return {**plan, "stops": stops}
 
@@ -220,8 +234,8 @@ def route_rows(plans_by_mid: dict, cand: dict, cost_by_mid: dict, names: dict, n
             continue
         c = cost_by_mid.get(mid) or {}
         cpm, fpk = c.get("cost_per_min"), c.get("fuel_per_km")
-        add_cost = s["delta_med"] * cpm if cpm else None
-        add_fuel = s["dkm_med"] * fpk if fpk else None
+        add_cost = s["delta_med"] * cpm if cpm is not None else None
+        add_fuel = s["dkm_med"] * fpk if fpk is not None else None
         cd, rd = c.get("cost_day"), c.get("rev_day")
         rb = cd / rd if cd and rd else None
         ra = (cd + (add_cost or 0)) / ((rd or 0) + new_rev) if cd is not None and (rd or 0) + new_rev > 0 else None
@@ -253,7 +267,7 @@ def recommend(rows: list[dict]) -> dict:
         return out
     ranks: dict = {}
     for key, label, fn in CRITERIA:
-        order = sorted(rows, key=lambda r: (fn(r), r["mid"]))
+        order = sorted(rows, key=lambda r: (r["few"], fn(r), r["mid"]))   # [P9-1b] 운행 적은 노선은 뒤로
         for i, r in enumerate(order):
             ranks.setdefault(r["mid"], {})[key] = i + 1
         out["criteria"].append({"key": key, "label": label, "first": order[0]["mid"],
