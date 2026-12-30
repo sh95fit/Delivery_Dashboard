@@ -61,10 +61,12 @@ WHERE route_date BETWEEN :s AND :e AND status = 'ok' AND manager_id IS NOT NULL 
 
 # [P9-1c] 기간 유류비 0 (12월 미확정 — P9-1b 확인: 16개 노선 유류 합 0) → 직전 120일 중 유류비·도로 거리 둘 다 있는 날
 FUEL_BACK_DAYS = 120
-SQL_FUEL_HIST = """SELECT manager_id, SUM(COALESCE(fuel, 0) + COALESCE(fuel_est, 0)) AS fuel,
-  SUM(route_m) AS route_m, MIN(work_date) AS s, MAX(work_date) AS e
+# [P9-1e] km당 유류비 = NAVER 유가 추정(ncp_fuel) ÷ 도로 거리 — 날마다 값 있음
+#   P9-1c는 주유한 날(fuel 몰아서 기록)만 골라 그날 거리로 나눠 약 3배 과대 (염슬기 505원 → 163원/km)
+SQL_FUEL_HIST = """SELECT manager_id, SUM(ncp_fuel) AS fuel, SUM(route_m) AS route_m,
+  MIN(work_date) AS s, MAX(work_date) AS e
 FROM fact_cost_day WHERE work_date BETWEEN :s AND :e AND manager_id IS NOT NULL
-  AND COALESCE(fuel, 0) + COALESCE(fuel_est, 0) > 0 AND COALESCE(route_m, 0) > 0 GROUP BY manager_id"""
+  AND COALESCE(ncp_fuel, 0) > 0 AND COALESCE(route_m, 0) > 0 GROUP BY manager_id"""
 
 _cache: dict = {}
 _lock = threading.Lock()
@@ -211,6 +213,7 @@ def _costs(s, e):
     kms = {int(r["manager_id"]): float(r["m"] or 0) for r in dash_db.rows(SQL_KM, {"s": s, "e": e})}
     hist = {int(r["manager_id"]): dict(r) for r in dash_db.rows(
         SQL_FUEL_HIST, {"s": s - timedelta(days=FUEL_BACK_DAYS), "e": s - timedelta(days=1)})}
+    ncp = {int(r["manager_id"]): dict(r) for r in dash_db.rows(SQL_FUEL_HIST, {"s": s, "e": e})}
     rev = {int(r["manager_id"]): dict(r) for r in dash_db.rows(SQL_REV, {"s": s, "e": e})}
     out = {}
     for mid in set(cost) | set(rev):
@@ -219,10 +222,12 @@ def _costs(s, e):
         fu, rm = float(c.get("fuel") or 0), float(c.get("route_m") or 0) or kms.get(mid, 0.0)
         rd, rv = int(r.get("days") or 0), float(r.get("rev") or 0)
         ms = tms.get(mid, 0.0)
-        fpk, fsrc = (fu / (rm / 1000), "period") if rm > 0 and fu > 0 else (None, None)
-        h = hist.get(mid)
-        if fpk is None and h and float(h["route_m"] or 0) > 0 and float(h["fuel"] or 0) > 0:
-            fpk, fsrc = float(h["fuel"]) / (float(h["route_m"]) / 1000), f"{h['s']}~{h['e']}"
+        fpk, fsrc = None, None
+        for row in (ncp.get(mid), hist.get(mid)):   # 기간 → 직전 120일
+            if row and float(row["route_m"] or 0) > 0 and float(row["fuel"] or 0) > 0:
+                fpk = float(row["fuel"]) / (float(row["route_m"]) / 1000)
+                fsrc = f"NAVER 유가 추정 {row['s']}~{row['e']}"
+                break
         out[mid] = {"cost_day": ct / days if days and ct > 0 else None, "rev_day": rv / rd if rd else None,
                     "cost_per_min": ct / (ms / 60000) if ms > 0 and ct > 0 else None,   # [P9-1c] 0원 = 미확정
                     "fuel_per_km": fpk, "fuel_src": fsrc, "cost_days": days,
@@ -363,6 +368,7 @@ def evaluate(body: dict):
         out.append({"id": c["id"], "name": c["name"], "lat": c["lat"], "lng": c["lng"],
                     "target": sc.min_to_hm(c["target"]), "weekdays": c["weekdays"],
                     "criteria": rec["criteria"], "overall": rec["overall"], "reason": rec["reason"],
+                    "fallback": rec.get("fallback"),   # [P9-1e] 조건부 후보
                     "rows": [_row_out(r) for r in rows]})
     steps = None
     if len(cands) > 1:

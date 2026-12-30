@@ -348,7 +348,7 @@ CRITERIA = (
 
 def recommend(rows: list[dict]) -> dict:
     """기준별 1·2순위 + 종합 (시간 조건 80% 이상 · 운행 적음·대신·원거리 아님 중 순위 합 최소)."""
-    out = {"criteria": [], "overall": None, "reason": None}
+    out = {"criteria": [], "overall": None, "reason": None, "fallback": None}
     if not rows:
         out["reason"] = "평가할 운행일 없음 (요일·기간 확인)"
         return out
@@ -367,8 +367,13 @@ def recommend(rows: list[dict]) -> dict:
         r["eligible"] = r["ok_share"] >= OK_SHARE and not _bad(r)
     pool = [r for r in rows if r["eligible"]]
     if pool:
-        out["overall"] = min(pool, key=lambda r: (r["score"], r["delta_med"], r["mid"]))["mid"]
+        # [P9-1e] 동점 = 안전 비율 → 지킨 비율 → 추가 시간 (P9-1d: 역삼 9점 동점에서 여유 7.3분 염슬기가 여유 60분 최환영을 이김)
+        out["overall"] = min(pool, key=lambda r: (r["score"], -(r.get("safe_share") or 0), -r["ok_share"],
+                                                  r["delta_med"], r["mid"]))["mid"]
     else:
+        # [P9-1e] 조건부 후보 = 원거리·대신·운행 적음 아닌 노선 중 지킨 비율 최고 (화면 "조건부" · 동선 최적화 출발점)
+        alt = [r for r in rows if not _bad(r)]
+        out["fallback"] = min(alt, key=lambda r: (-r["ok_share"], r["delta_med"], r["mid"]))["mid"] if alt else None
         out["reason"] = (f"시간 조건을 지킨 날 {int(OK_SHARE * 100)}% 이상이면서 자주 가는 배송지 "
                          f"{FAR_M // 1000}km 안 · 추가 {int(FAR_MIN)}분 이하인 담당 노선 없음")
     return out

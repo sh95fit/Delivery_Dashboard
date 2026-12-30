@@ -157,3 +157,21 @@ def test_assign_matches_overall():
     out = sc.assign_all(pl, [C], costs, {1: "가", 2: "나"}, 1)
     assert overall is not None and out["steps"][0]["mid"] == overall
 
+# [P9-1e] 동점 = 안전 비율 우선 · 추천 없음 = 조건부 후보
+def _row(mid, **k):
+    r = {"mid": mid, "near_m": 300.0, "near_n": 5, "ok_share": 1.0, "safe_share": 1.0, "late_med": 0.0,
+         "delta_med": 6.0, "dkm_med": 0.1, "add_cost": 1800.0, "after_med": 30.0, "few": False, "support": False}
+    r.update(k)
+    return r
+
+
+def test_overall_tie_prefers_safe():
+    a = _row(1, ok_share=0.96, safe_share=0.5, after_med=7.0)
+    b = _row(2, near_m=450.0, delta_med=10.0, dkm_med=1.7, add_cost=2000.0, after_med=60.0)
+    rec = sc.recommend([a, b])
+    assert a["score"] == b["score"] == 6 and rec["overall"] == 2
+
+
+def test_fallback_when_none_eligible():
+    rec = sc.recommend([_row(1, ok_share=0.7), _row(2, ok_share=0.5, near_m=5000.0)])
+    assert rec["overall"] is None and rec["fallback"] == 1
