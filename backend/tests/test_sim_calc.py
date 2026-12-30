@@ -283,3 +283,38 @@ def test_verify_eval_recheck():
     assert r["fail"] and r["newly"] == ["x"]
     end = dict(vp, k=2, next=None)
     assert abs(sc.verify_eval(plan, C, end, 3.0)["delta"] - (3.0 + sc.DWELL_MIN)) < 1e-9
+
+
+# [P9-3b] 가까운 노선 = 주 담당 배송지 · 근접 순위는 거리만 · NAVER 시각 보정
+def _stop(i, lng, done=600.0):
+    return {"id": i, "lat": 37.50, "lng": lng, "done": done, "target": None, "leg_min": 5.0, "leg_km": 1.0}
+
+
+def test_near_uses_main_owner():
+    d = ("2026-11-02", "2026-11-03", "2026-11-04")
+    p1 = [_plan(1, [_stop(10, 127.025)], day=x) for x in d]
+    p2 = [_plan(2, [_stop(20, 127.06)] + ([_stop(10, 127.025, 620.0)] if i < 2 else []), day=x) for i, x in enumerate(d)]
+    by = {r["mid"]: r for r in sc.route_rows({1: p1, 2: p2}, C, {}, {1: "가", 2: "나"}, 3)}
+    assert by[1]["near_m"] < 500 and by[1]["near_basis"] == "own" and by[1]["near_v"] == 3
+    assert by[2]["near_m"] > 3000 and by[2]["near_basis"] == "own" and not by[2]["support"]
+
+
+def test_near_rank_ignores_added_minutes():
+    a = _row(1, near_m=1381.0, delta_med=38.0)
+    b = _row(2, near_m=1672.0, delta_med=20.0)
+    c = _row(3, near_m=372.0, delta_med=8.0)
+    rec = sc.recommend([a, b, c])
+    near = next(x for x in rec["criteria"] if x["key"] == "near")
+    assert near["first"] == 3 and near["second"] == 1
+    assert a["far"] and a["far_min"] and not a["far_m"] and not b["far"]
+    assert rec["overall"] == 3
+
+
+def test_time_factor_and_verify_scaled():
+    assert sc.time_factor(13.1, 20.3) == 13.1 / 20.3
+    assert sc.time_factor(1.3, 2.9) == 0.5 and sc.time_factor(10, 5) == 1.5
+    assert sc.time_factor(None, 5) == 1.0 and sc.time_factor(5, 0) == 1.0
+    vp = {"k": 1, "prev": {"lat": 37.50, "lng": 127.01, "name": "x", "done": 600.0},
+          "next": {"lat": 37.50, "lng": 127.03, "name": "x", "leg_min": 10.0, "leg_km": 2.5}, "est_delta": 5.0}
+    r = sc.verify_eval(_near(), C, vp, 8.0, 8.0, 1.0, 1.0, f=0.75)
+    assert abs(r["delta"] - (2.0 + sc.DWELL_MIN)) < 1e-9

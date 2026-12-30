@@ -47,7 +47,7 @@ function flags(x: SimRow): string {
   const f: string[] = [];
   if (x.few) f.push("운행 적음");
   if (x.support) f.push("대신 노선");
-  if (x.far) f.push("원거리");
+  if (x.far) f.push(x.far_m ? "원거리(주 담당 배송지 3km 밖)" : x.far_min ? "추가 30분 초과" : "원거리");
   if (!x.eligible && !x.few && !x.support && !x.far) f.push("지킨 날 80% 미만");
   return f.join(" · ");
 }

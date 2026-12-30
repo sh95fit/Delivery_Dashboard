@@ -351,7 +351,7 @@ def _cand(c, i):
 
 
 ROW_KEYS = ("mid", "name", "route_days", "few", "support", "far", "n", "ok", "safe", "fail", "eligible", "score", "ranks",
-            "near_n", "near_name", "fail_new", "fail_down", "blockers")   # [P9-1g] 실패 원인
+            "near_n", "near_v", "near_basis", "near_name", "far_m", "far_min", "fail_new", "fail_down", "blockers")   # [P9-1g] 실패 원인
 ROUND1 = ("ok_share", "safe_share", "delta_med", "delta_lo", "delta_hi", "delta_p25", "delta_p75",
           "after_med", "late_med")
 
@@ -472,7 +472,7 @@ def geocode(q: str):
 # ---------- [P9-3] NAVER 길찾기 확인 (버튼 실행 · 노선 3 × 대표 날 2 = 호출 최대 6 · 같은 구간 6시간 재사용) ----------
 #   호출 = route_leg_service._d5 (naver_call_log 기록 · 하루/월 한도 · ROUTE_LEGS_MODE=live 확인 그대로), purpose='sim'
 #   _take_call은 'sim' 몫을 따로 빼지 않음 → 여기서 하루 SIM_VERIFY_DAILY회로 먼저 막음 (backfill·preview 몫 보호)
-SIM_VERIFY_DAILY = int(os.environ.get("SIM_VERIFY_DAILY", "60"))
+SIM_VERIFY_DAILY = int(os.environ.get("SIM_VERIFY_DAILY", "120"))   # [P9-3b] 시각 보정 호출 추가 → 확인 1회 최대 12회
 VERIFY_TTL = 21600
 VERIFY_KEEP = 500
 _vcache: dict = {}
@@ -572,10 +572,16 @@ def verify(body: dict):
                 it["error"] = f"경로 없음 (NAVER code {res['code']})"
             else:
                 g = res["legs"]
+                f, base_min = 1.0, None   # [P9-3b] 같은 시각 앞→뒤로 보정
+                if vp["next"] is not None and len(g) > 1:
+                    bres, _ = _d5_legs(vp["prev"], vp["next"], None, cnt)
+                    if bres["legs"]:
+                        base_min = bres["legs"][0]["min"]
+                        f = sc.time_factor(vp["next"]["leg_min"], base_min)
                 ev = sc.verify_eval(pk[vp["key"]], c, vp, g[0]["min"], g[1]["min"] if len(g) > 1 else None,
-                                    g[0]["km"], g[1]["km"] if len(g) > 1 else None)
+                                    g[0]["km"], g[1]["km"] if len(g) > 1 else None, f=f)
                 it.update({"real_delta": _r(ev["delta"]), "diff": _r(ev["delta"] - vp["est_delta"]),
-                           "real_fail": ev["fail"], "newly": ev["newly"] or None, "real_after": _r(ev["after_min"])})
+                           "real_fail": ev["fail"], "newly": ev["newly"] or None, "real_after": _r(ev["after_min"]), "tf": _r(f, 2), "base_now": _r(base_min)})
             items.append(it)
         r = by.get(mid) or {}
         out.append({"mid": mid, "name": data["names"].get(mid, str(mid)), "delta_med": _r(r.get("delta_med")),

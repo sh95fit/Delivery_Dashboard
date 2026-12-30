@@ -28,7 +28,7 @@ export interface SimRow {
   score: number | null; ok_share: number | null; safe_share: number | null; delta_med: number | null;
   delta_p25: number | null; delta_p75: number | null; after_med: number | null; late_med: number | null;
   dkm_med: number | null; add_cost: number | null; add_fuel: number | null; near_m: number | null; near_n: number | null;
-  near_name: string | null; fail_new: number | null; fail_down: number | null; blockers: Array<[string, number]> | null;
+  near_name: string | null; near_v?: number | null; near_basis?: string | null; far_m?: boolean; far_min?: boolean; fail_new: number | null; fail_down: number | null; blockers: Array<[string, number]> | null;
   ratio_before: number | null; ratio_after: number | null; new_ratio: number | null; d_total: number | null;
 }
 export interface SensCell { target: string; ok_share: number | null; safe_share: number | null }

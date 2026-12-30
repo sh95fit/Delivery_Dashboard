@@ -234,29 +234,40 @@ def summarize(plans: list[dict], cand: dict) -> dict | None:
                        "prev": _pt(prev), "next": _pt(nxt)}}
 
 
-def near_stats(plans: list[dict], cand: dict) -> dict:
-    """노선 배송지(2일 이상 간 곳, 없으면 전체)까지 최단 직선 거리 · 1km 안 배송지 수."""
+def near_stats(plans: list[dict], cand: dict, own: set | None = None) -> dict:
+    """[P9-3b] 가까운 노선 = 이 노선이 주 담당인 배송지 기준 (대신 방문 제외 — 망우로 265: 이재일이 대신 간 공용1 배송지 372m).
+    주 담당 배송지 없으면 2일 이상 간 곳, 그것도 없으면 전체 (near_basis = own · 2d · all).
+    near_n = 1km 안 배송지 수 · near_v = 1km 안 방문 수(배송지 × 운행일) = 근접 동률 보조."""
     seen: dict = {}
     for p in plans:
         for s in p["stops"]:
             if s.get("new"):
                 continue
             k = (round(s["lat"], 5), round(s["lng"], 5))
-            v = seen.setdefault(k, {"days": set(), "name": s.get("name")})
+            v = seen.setdefault(k, {"days": set(), "name": s.get("name"), "own": False})
             v["days"].add(p["day"])
-    pool = [(k, v) for k, v in seen.items() if len(v["days"]) >= 2] or list(seen.items())
+            if own and any(a in own for a in (s.get("aids") or [s.get("id")]) if a is not None):
+                v["own"] = True
+    items = list(seen.items())
+    pool, basis = [x for x in items if x[1]["own"]], "own"
     if not pool:
-        return {"near_m": None, "near_n": 0, "near_name": None}
-    ds = [(straight_m(k[0], k[1], cand["lat"], cand["lng"]), v["name"]) for k, v in pool]
-    m, nm = min(ds, key=lambda x: x[0])
-    return {"near_m": m, "near_n": sum(1 for x in ds if x[0] <= NEAR_M), "near_name": nm}
+        pool, basis = [x for x in items if len(x[1]["days"]) >= 2], "2d"
+    if not pool:
+        pool, basis = items, "all"
+    if not pool:
+        return {"near_m": None, "near_n": 0, "near_v": 0, "near_name": None, "near_basis": None}
+    ds = [(straight_m(k[0], k[1], cand["lat"], cand["lng"]), v) for k, v in pool]
+    m, v0 = min(ds, key=lambda x: x[0])
+    inn = [v for d, v in ds if d <= NEAR_M]
+    return {"near_m": m, "near_n": len(inn), "near_v": sum(len(v["days"]) for v in inn),
+            "near_name": v0["name"], "near_basis": basis}
 
 
 SUPPORT_SHARE = 0.5   # [P9-1c] 다른 노선이 주로 가는 배송지 방문이 절반 넘음 = 대신·임시 노선 (P8-b-2j-7: 최재경 99%·최정길 92%)
 
 
-def support_mids(plans_by_mid: dict, share: float = SUPPORT_SHARE) -> set:
-    """배송지별 주 담당 = 가장 많은 날 간 노선(동률이면 모두). 방문 중 주 담당이 아닌 곳이 share 초과 = 대신 노선."""
+def main_owner(plans_by_mid: dict) -> dict:
+    """[P9-3b] 배송지(aid)별 주 담당 = 가장 많은 날 간 노선 (동률이면 모두). support_mids · 가까운 노선 공용."""
     days: dict = {}
     for mid, plans in plans_by_mid.items():
         for p in plans:
@@ -270,6 +281,21 @@ def support_mids(plans_by_mid: dict, share: float = SUPPORT_SHARE) -> set:
     for a, by in days.items():
         top = max(len(v) for v in by.values())
         main[a] = {m for m, v in by.items() if len(v) == top}
+    return main
+
+
+def own_sets(plans_by_mid: dict) -> dict:
+    """[P9-3b] 노선별 주 담당 배송지 집합 {mid: {aid}}."""
+    out: dict = {}
+    for a, ms in main_owner(plans_by_mid).items():
+        for m in ms:
+            out.setdefault(m, set()).add(a)
+    return out
+
+
+def support_mids(plans_by_mid: dict, share: float = SUPPORT_SHARE) -> set:
+    """배송지별 주 담당 = 가장 많은 날 간 노선(동률이면 모두). 방문 중 주 담당이 아닌 곳이 share 초과 = 대신 노선."""
+    main = main_owner(plans_by_mid)
     out = set()
     for mid, plans in plans_by_mid.items():
         n = other = 0
@@ -292,7 +318,7 @@ def _totals(cost_by_mid: dict) -> tuple:
     return sum(c["cost_day"] for c in ok), sum(c["rev_day"] for c in ok)
 
 
-def route_row(mid, plans, cand, cost_by_mid, names, n_days, sup, tot) -> dict | None:
+def route_row(mid, plans, cand, cost_by_mid, names, n_days, sup, tot, own=None) -> dict | None:
     """노선 하나 판정. [P9-1c] new_ratio = 신규 고객사 자체 물류비율(추가 비용 / 하루 매출),
     d_total = 회사 전체 물류비율 변화 (노선 비율 변화 d_ratio는 참고 — 원래 비율 높은 노선일수록 크게 떨어지는 희석 효과)."""
     s = summarize(plans, cand)
@@ -308,7 +334,7 @@ def route_row(mid, plans, cand, cost_by_mid, names, n_days, sup, tot) -> dict | 
     ra = (cd + (add_cost or 0)) / ((rd or 0) + new_rev) if cd is not None and (rd or 0) + new_rev > 0 else None
     tc, tr = tot
     return {"mid": mid, "name": names.get(mid, str(mid)), "route_days": len(plans),
-            "few": len(plans) < FEW_SHARE * n_days, "support": mid in sup, **s, **near_stats(plans, cand),
+            "few": len(plans) < FEW_SHARE * n_days, "support": mid in sup, **s, **near_stats(plans, cand, own),
             "add_cost": add_cost, "add_fuel": add_fuel, "ratio_before": rb, "ratio_after": ra,
             "d_ratio": (ra - rb) if ra is not None and rb is not None else None,
             "new_ratio": add_cost / new_rev if add_cost is not None and new_rev > 0 else None,
@@ -319,9 +345,10 @@ def route_rows(plans_by_mid: dict, cand: dict, cost_by_mid: dict, names: dict, n
                support: set | None = None) -> list[dict]:
     sup = support_mids(plans_by_mid) if support is None else support
     tot = _totals(cost_by_mid)
+    owns = own_sets(plans_by_mid)   # [P9-3b]
     rows = []
     for mid, plans in plans_by_mid.items():
-        r = route_row(mid, plans, cand, cost_by_mid, names, n_days, sup, tot)
+        r = route_row(mid, plans, cand, cost_by_mid, names, n_days, sup, tot, owns.get(mid))
         if r is not None:
             rows.append(r)
     return rows
@@ -340,17 +367,17 @@ def _bad(r) -> bool:
     return bool(r.get("few") or r.get("support") or r.get("far"))
 
 
-def _order(rows, prim, sec, tol):
+def _order(rows, prim, sec, tol, grp=_bad):
     """순위 = 같은 묶음(_bad) 안에서 1위 값과 차이가 tol 이하면 같은 순위 (P9-1c: 32원 차이로 1·2·3위 갈림).
     prim None = 맨 뒤. 반환 (정렬 목록, {mid: 순위})."""
     def k(r):
         p = prim(r)
-        return (_bad(r), p is None, p if p is not None else 0, sec(r), r["mid"])
+        return (grp(r), p is None, p if p is not None else 0, sec(r), r["mid"])
     order = sorted(rows, key=k)
     ranks, lead = {}, None
     for i, r in enumerate(order):
         p = prim(r)
-        if (lead is not None and _bad(r) == _bad(lead[0]) and p is not None and lead[1] is not None
+        if (lead is not None and grp(r) == grp(lead[0]) and p is not None and lead[1] is not None
                 and p - lead[1] <= tol):
             ranks[r["mid"]] = lead[2]
         else:
@@ -363,9 +390,14 @@ def _neg(v):
     return None if v is None else -v
 
 
+def _grp_near(r) -> bool:
+    """[P9-3b] 가까운 노선 순위 = 거리만 — 추가 30분 초과(far_min)로 뒤로 밀지 않음 (망우로 265: 공용6 1.4km가 5위였음)."""
+    return bool(r.get("few") or r.get("support"))
+
+
 # (키, 이름, 주 값(작을수록 좋음), 보조 값, 동률 폭)
 CRITERIA = (
-    ("near", "가장 가까운 노선", lambda r: r["near_m"], lambda r: -r["near_n"], 200.0),
+    ("near", "가장 가까운 노선", lambda r: r["near_m"], lambda r: -(r.get("near_v") or 0), 200.0, _grp_near),   # [P9-3b]
     ("delay", "지연 최소", lambda r: -(r.get("safe_share") or 0),   # [P9-1g] 안전 비율 우선 (P9-1f 역삼: 안전 58% 노선이 1순위)
      lambda r: (-r["ok_share"], r["late_med"] or 0, r["delta_med"]), 0.05),
     ("move", "이동 증가 최소", lambda r: r["delta_med"], lambda r: r["dkm_med"] or 0, 1.0),
@@ -386,10 +418,12 @@ def recommend(rows: list[dict]) -> dict:
         out["reason"] = "평가할 운행일 없음 (요일·기간 확인)"
         return out
     for r in rows:
-        r["far"] = r.get("near_m") is None or r["near_m"] > FAR_M or r["delta_med"] > FAR_MIN
+        r["far_m"] = r.get("near_m") is None or r["near_m"] > FAR_M   # [P9-3b] 주 담당 배송지 3km 밖
+        r["far_min"] = r["delta_med"] > FAR_MIN                       # 추가 30분 초과
+        r["far"] = r["far_m"] or r["far_min"]
     ranks: dict = {}
-    for key, label, prim, sec, tol in CRITERIA:
-        order, rk = _order(rows, prim, sec, tol)
+    for key, label, prim, sec, tol, *g in CRITERIA:
+        order, rk = _order(rows, prim, sec, tol, *g)
         for mid, v in rk.items():
             ranks.setdefault(mid, {})[key] = v
         out["criteria"].append({"key": key, "label": label, "first": order[0]["mid"],
@@ -444,6 +478,7 @@ def assign_all(plans_by_mid: dict, cands: list[dict], cost_by_mid: dict, names: 
     plans = {m: list(ps) for m, ps in plans_by_mid.items()}
     sup = support_mids(plans_by_mid)
     tot = _totals(cost_by_mid)
+    owns = own_sets(plans_by_mid)   # [P9-3b]
     memo: dict = {}
     left, steps = list(cands), []
     while left:
@@ -453,7 +488,7 @@ def assign_all(plans_by_mid: dict, cands: list[dict], cost_by_mid: dict, names: 
             for mid, ps in plans.items():
                 k = (id(c), mid)
                 if k not in memo:
-                    memo[k] = route_row(mid, ps, c, cost_by_mid, names, n_days, sup, tot)
+                    memo[k] = route_row(mid, ps, c, cost_by_mid, names, n_days, sup, tot, owns.get(mid))
                 if memo[k] is not None:
                     rows.append(dict(memo[k]))
             if not rows:
@@ -772,8 +807,21 @@ def verify_days(plans: list, cand: dict, n: int = 2) -> list[dict]:
     return out
 
 
-def verify_eval(plan: dict, cand: dict, vp: dict, a1: float, a2=None, km1=None, km2=None) -> dict:
-    """실제 추가 = (NAVER 앞→신규 + 신규→뒤 − 저장 실측 앞→뒤) + 머무는 시간 → 같은 규칙으로 시간 조건 다시 판정."""
+TF_LO, TF_HI = 0.5, 1.5
+
+
+def time_factor(stored, now_min) -> float:
+    """[P9-3b] 시각 보정 = 저장 실측 앞→뒤(배송 시각) ÷ 지금 NAVER 앞→뒤(호출 시각), 0.5~1.5.
+    12-30 15시 점검: 청담안느→애니컴 저장 13.1분(12-05 08:16) · 지금 20.3분 · 거리 6.57≈6.56km."""
+    if not stored or not now_min:
+        return 1.0
+    return min(max(stored / now_min, TF_LO), TF_HI)
+
+
+def verify_eval(plan: dict, cand: dict, vp: dict, a1: float, a2=None, km1=None, km2=None, f: float = 1.0) -> dict:
+    """실제 추가 = (NAVER 앞→신규 + 신규→뒤) × 시각 보정 f − 저장 실측 앞→뒤 + 머무는 시간 → 같은 규칙으로 시간 조건 다시 판정."""
+    a1 = a1 * f
+    a2 = None if a2 is None else a2 * f
     dw = DWELL_MIN if cand.get("dwell") is None else float(cand["dwell"])
     nx = vp["next"]
     if nx is None:
