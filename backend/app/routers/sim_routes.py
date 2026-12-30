@@ -40,3 +40,23 @@ def post_evaluate(body: EvalIn, _: str = Depends(require_admin)):
     d = body.model_dump()
     d["from"] = d.pop("from_", None)
     return guard(svc.evaluate, d, fail="시뮬레이션 계산 실패")
+
+
+class VerifyIn(BaseModel):
+    """[P9-3] NAVER 길찾기 확인 — 신규 1곳 (mids 비우면 추천·기준별 1순위 최대 3노선)."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    kind: str = "all"
+    from_: Optional[str] = Field(None, alias="from")
+    to: Optional[str] = None
+    weekdays: Optional[List[int]] = None
+    meal: str = "lunch"
+    cand: dict[str, Any]
+    mids: Optional[List[int]] = None
+
+
+@router.post("/verify")   # [P9-3] NAVER 호출 소모(하루 SIM_VERIFY_DAILY) — simulation R
+def post_verify(body: VerifyIn, _: str = Depends(require_admin)):
+    d = body.model_dump()
+    d["from"] = d.pop("from_", None)
+    return guard(svc.verify, d, fail="길찾기 확인 실패")

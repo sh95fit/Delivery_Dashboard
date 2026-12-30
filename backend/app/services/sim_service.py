@@ -467,3 +467,118 @@ def geocode(q: str):
         items.append({"road": a.get("roadAddress"), "jibun": a.get("jibunAddress"),
                       "lat": float(a["y"]), "lng": float(a["x"])})
     return {"query": q, "items": items}
+
+
+# ---------- [P9-3] NAVER 길찾기 확인 (버튼 실행 · 노선 3 × 대표 날 2 = 호출 최대 6 · 같은 구간 6시간 재사용) ----------
+#   호출 = route_leg_service._d5 (naver_call_log 기록 · 하루/월 한도 · ROUTE_LEGS_MODE=live 확인 그대로), purpose='sim'
+#   _take_call은 'sim' 몫을 따로 빼지 않음 → 여기서 하루 SIM_VERIFY_DAILY회로 먼저 막음 (backfill·preview 몫 보호)
+SIM_VERIFY_DAILY = int(os.environ.get("SIM_VERIFY_DAILY", "60"))
+VERIFY_TTL = 21600
+VERIFY_KEEP = 500
+_vcache: dict = {}
+SQL_SIM_CALLS = """SELECT COALESCE(SUM(n), 0) AS n FROM naver_call_log
+WHERE call_date = :d AND api = :api AND purpose = 'sim'"""
+
+
+def _sim_calls():
+    from app.services import route_leg_service as rls
+    return int(dash_db.rows(SQL_SIM_CALLS, {"d": _today(), "api": rls.API})[0]["n"] or 0)
+
+
+def _d5_legs(prev, c, nxt, cnt):
+    from app.services import route_leg_service as rls
+    from app.services.route_leg_calc import split_legs
+    pts = [prev, c] + ([nxt] if nxt else [])
+    key = tuple(round(float(v), 5) for p in pts for v in (p["lat"], p["lng"]))
+    now = time.time()
+    with _lock:
+        hit = _vcache.get(key)
+    if hit and now - hit[0] < VERIFY_TTL:
+        return hit[1], True
+    if _sim_calls() >= SIM_VERIFY_DAILY:
+        raise ValueError(f"오늘 시뮬레이션 길찾기 확인 한도 {SIM_VERIFY_DAILY}회를 모두 썼습니다 — 내일 다시 (환경변수 SIM_VERIFY_DAILY)")
+    nodes = [{"lat": float(p["lat"]), "lng": float(p["lng"])} for p in pts[1:]]
+    try:
+        code, route = rls._d5({"lat": float(prev["lat"]), "lng": float(prev["lng"])}, nodes, {}, "sim")
+    except rls.StopCalls as ex:
+        raise ValueError(f"NAVER 호출 불가: {ex}")
+    cnt[0] += 1
+    legs = split_legs(route, len(nodes)) if code == 0 else None
+    if legs:
+        out = {"code": code, "legs": [{"min": g["duration_ms"] / 60000, "km": g["distance_m"] / 1000} for g in legs]}
+    elif code == 1 and len(nodes) == 1:
+        out = {"code": code, "legs": [{"min": 0.0, "km": 0.0}]}
+    else:
+        out = {"code": code, "legs": None}
+    with _lock:
+        _vcache[key] = (now, out)
+        if len(_vcache) > VERIFY_KEEP:
+            for k in sorted(_vcache, key=lambda k: _vcache[k][0])[:len(_vcache) - VERIFY_KEEP]:
+                _vcache.pop(k, None)
+    return out, False
+
+
+def _verdict(items):
+    ds = [i["diff"] for i in items if i["diff"] is not None]
+    if not ds:
+        return "확인 불가"
+    md = median(ds)
+    if all(abs(d) <= sc.ERR_P75 for d in ds):
+        v = f"추정과 일치 (±{sc.ERR_P75:g}분)"
+    elif md > sc.ERR_P75:
+        v = f"실제가 약 {md:.1f}분 더 걸림"
+    elif md < -sc.ERR_P75:
+        v = f"실제가 약 {-md:.1f}분 덜 걸림"
+    else:
+        v = "대체로 일치 (일부 날 차이 큼)"
+    if any(i["real_fail"] is not None and i["real_fail"] != i["est_fail"] for i in items):
+        v += " · 시간 조건 판정 바뀐 날 있음"
+    return v
+
+
+def verify(body: dict):
+    """[P9-3] 신규 1곳 — 추천(조건부) + 기준별 1순위 최대 3노선 × 대표 날 2일을 NAVER Directions 5로 확인."""
+    meal = _meal(body.get("meal"))
+    kind = body.get("kind") or "all"
+
+    def _d(v):
+        return datetime.strptime(v, "%Y-%m-%d").date() if v else None
+    s, e, wds = _range(kind, _d(body.get("from")), _d(body.get("to")), body.get("weekdays"))
+    if not body.get("cand"):
+        raise ValueError("확인할 신규 배송지를 넣으세요")
+    c = _cand(body["cand"], 0)
+    data = _plans(kind, s, e, wds, meal)
+    n_days = len(data["days"])
+    sup = sc.support_mids(data["plans"])
+    rows = sc.route_rows(data["plans"], c, data["costs"], data["names"], n_days, sup)
+    rec = sc.recommend(rows)
+    by = {r["mid"]: r for r in rows}
+    mids = [int(m) for m in (body.get("mids") or []) if int(m) in by]
+    if not mids:
+        mids = [rec["overall"] or rec.get("fallback")] + [x["first"] for x in rec["criteria"]]
+    mids = list(dict.fromkeys(m for m in mids if m is not None))[:sc.VERIFY_ROUTES]
+    cnt, out = [0], []
+    for mid in mids:
+        plans = data["plans"].get(mid) or []
+        pk = {p["key"]: p for p in plans}
+        items = []
+        for vp in sc.verify_days(plans, c):
+            it = {"day": vp["day"], "k": vp["k"], "prev_name": vp["prev"].get("name"),
+                  "next_name": (vp["next"] or {}).get("name"), "est_delta": _r(vp["est_delta"]),
+                  "est_fail": bool(vp["est_fail"]), "real_delta": None, "diff": None, "real_fail": None,
+                  "newly": None, "real_after": None, "cached": False, "error": None}
+            res, it["cached"] = _d5_legs(vp["prev"], c, vp["next"], cnt)
+            if not res["legs"]:
+                it["error"] = f"경로 없음 (NAVER code {res['code']})"
+            else:
+                g = res["legs"]
+                ev = sc.verify_eval(pk[vp["key"]], c, vp, g[0]["min"], g[1]["min"] if len(g) > 1 else None,
+                                    g[0]["km"], g[1]["km"] if len(g) > 1 else None)
+                it.update({"real_delta": _r(ev["delta"]), "diff": _r(ev["delta"] - vp["est_delta"]),
+                           "real_fail": ev["fail"], "newly": ev["newly"] or None, "real_after": _r(ev["after_min"])})
+            items.append(it)
+        r = by.get(mid) or {}
+        out.append({"mid": mid, "name": data["names"].get(mid, str(mid)), "delta_med": _r(r.get("delta_med")),
+                    "ok_share": _r(r.get("ok_share"), 3), "verdict": _verdict(items), "items": items})
+    return {"meta": {"kind": kind, "from": s.isoformat(), "to": e.isoformat(), "days": n_days},
+            "routes": out, "calls": {"new": cnt[0], "today": _sim_calls(), "cap": SIM_VERIFY_DAILY}}

@@ -725,3 +725,77 @@ def drop_dominated(items: list) -> list:
             continue
         out.append(x)
     return out
+
+
+# ---------- [P9-3] NAVER 길찾기 확인 — 대표 날 끼워 넣기 위치(앞→신규→뒤)를 실제 경로로 (규칙: SIMULATION_RULES.md 11장) ----------
+VERIFY_ROUTES = 3   # 확인 노선 최대 (추천·조건부 + 기준별 1순위)
+
+
+def _vpoint(p, ins):
+    stops, k = p["stops"], ins["k"]
+    if k == 0:
+        prev = {"lat": p["origin"][0], "lng": p["origin"][1], "name": "출발",
+                "done": stops[0]["done"] - stops[0]["leg_min"] - DWELL_MIN}
+    else:
+        s = stops[k - 1]
+        prev = {"lat": s["lat"], "lng": s["lng"], "name": s.get("name"), "done": s["done"]}
+    nxt = None
+    if k < len(stops):
+        s = stops[k]
+        nxt = {"lat": s["lat"], "lng": s["lng"], "name": s.get("name"), "leg_min": s["leg_min"], "leg_km": s.get("leg_km")}
+    return {"key": p["key"], "day": p["day"], "mid": p["mid"], "k": k, "prev": prev, "next": nxt,
+            "est_delta": ins["delta"], "est_fail": ins["fail"], "est_after": ins.get("after_min")}
+
+
+def verify_days(plans: list, cand: dict, n: int = 2) -> list[dict]:
+    """대표 날 = 추가 시간 중앙인 날 + 남는 여유가 가장 적은 날 (같으면 1일)."""
+    wds = cand.get("weekdays")
+    res = []
+    for p in plans:
+        if wds and p.get("wd") not in wds:
+            continue
+        i = try_insert(p, cand)
+        if i is not None:
+            res.append((p, i))
+    if not res:
+        return []
+    srt = sorted(res, key=lambda x: (x[1]["delta"], x[0]["day"]))
+    pick = [srt[len(srt) // 2]]
+    tight = [x for x in res if x[1].get("after_min") is not None]
+    if tight:
+        pick.append(min(tight, key=lambda x: (x[1]["after_min"], x[0]["day"])))
+    out, seen = [], set()
+    for p, i in pick[:n]:
+        if p["key"] not in seen:
+            seen.add(p["key"])
+            out.append(_vpoint(p, i))
+    return out
+
+
+def verify_eval(plan: dict, cand: dict, vp: dict, a1: float, a2=None, km1=None, km2=None) -> dict:
+    """실제 추가 = (NAVER 앞→신규 + 신규→뒤 − 저장 실측 앞→뒤) + 머무는 시간 → 같은 규칙으로 시간 조건 다시 판정."""
+    dw = DWELL_MIN if cand.get("dwell") is None else float(cand["dwell"])
+    nx = vp["next"]
+    if nx is None:
+        drive, dkm = a1, km1
+    else:
+        drive = max(a1 + (a2 or 0.0) - nx["leg_min"], 0.0)
+        dkm = (None if km1 is None or km2 is None or nx.get("leg_km") is None
+               else max(km1 + km2 - nx["leg_km"], 0.0))
+    delta = drive + dw
+    tgt = cand.get("target")
+    new_slack = None if tgt is None else tgt - (vp["prev"]["done"] + a1 + dw)
+    newly, after = [], []
+    for s in plan["stops"][vp["k"]:]:
+        x = _slack(s)
+        if x is None or _late(x):
+            continue
+        after.append(x - delta)
+        if _late(x - delta):
+            newly.append(s.get("name") or str(s.get("id")))
+    if new_slack is not None:
+        after.append(new_slack)
+    fail = bool(newly) or _late(new_slack)
+    am = min(after) if after else None
+    return {"delta": delta, "dkm": dkm, "fail": fail, "newly": newly[:3], "new_slack": new_slack,
+            "after_min": am, "safe": (not fail) and (am is None or am >= SAFE_MIN)}

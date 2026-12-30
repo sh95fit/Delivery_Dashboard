@@ -265,3 +265,21 @@ def test_adjust_stops_have_coords():
     adj = sc.adjust(pl, cand, rows, sc.recommend(rows), {}, nm, 1)
     assert adj["blockers"][0]["lat"] == 37.50 and adj["items"]
     assert all(s["lat"] is not None and s["lng"] is not None for it in adj["items"] for s in it["stops"])
+
+
+# [P9-3] NAVER 확인 — 대표 날 · 실제 추가 시간 재판정
+def test_verify_days_one_day():
+    v = sc.verify_days([_near()], C)
+    assert len(v) == 1 and v[0]["day"] == "2026-11-02" and "est_delta" in v[0]
+    assert (v[0]["next"] is None) == (v[0]["k"] == 2)
+
+
+def test_verify_eval_recheck():
+    plan = _near(target_b=622.0)
+    vp = {"k": 1, "prev": {"lat": 37.50, "lng": 127.01, "name": "x", "done": 600.0},
+          "next": {"lat": 37.50, "lng": 127.03, "name": "x", "leg_min": 10.0, "leg_km": 2.5}, "est_delta": 5.0}
+    r = sc.verify_eval(plan, C, vp, 6.0, 6.0, 1.0, 1.0)
+    assert abs(r["delta"] - (2.0 + sc.DWELL_MIN)) < 1e-9 and r["dkm"] == 0.0
+    assert r["fail"] and r["newly"] == ["x"]
+    end = dict(vp, k=2, next=None)
+    assert abs(sc.verify_eval(plan, C, end, 3.0)["delta"] - (3.0 + sc.DWELL_MIN)) < 1e-9

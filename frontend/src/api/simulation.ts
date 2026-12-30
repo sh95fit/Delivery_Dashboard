@@ -66,3 +66,14 @@ export function getBase(kind: SimKind, from: string, to: string, weekdays: numbe
   return http<BaseView>(`/api/simulation/base?${p.toString()}`);
 }
 export const evaluate = (b: EvalBody) => post<EvalView>("/api/simulation/evaluate", b);
+
+/* [P9-3] NAVER 길찾기 확인 — 신규 1곳 · 추천·기준별 1순위 최대 3노선 × 대표 날 2일 (호출 최대 6 · 같은 구간 6시간 재사용) */
+export interface VerifyItem {
+  day: string; k: number; prev_name: string | null; next_name: string | null; est_delta: number | null;
+  real_delta: number | null; diff: number | null; est_fail: boolean; real_fail: boolean | null;
+  newly: string[] | null; real_after: number | null; cached: boolean; error: string | null;
+}
+export interface VerifyRoute { mid: number; name: string; delta_med: number | null; ok_share: number | null; verdict: string; items: VerifyItem[] }
+export interface VerifyView { meta: { kind: SimKind; from: string; to: string; days: number }; routes: VerifyRoute[]; calls: { new: number; today: number; cap: number } }
+export interface VerifyBody { kind: SimKind; from?: string; to?: string; weekdays?: number[]; meal: SimMeal; cand: EvalCand; mids?: number[] }
+export const verify = (b: VerifyBody) => post<VerifyView>("/api/simulation/verify", b);

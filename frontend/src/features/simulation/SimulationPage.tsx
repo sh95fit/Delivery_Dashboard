@@ -5,7 +5,7 @@ import Chip, { type ChipTone } from "@/components/ui/Chip";
 import ErrorBox from "@/components/ui/ErrorBox";
 import Spinner from "@/components/ui/Spinner";
 import * as api from "@/api/simulation";
-import type { AdjustItem, BaseView, EvalResult, EvalView, GeoItem, SimKind, SimMeal, SimRow, SimStatus } from "@/api/simulation";
+import type { AdjustItem, BaseView, EvalResult, EvalView, GeoItem, SimKind, SimMeal, SimRow, SimStatus, VerifyView } from "@/api/simulation";
 import { errText } from "@/lib/form";
 import { num, todayKst, won } from "@/lib/format";
 import SimMap, { type MapCand, type MapLink } from "./SimMap";
@@ -52,13 +52,17 @@ function flags(x: SimRow): string {
   return f.join(" · ");
 }
 
+type VerifyState = { loading: boolean; err: string | null; data: VerifyView | null };   // [P9-3]
+const okText = (fail: boolean) => (fail ? "실패" : "지킴");
+
 type CardProps = {
+  ver?: VerifyState; verifyOff: boolean; onVerify: () => void;
   r: EvalResult; no: number; selected: boolean; preview: number | null; focusMid: number | null;
   nameOf: (m: number | null | undefined) => string; color: (m: number) => string;
   onSelect: () => void; onPreview: (i: number | null) => void; onFocus: (m: number | null) => void;
 };
 
-function ResultCard({ r, no, selected, preview, focusMid, nameOf, color, onSelect, onPreview, onFocus }: CardProps) {
+function ResultCard({ r, no, selected, preview, focusMid, nameOf, color, onSelect, onPreview, onFocus, ver, verifyOff, onVerify }: CardProps) {
   const st = STATUS[r.status] ?? STATUS.none;
   const pick = r.overall ?? r.fallback;
   return (
@@ -133,6 +137,42 @@ function ResultCard({ r, no, selected, preview, focusMid, nameOf, color, onSelec
         </table>
         {r.rows.length > 6 && <div style={MUTED}>외 {r.rows.length - 6}개 노선 · 행을 누르면 지도에서 그 노선만 진하게</div>}
       </div>
+      <div style={{ display: "grid", gap: 4 }}>
+        <div style={ROW}>
+          <Button size="sm" variant="ghost" disabled={Boolean(ver?.loading) || verifyOff} onClick={onVerify}
+            title="추천·기준별 1순위 최대 3노선 × 대표 날 2일(추가 시간 중앙 · 가장 빠듯한 날)의 앞 배송지→신규→뒤 배송지를 NAVER 실제 경로로 (최대 6회 호출 · 같은 구간 6시간 재사용)">
+            {ver?.loading ? "길찾기 확인 중…" : ver?.data ? "NAVER 길찾기 다시 확인" : "NAVER 길찾기로 확인"}
+          </Button>
+          {verifyOff && <span style={MUTED}>입력이 바뀌었습니다 — 다시 판정 후 확인</span>}
+          {ver?.data && <span style={MUTED}>이번 호출 {ver.data.calls.new}회 · 오늘 {ver.data.calls.today}/{ver.data.calls.cap}회</span>}
+        </div>
+        {ver?.err && <ErrorBox message={ver.err} />}
+        {ver?.data && (
+          <div style={{ overflowX: "auto" }}>
+            <table style={TBL}>
+              <thead><tr>{["노선", "날짜", "넣는 위치", "추정 +분", "NAVER +분", "차이", "시간 조건 (추정→NAVER)", "NAVER 기준 남는 여유"].map((h) => <th key={h} style={TH}>{h}</th>)}</tr></thead>
+              <tbody>
+                {ver.data.routes.flatMap((rt) => rt.items.map((it, j) => (
+                  <tr key={`${rt.mid}-${it.day}`}>
+                    <td style={TD}>{j === 0 ? <><Dot c={color(rt.mid)} /> {rt.name}<div style={MUTED}>{rt.verdict}</div></> : ""}</td>
+                    <td style={TD}>{it.day}{it.cached ? <span style={MUTED}> 재사용</span> : null}</td>
+                    <td style={{ ...TD, ...MUTED }}>{it.prev_name ?? "-"} → 신규 → {it.next_name ?? "(마지막)"}</td>
+                    <td style={TD}>{sgn(it.est_delta)}</td>
+                    <td style={TD}>{it.error ?? sgn(it.real_delta)}</td>
+                    <td style={{ ...TD, color: it.diff != null && Math.abs(it.diff) > 3.7 ? "#b91c1c" : undefined }}>{sgn(it.diff)}</td>
+                    <td style={TD}>
+                      {okText(it.est_fail)} → {it.real_fail == null ? "-" : okText(it.real_fail)}
+                      {it.newly && it.newly.length ? <div style={MUTED}>늦어짐: {it.newly.join(", ")}</div> : null}
+                    </td>
+                    <td style={TD}>{it.real_after == null ? "-" : `${f1(it.real_after)}분`}</td>
+                  </tr>
+                )))}
+              </tbody>
+            </table>
+            <div style={MUTED}>차이 = NAVER − 추정 (±3.7분 안이면 추정과 일치) · NAVER 소요 시간은 호출 시점 교통 기준 · 기존 구간 실측도 같은 NAVER 값</div>
+          </div>
+        )}
+      </div>
       {(r.adjust.items.length > 0 || r.adjust.note) && (
         <div style={{ display: "grid", gap: 4 }}>
           <div style={{ fontWeight: 600, fontSize: 13 }}>조정안{r.adjust.items.length ? ` ${r.adjust.items.length}개` : ""}</div>
@@ -187,6 +227,7 @@ export default function SimulationPage() {
   const [sel, setSel] = useState<string | null>(null);
   const [focusMid, setFocusMid] = useState<number | null>(null);
   const [preview, setPreview] = useState<{ cid: string; i: number } | null>(null);
+  const [ver, setVer] = useState<Record<string, VerifyState>>({});   // [P9-3]
 
   const loadBase = async () => {
     setBaseLoading(true);
@@ -194,6 +235,7 @@ export default function SimulationPage() {
     try {
       setBase(await api.getBase(kind, from, to, wds, meal));
       setRes(null);
+      setVer({});
       setPreview(null);
       setFocusMid(null);
     } catch (e) {
@@ -267,11 +309,34 @@ export default function SimulationPage() {
       });
       setRes(r);
       setResSig(sig);
+      setVer({});
       setSel(r.results[0]?.id ?? null);
     } catch (e) {
       setEvalErr(errText(e));
     } finally {
       setEvalLoading(false);
+    }
+  };
+
+  const verifyOne = async (id: string) => {   // [P9-3]
+    if (!res || stale) return;
+    const c = cands.find((x) => x.id === id);
+    if (!c) return;
+    setVer((v) => ({ ...v, [id]: { loading: true, err: null, data: v[id]?.data ?? null } }));
+    const m = res.meta;
+    const rv = Number(c.rev.replace(/[,\s원]/g, ""));
+    const dw = c.dwell.trim() === "" ? null : Number(c.dwell);
+    try {
+      const d = await api.verify({
+        kind: m.kind, from: m.from, to: m.to, weekdays: m.weekdays, meal: m.meal,
+        cand: {
+          id: c.id, name: c.name || c.addr, lat: c.lat, lng: c.lng, target: c.target || null,
+          dwell: dw != null && Number.isFinite(dw) ? dw : null, daily_revenue: Number.isFinite(rv) ? rv : 0,
+        },
+      });
+      setVer((v) => ({ ...v, [id]: { loading: false, err: null, data: d } }));
+    } catch (e) {
+      setVer((v) => ({ ...v, [id]: { loading: false, err: errText(e), data: v[id]?.data ?? null } }));
     }
   };
 
@@ -459,7 +524,8 @@ export default function SimulationPage() {
                   nameOf={nameOf} color={color}
                   onSelect={() => { setSel(r.id); setFocusMid(null); setPreview(null); }}
                   onPreview={(k) => { setSel(r.id); setFocusMid(null); setPreview(k == null ? null : { cid: r.id, i: k }); }}
-                  onFocus={(m) => { setSel(r.id); setPreview(null); setFocusMid(m); }} />
+                  onFocus={(m) => { setSel(r.id); setPreview(null); setFocusMid(m); }}
+                  ver={ver[r.id]} verifyOff={stale} onVerify={() => void verifyOne(r.id)} />
               ))}
             </div>
           </Panel>
