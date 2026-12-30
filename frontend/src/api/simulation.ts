@@ -41,7 +41,7 @@ export interface AdjustItem {
   recv: AdjRecv[]; safe_min: number | null; net_min: number | null; add_cost: number | null; base: AdjShare;
 }
 export interface AdjBlocker { key: StopKey; name: string | null; days: number; target: string | null; recv: number | null; recv_name: string | null; lat: number; lng: number }
-export interface AdjustView { items: AdjustItem[]; note: string | null; blockers: AdjBlocker[] }
+export interface AdjustView { items: AdjustItem[]; note: string | null; blockers: AdjBlocker[]; alt_near?: number | null }
 export interface EvalResult {
   id: string; name: string; lat: number; lng: number; target: string | null; weekdays: number[];
   criteria: Criterion[]; overall: number | null; fallback: number | null; reason: string | null; status: SimStatus;
@@ -72,6 +72,7 @@ export interface VerifyItem {
   day: string; k: number; prev_name: string | null; next_name: string | null; est_delta: number | null;
   real_delta: number | null; diff: number | null; est_fail: boolean; real_fail: boolean | null;
   newly: string[] | null; real_after: number | null; cached: boolean; error: string | null;
+  tf?: number | null; tf_src?: string | null; base_now?: number | null;   // [P9-3c]
 }
 export interface VerifyRoute { mid: number; name: string; delta_med: number | null; ok_share: number | null; verdict: string; items: VerifyItem[] }
 export interface VerifyView { meta: { kind: SimKind; from: string; to: string; days: number }; routes: VerifyRoute[]; calls: { new: number; today: number; cap: number } }

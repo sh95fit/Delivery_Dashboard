@@ -1,26 +1,33 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import PageLayout from "@/layouts/PageLayout";
 import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
 import Chip, { type ChipTone } from "@/components/ui/Chip";
 import ErrorBox from "@/components/ui/ErrorBox";
-import Spinner from "@/components/ui/Spinner";
+import PeriodPicker, { addDays, daysOf, type Period } from "@/components/ui/PeriodPicker";
 import * as api from "@/api/simulation";
-import type { AdjustItem, BaseView, EvalResult, EvalView, GeoItem, SimKind, SimMeal, SimRow, SimStatus, VerifyView } from "@/api/simulation";
+import type {
+  AdjustItem, AdjustView, BaseView, EvalResult, EvalView, GeoItem, SimKind, SimMeal, SimPoint, SimRow, SimStatus, VerifyView,
+} from "@/api/simulation";
 import { errText } from "@/lib/form";
 import { num, todayKst, won } from "@/lib/format";
-import SimMap, { type MapCand, type MapLink } from "./SimMap";
+import SimMap, { ptKey, type MapCand, type MapLink } from "./SimMap";
 
-/* [P9-2] 신규 배송지 시뮬레이션 — /simulation/base · /geocode · /evaluate (저장 없음). 판정 규칙 = SIMULATION_RULES.md
- * 흐름: 기준 배송지 적용 → 신규 배송지(주소 검색·지도 클릭, 최대 10곳) → 판정 실행 → 상태·기준별 순위·노선 비교·조정안 미리보기·함께 배치 */
+/* [P9-2b] 신규 배송지 시뮬레이션 — PageLayout·.seg·PeriodPicker·.map-layout 공통 기준 (인라인 style = 데이터 색만). 규칙 = SIMULATION_RULES.md
+ * 흐름: 상단 기준(자동 적용) → 왼쪽 목록에서 주소 검색·지도 클릭으로 신규 추가 → 판정 실행 → 신규 선택 → 요약·노선 비교·조정안·NAVER 확인 */
 
 type Cand = { id: string; name: string; addr: string; lat: number; lng: number; target: string; dwell: string; rev: string };
+type Tab = "sum" | "rows" | "adj" | "ver";
+type VerifyState = { loading: boolean; err: string | null; data: VerifyView | null };
+type NearPt = SimPoint & { d: number };
+type NearRoute = { mid: number; n1: number; v1: number; n2: number; d: number; name: string | null };
 
 const MAX = 10;
 const PAL = ["#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#65a30d",
   "#ea580c", "#4f46e5", "#0d9488", "#b45309", "#9333ea", "#059669", "#e11d48", "#0284c7"];
 const WD7 = ["월", "화", "수", "목", "금", "토", "일"];
-const QUICK: Array<[string, number]> = [["1주", 7], ["4주", 28], ["3개월", 91]];
-const KIND_LABEL: Record<SimKind, string> = { all: "전체 (최근 28일)", period: "기간", weekday: "요일" };
+const KIND_LABEL: Record<SimKind, string> = { all: "최근 28일", period: "기간", weekday: "요일" };
+const MEAL_LABEL: Record<SimMeal, string> = { lunch: "중식", dinner: "석식" };
 const STATUS: Record<SimStatus, { label: string; tone: ChipTone; tip: string }> = {
   ok: { label: "추천", tone: "ok", tip: "지킨 날 80% 이상 · 추천 노선 안전 50% 이상" },
   tight: { label: "추천 · 빠듯", tone: "caution", tip: "추천 노선 안전 비율 50% 미만 — 조정안 확인" },
@@ -28,21 +35,17 @@ const STATUS: Record<SimStatus, { label: string; tone: ChipTone; tip: string }> 
   far: { label: "가까운 노선 없음", tone: "danger", tip: "원거리·대신·운행 적은 노선만 — 노선 신설·전체 최적화 검토" },
   none: { label: "평가 불가", tone: "neutral", tip: "평가할 운행일 없음 — 기간·요일 확인" },
 };
-const TBL: CSSProperties = { width: "100%", borderCollapse: "collapse", fontSize: 13 };
-const TH: CSSProperties = { textAlign: "left", padding: "4px 6px", borderBottom: "1px solid #e5e7eb", color: "#6b7280", fontWeight: 500, whiteSpace: "nowrap" };
-const TD: CSSProperties = { padding: "4px 6px", borderBottom: "1px solid #f3f4f6", verticalAlign: "top" };
-const ROW: CSSProperties = { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" };
-const MUTED: CSSProperties = { color: "#6b7280", fontSize: 12 };
-const WARN: CSSProperties = { color: "#b45309", fontSize: 12 };
-const INPUT: CSSProperties = { padding: "4px 6px", border: "1px solid #d1d5db", borderRadius: 6, fontSize: 13 };
+const TABS: Array<[Tab, string]> = [["sum", "요약"], ["rows", "노선 비교"], ["adj", "조정안"], ["ver", "NAVER 확인"]];
+const BASIS: Record<string, string> = { own: "주 담당", "2d": "2일+", all: "전체" };
 
 const pct = (v?: number | null) => (v == null ? "-" : `${Math.round(v * 100)}%`);
 const f1 = (v?: number | null) => (v == null ? "-" : v.toFixed(1));
 const sgn = (v?: number | null) => (v == null ? "-" : `${v > 0 ? "+" : ""}${v.toFixed(1)}분`);
-const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
-const Dot = ({ c }: { c: string }) => (
-  <span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 5, background: c, verticalAlign: "middle" }} />
-);
+const dist = (aLat: number, aLng: number, bLat: number, bLng: number) =>
+  Math.hypot((aLat - bLat) * 111320, (aLng - bLng) * 111320 * Math.cos((aLat * Math.PI) / 180));
+const Dot = ({ c }: { c: string }) => <span className="dot" style={{ background: c }} />;
+const okText = (fail: boolean) => (fail ? "실패" : "지킴");
+
 function flags(x: SimRow): string {
   const f: string[] = [];
   if (x.few) f.push("운행 적음");
@@ -52,48 +55,79 @@ function flags(x: SimRow): string {
   return f.join(" · ");
 }
 
-type VerifyState = { loading: boolean; err: string | null; data: VerifyView | null };   // [P9-3]
-const okText = (fail: boolean) => (fail ? "실패" : "지킴");
+function candBody(c: Cand) {
+  const rv = Number(c.rev.replace(/[,\s원]/g, ""));
+  const dw = c.dwell.trim() === "" ? null : Number(c.dwell);
+  return {
+    id: c.id, name: c.name || c.addr, lat: c.lat, lng: c.lng, target: c.target || null,
+    dwell: dw != null && Number.isFinite(dw) ? dw : null, daily_revenue: Number.isFinite(rv) ? rv : 0,
+  };
+}
 
-type CardProps = {
-  ver?: VerifyState; verifyOff: boolean; onVerify: () => void;
-  r: EvalResult; no: number; selected: boolean; preview: number | null; focusMid: number | null;
-  nameOf: (m: number | null | undefined) => string; color: (m: number) => string;
-  onSelect: () => void; onPreview: (i: number | null) => void; onFocus: (m: number | null) => void;
-};
+type Common = { nameOf: (m: number | null | undefined) => string; color: (m: number) => string; focusMid: number | null; onFocus: (m: number | null) => void };
 
-function ResultCard({ r, no, selected, preview, focusMid, nameOf, color, onSelect, onPreview, onFocus, ver, verifyOff, onVerify }: CardProps) {
+function Summary({ r, near, nearRoutes, nameOf, color, focusMid, onFocus }: Common & { r: EvalResult; near: NearPt[]; nearRoutes: NearRoute[] }) {
   const st = STATUS[r.status] ?? STATUS.none;
   const pick = r.overall ?? r.fallback;
   return (
-    <div style={{ border: `1px solid ${selected ? "#111827" : "#e5e7eb"}`, borderRadius: 8, padding: 12, display: "grid", gap: 8 }}>
-      <div style={{ ...ROW, cursor: "pointer" }} onClick={onSelect} title="지도에서 보기">
-        <b>#{no} {r.name}</b>
-        <span style={MUTED}>희망 {r.target ?? "미입력"}</span>
+    <div className="stack">
+      <div className="form-row">
         <Chip tone={st.tone} title={st.tip}>{st.label}</Chip>
-        {pick != null && (
-          <span><Dot c={color(pick)} /> {r.overall != null ? "추천" : "조건부 후보"} <b>{nameOf(pick)}</b></span>
-        )}
+        {pick != null && <span><Dot c={color(pick)} />{r.overall != null ? "추천 " : "조건부 후보 "}<b>{nameOf(pick)}</b></span>}
+        <span className="muted small">희망 {r.target ?? "미입력"}</span>
       </div>
-      {r.reason && <div style={MUTED}>{r.reason}</div>}
+      {r.reason && <p className="muted small sim-p">{r.reason}</p>}
+      {r.adjust.alt_near != null && <p className="sim-warn">{r.adjust.note} — 조정안 탭 확인</p>}
       {r.target == null && (
-        <div style={WARN}>
+        <p className="sim-warn">
           희망 시각 미입력 — 신규 시간 조건 없이 판정했습니다(낙관적).
           {r.sens_warn ? ` ${r.sens_warn.join(" · ")} 마감이면 추천 노선 지킨 날 80% 미만입니다.` : ""}
+        </p>
+      )}
+      <div className="sim-crit">
+        {r.criteria.map((c) => (
+          <Chip key={c.key} tone="neutral">{c.label}: {nameOf(c.first)}{c.second != null ? ` · ${nameOf(c.second)}` : ""}</Chip>
+        ))}
+      </div>
+      <div className="sub-title">주변 배송지 <span className="muted small">반경 2km · 기준 기간 지도 점(대신 방문 포함) · 행을 누르면 지도 강조</span></div>
+      {nearRoutes.length === 0 ? <p className="muted small sim-p">반경 2km 안 기존 배송지 없음</p> : (
+        <div className="tbl-wrap">
+          <table className="tbl">
+            <thead><tr><th>노선</th><th className="num">1km 안 배송지</th><th className="num">1km 안 방문</th><th className="num">2km 안 배송지</th><th className="num">가장 가까운</th><th>가장 가까운 배송지</th></tr></thead>
+            <tbody>
+              {nearRoutes.map((x) => (
+                <tr key={x.mid} className={`click${focusMid === x.mid ? " sel" : ""}`} onClick={() => onFocus(focusMid === x.mid ? null : x.mid)}>
+                  <td><Dot c={color(x.mid)} />{nameOf(x.mid)}</td>
+                  <td className="num">{x.n1}</td><td className="num">{num(x.v1)}</td><td className="num">{x.n2}</td>
+                  <td className="num">{num(Math.round(x.d))}m</td><td className="muted small">{x.name ?? "-"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {near.length > 0 && (
+        <div className="tbl-wrap">
+          <table className="tbl">
+            <thead><tr><th>가까운 배송지 10곳</th><th>노선</th><th className="num">거리</th><th className="num">방문</th></tr></thead>
+            <tbody>
+              {near.slice(0, 10).map((p) => (
+                <tr key={ptKey(p)}><td>{p.name ?? "-"}</td><td><Dot c={color(p.mid)} />{nameOf(p.mid)}</td><td className="num">{num(Math.round(p.d))}m</td><td className="num">{p.n}</td></tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
       {r.sens && r.sens.length > 0 && (
-        <div style={{ overflowX: "auto" }}>
-          <table style={TBL}>
-            <thead><tr><th style={TH}>희망 시각별 지킨 날</th>{r.sens[0].by.map((b) => <th key={b.target} style={TH}>{b.target}</th>)}</tr></thead>
+        <div className="tbl-wrap">
+          <table className="tbl">
+            <thead><tr><th>희망 시각별 지킨 날</th>{r.sens[0].by.map((b) => <th key={b.target} className="num">{b.target}</th>)}</tr></thead>
             <tbody>
               {r.sens.map((x) => (
                 <tr key={x.mid}>
-                  <td style={TD}><Dot c={color(x.mid)} /> {x.name}</td>
+                  <td><Dot c={color(x.mid)} />{x.name}</td>
                   {x.by.map((b) => (
-                    <td key={b.target} style={{ ...TD, color: (b.ok_share ?? 0) < 0.8 ? "#b91c1c" : undefined }}>
-                      {pct(b.ok_share)} <span style={MUTED}>안전 {pct(b.safe_share)}</span>
-                    </td>
+                    <td key={b.target} className="num"><span className={(b.ok_share ?? 0) < 0.8 ? "neg" : undefined}>{pct(b.ok_share)}</span> <span className="muted small">안전 {pct(b.safe_share)}</span></td>
                   ))}
                 </tr>
               ))}
@@ -101,102 +135,120 @@ function ResultCard({ r, no, selected, preview, focusMid, nameOf, color, onSelec
           </table>
         </div>
       )}
-      <div style={{ ...ROW, fontSize: 12 }}>
-        {r.criteria.map((c) => (
-          <span key={c.key} style={{ border: "1px solid #e5e7eb", borderRadius: 6, padding: "2px 6px" }}>
-            {c.label}: <b>{nameOf(c.first)}</b>{c.second != null ? ` · ${nameOf(c.second)}` : ""}
-          </span>
-        ))}
-      </div>
-      <div style={{ overflowX: "auto" }}>
-        <table style={TBL}>
-          <thead>
-            <tr>{["노선", "점수", "지킨 날", "안전", "추가 시간 (p25~p75)", "추가 거리", "추가 비용", "추가 유류", "남는 여유", "가까운 배송지", "막는 곳"].map((h) => <th key={h} style={TH}>{h}</th>)}</tr>
-          </thead>
-          <tbody>
-            {r.rows.slice(0, 6).map((x) => (
-              <tr key={x.mid} onClick={() => onFocus(focusMid === x.mid ? null : x.mid)}
-                style={{ cursor: "pointer", background: focusMid === x.mid ? "#eff6ff" : undefined, opacity: x.eligible ? 1 : 0.75 }}>
-                <td style={TD}><Dot c={color(x.mid)} /> {x.name}{flags(x) ? <div style={MUTED}>{flags(x)}</div> : null}</td>
-                <td style={TD}>{x.score ?? "-"}</td>
-                <td style={TD}>{pct(x.ok_share)}</td>
-                <td style={TD}>{pct(x.safe_share)}</td>
-                <td style={TD}>
-                  {sgn(x.delta_med)}{" "}
-                  <span style={MUTED}>{x.delta_p25 != null && x.delta_p75 != null ? `${f1(x.delta_p25)}~${f1(x.delta_p75)}` : ""}</span>
-                </td>
-                <td style={TD}>{x.dkm_med == null ? "-" : `+${x.dkm_med.toFixed(2)}km`}</td>
-                <td style={TD}>{x.add_cost == null ? "미확정" : won(x.add_cost)}</td>
-                <td style={TD}>{x.add_fuel == null ? "-" : won(x.add_fuel)}</td>
-                <td style={TD}>{x.after_med == null ? "-" : `${f1(x.after_med)}분`}</td>
-                <td style={TD}>{x.near_m == null ? "-" : `${num(x.near_m)}m`}{x.near_name ? <div style={MUTED}>{x.near_name}</div> : null}</td>
-                <td style={{ ...TD, ...MUTED }}>{x.blockers && x.blockers.length ? x.blockers.map(([n, d]) => `${n} ${d}일`).join(", ") : ""}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {r.rows.length > 6 && <div style={MUTED}>외 {r.rows.length - 6}개 노선 · 행을 누르면 지도에서 그 노선만 진하게</div>}
-      </div>
-      <div style={{ display: "grid", gap: 4 }}>
-        <div style={ROW}>
-          <Button size="sm" variant="ghost" disabled={Boolean(ver?.loading) || verifyOff} onClick={onVerify}
-            title="추천·기준별 1순위 최대 3노선 × 대표 날 2일(추가 시간 중앙 · 가장 빠듯한 날)의 앞 배송지→신규→뒤 배송지를 NAVER 실제 경로로 (최대 6회 호출 · 같은 구간 6시간 재사용)">
-            {ver?.loading ? "길찾기 확인 중…" : ver?.data ? "NAVER 길찾기 다시 확인" : "NAVER 길찾기로 확인"}
-          </Button>
-          {verifyOff && <span style={MUTED}>입력이 바뀌었습니다 — 다시 판정 후 확인</span>}
-          {ver?.data && <span style={MUTED}>이번 호출 {ver.data.calls.new}회 · 오늘 {ver.data.calls.today}/{ver.data.calls.cap}회</span>}
-        </div>
-        {ver?.err && <ErrorBox message={ver.err} />}
-        {ver?.data && (
-          <div style={{ overflowX: "auto" }}>
-            <table style={TBL}>
-              <thead><tr>{["노선", "날짜", "넣는 위치", "추정 +분", "NAVER +분", "차이", "시간 조건 (추정→NAVER)", "NAVER 기준 남는 여유"].map((h) => <th key={h} style={TH}>{h}</th>)}</tr></thead>
-              <tbody>
-                {ver.data.routes.flatMap((rt) => rt.items.map((it, j) => (
-                  <tr key={`${rt.mid}-${it.day}`}>
-                    <td style={TD}>{j === 0 ? <><Dot c={color(rt.mid)} /> {rt.name}<div style={MUTED}>{rt.verdict}</div></> : ""}</td>
-                    <td style={TD}>{it.day}{it.cached ? <span style={MUTED}> 재사용</span> : null}</td>
-                    <td style={{ ...TD, ...MUTED }}>{it.prev_name ?? "-"} → 신규 → {it.next_name ?? "(마지막)"}</td>
-                    <td style={TD}>{sgn(it.est_delta)}</td>
-                    <td style={TD}>{it.error ?? sgn(it.real_delta)}</td>
-                    <td style={{ ...TD, color: it.diff != null && Math.abs(it.diff) > 3.7 ? "#b91c1c" : undefined }}>{sgn(it.diff)}</td>
-                    <td style={TD}>
-                      {okText(it.est_fail)} → {it.real_fail == null ? "-" : okText(it.real_fail)}
-                      {it.newly && it.newly.length ? <div style={MUTED}>늦어짐: {it.newly.join(", ")}</div> : null}
-                    </td>
-                    <td style={TD}>{it.real_after == null ? "-" : `${f1(it.real_after)}분`}</td>
-                  </tr>
-                )))}
-              </tbody>
-            </table>
-            <div style={MUTED}>차이 = NAVER − 추정 (±3.7분 안이면 추정과 일치) · NAVER 소요 시간은 호출 시점 교통 기준 · 기존 구간 실측도 같은 NAVER 값</div>
-          </div>
-        )}
-      </div>
-      {(r.adjust.items.length > 0 || r.adjust.note) && (
-        <div style={{ display: "grid", gap: 4 }}>
-          <div style={{ fontWeight: 600, fontSize: 13 }}>조정안{r.adjust.items.length ? ` ${r.adjust.items.length}개` : ""}</div>
-          {r.adjust.note && <div style={MUTED}>{r.adjust.note}</div>}
-          {r.adjust.items.map((it, i) => (
-            <div key={i} style={{ ...ROW, padding: "6px 4px", borderBottom: "1px dashed #e5e7eb", background: preview === i ? "#eff6ff" : undefined }}>
-              <Chip tone={it.kind === "move" ? "ok" : "neutral"}>{it.kind === "move" ? "옮기기" : "순서 바꾸기"}</Chip>
-              <span>
-                {it.stops.map((s) => `${s.name ?? s.key} (마감 ${s.target ?? "-"} · 막은 날 ${s.days})`).join(", ")}
-                {it.kind === "move" ? ` → ${it.recv.map((x) => x.route).join(", ")}` : " → 같은 노선 다른 순서"}
-              </span>
-              <span style={MUTED}>
-                신규 → {it.route}: 지킨 날 {pct(it.base.ok_share)}→{pct(it.new.ok_share)} · 안전 {pct(it.base.safe_share)}→{pct(it.new.safe_share)} · 노선 {sgn(it.new.delta_med)}
-              </span>
-              {it.recv.map((x) => (
-                <span key={String(x.key)} style={MUTED}>{x.route}: 지킨 날 {pct(x.ok_share)} · 안전 {pct(x.safe_share)} · {sgn(x.delta_med)}</span>
-              ))}
-              <span style={MUTED}>순 {sgn(it.net_min)} · {it.add_cost == null ? "비용 미확정" : won(it.add_cost)}</span>
-              {(it.new.safe_share ?? 0) < (it.base.safe_share ?? 0) && <Chip tone="caution" title="지킨 날은 늘지만 남는 여유 6분 이상인 날이 줄어듦">안전 낮아짐</Chip>}
-              <Button size="sm" variant={preview === i ? "primary" : "ghost"} onClick={() => onPreview(preview === i ? null : i)}>
-                {preview === i ? "미리보기 끄기" : "미리보기"}
-              </Button>
-            </div>
+    </div>
+  );
+}
+
+function RowsTable({ rows, color, focusMid, onFocus }: Omit<Common, "nameOf"> & { rows: SimRow[] }) {
+  const sorted = [...rows].sort((a, b) => Number(b.eligible) - Number(a.eligible) || (a.score ?? 999) - (b.score ?? 999));
+  return (
+    <div className="tbl-wrap">
+      <table className="tbl">
+        <thead>
+          <tr><th>노선</th><th className="num">점수</th><th className="num">지킨 날</th><th className="num">안전</th><th className="num">추가 시간</th><th className="num">추가 거리</th><th className="num">추가 비용</th><th className="num">남는 여유</th><th>가까운 배송지</th><th>막는 곳</th></tr>
+        </thead>
+        <tbody>
+          {sorted.map((x) => (
+            <tr key={x.mid} className={`click${focusMid === x.mid ? " sel" : ""}${x.eligible ? "" : " off"}`} onClick={() => onFocus(focusMid === x.mid ? null : x.mid)}>
+              <td><Dot c={color(x.mid)} />{x.name}{flags(x) ? <div className="muted small">{flags(x)}</div> : null}</td>
+              <td className="num">{x.score ?? "-"}</td>
+              <td className="num"><span className={(x.ok_share ?? 0) < 0.8 ? "neg" : undefined}>{pct(x.ok_share)}</span></td>
+              <td className="num">{pct(x.safe_share)}</td>
+              <td className="num">{sgn(x.delta_med)}{x.delta_p25 != null && x.delta_p75 != null ? <div className="muted small">{f1(x.delta_p25)}~{f1(x.delta_p75)}</div> : null}</td>
+              <td className="num">{x.dkm_med == null ? "-" : `+${x.dkm_med.toFixed(2)}km`}</td>
+              <td className="num">{x.add_cost == null ? "미확정" : won(x.add_cost)}</td>
+              <td className="num">{x.after_med == null ? "-" : `${f1(x.after_med)}분`}</td>
+              <td>{x.near_m == null ? "-" : `${num(x.near_m)}m`}<div className="muted small">{x.near_name ?? ""}{x.near_basis ? ` (${BASIS[x.near_basis] ?? x.near_basis})` : ""}</div></td>
+              <td className="muted small">{x.blockers && x.blockers.length ? x.blockers.map(([n, d]) => `${n} ${d}일`).join(", ") : ""}</td>
+            </tr>
           ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function AdjustBox({ adj, preview, onPreview, nameOf }: { adj: AdjustView; preview: number | null; onPreview: (i: number | null) => void; nameOf: Common["nameOf"] }) {
+  if (!adj.items.length && !adj.note) {
+    return <p className="muted small sim-p">조정안 없음 — 빠듯·조건부이거나 가까운 노선이 기준에 조금 못 미칠 때만 계산합니다.</p>;
+  }
+  return (
+    <div className="stack">
+      {adj.note && <p className="muted small sim-p">{adj.note}</p>}
+      {adj.blockers.length > 0 && (
+        <div className="sim-crit">
+          {adj.blockers.map((b) => (
+            <Chip key={String(b.key)} tone="caution">막는 곳 {b.name ?? b.key} · 마감 {b.target ?? "-"} · {b.days}일 → 받을 노선 {nameOf(b.recv)}</Chip>
+          ))}
+        </div>
+      )}
+      {adj.items.length > 0 && (
+        <div className="tbl-wrap">
+          <table className="tbl">
+            <thead><tr><th>방법</th><th>배송지</th><th>신규 → 노선</th><th>받는 노선</th><th className="num">순 추가</th><th className="num">비용</th><th /></tr></thead>
+            <tbody>
+              {adj.items.map((it: AdjustItem, i) => (
+                <tr key={i} className={preview === i ? "sel" : undefined}>
+                  <td><Chip tone={it.kind === "move" ? "ok" : "neutral"}>{it.kind === "move" ? "옮기기" : "순서 바꾸기"}</Chip></td>
+                  <td>{it.stops.map((s) => `${s.name ?? s.key} (마감 ${s.target ?? "-"})`).join(", ")}</td>
+                  <td>
+                    {it.route}
+                    <div className="muted small">
+                      지킨 날 {pct(it.base.ok_share)}→{pct(it.new.ok_share)} · 안전 {pct(it.base.safe_share)}→{pct(it.new.safe_share)}
+                      {(it.new.safe_share ?? 0) < (it.base.safe_share ?? 0) ? " (안전 낮아짐)" : ""}
+                    </div>
+                  </td>
+                  <td>
+                    {it.recv.length ? it.recv.map((x) => (
+                      <div key={String(x.key)}>{x.route} <span className="muted small">지킨 날 {pct(x.ok_share)} · 안전 {pct(x.safe_share)} · {sgn(x.delta_med)}</span></div>
+                    )) : <span className="muted">같은 노선</span>}
+                  </td>
+                  <td className="num">{sgn(it.net_min)}</td>
+                  <td className="num">{it.add_cost == null ? "미확정" : won(it.add_cost)}</td>
+                  <td><Button size="sm" variant={preview === i ? "primary" : "default"} onClick={() => onPreview(preview === i ? null : i)}>{preview === i ? "끄기" : "미리보기"}</Button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function VerifyBox({ v, off, onRun, color }: { v?: VerifyState; off: boolean; onRun: () => void; color: Common["color"] }) {
+  return (
+    <div className="stack">
+      <div className="form-row">
+        <Button variant="primary" disabled={Boolean(v?.loading) || off} onClick={onRun}>
+          {v?.loading ? "길찾기 확인 중…" : v?.data ? "NAVER 길찾기 다시 확인" : "NAVER 길찾기로 확인"}
+        </Button>
+        <span className="muted small">추천·기준별 1순위 최대 3노선 × 대표 날 2일 · 같은 시각 앞→뒤로 시각 보정 · 같은 구간 6시간 재사용</span>
+        {off && <span className="sim-warn">입력이 바뀌었습니다 — 다시 판정 후 확인</span>}
+        {v?.data && <span className="muted small">이번 호출 {v.data.calls.new}회 · 오늘 {v.data.calls.today}/{v.data.calls.cap}회</span>}
+      </div>
+      {v?.err && <ErrorBox message={v.err} />}
+      {v?.data && (
+        <div className="tbl-wrap">
+          <table className="tbl">
+            <thead><tr><th>노선</th><th>날짜</th><th>넣는 위치</th><th className="num">추정</th><th className="num">NAVER</th><th className="num">차이</th><th className="num">시각 보정</th><th>시간 조건 (추정→NAVER)</th><th className="num">NAVER 기준 여유</th></tr></thead>
+            <tbody>
+              {v.data.routes.flatMap((rt) => rt.items.map((it, j) => (
+                <tr key={`${rt.mid}-${it.day}`}>
+                  <td>{j === 0 ? <><Dot c={color(rt.mid)} />{rt.name}<div className="muted small">{rt.verdict}</div></> : ""}</td>
+                  <td>{it.day}{it.cached ? <span className="muted small"> 재사용</span> : null}</td>
+                  <td className="muted small">{it.prev_name ?? "-"} → 신규 → {it.next_name ?? "(마지막)"}</td>
+                  <td className="num">{sgn(it.est_delta)}</td>
+                  <td className="num">{it.error ?? sgn(it.real_delta)}</td>
+                  <td className="num"><span className={it.diff != null && Math.abs(it.diff) > 3.7 ? "neg" : undefined}>{sgn(it.diff)}</span></td>
+                  <td className="num">{it.tf == null ? "-" : `×${it.tf}`}<div className="muted small">{it.tf_src === "median" ? "중앙 배수" : it.tf_src === "none" ? "보정 없음" : ""}</div></td>
+                  <td>{okText(it.est_fail)} → {it.real_fail == null ? "-" : okText(it.real_fail)}{it.newly && it.newly.length ? <div className="muted small">늦어짐: {it.newly.join(", ")}</div> : null}</td>
+                  <td className="num">{it.real_after == null ? "-" : `${f1(it.real_after)}분`}</td>
+                </tr>
+              )))}
+            </tbody>
+          </table>
+          <p className="muted small sim-p">차이 = NAVER − 추정 (±3.7분 안이면 일치) · 시각 보정 = 저장 실측 앞→뒤 ÷ 지금 NAVER 앞→뒤 (0.5~1.5)</p>
         </div>
       )}
     </div>
@@ -204,11 +256,9 @@ function ResultCard({ r, no, selected, preview, focusMid, nameOf, color, onSelec
 }
 
 export default function SimulationPage() {
-  const today = todayKst();
-  const yday = addDays(today, -1);
+  const yday = addDays(todayKst(), -1);
   const [kind, setKind] = useState<SimKind>("all");
-  const [from, setFrom] = useState(addDays(today, -28));
-  const [to, setTo] = useState(yday);
+  const [per, setPer] = useState<Period>({ gran: "range", from: addDays(yday, -27), to: yday });
   const [wds, setWds] = useState<number[]>([0]);
   const [meal, setMeal] = useState<SimMeal>("lunch");
   const [base, setBase] = useState<BaseView | null>(null);
@@ -227,24 +277,29 @@ export default function SimulationPage() {
   const [sel, setSel] = useState<string | null>(null);
   const [focusMid, setFocusMid] = useState<number | null>(null);
   const [preview, setPreview] = useState<{ cid: string; i: number } | null>(null);
-  const [ver, setVer] = useState<Record<string, VerifyState>>({});   // [P9-3]
+  const [ver, setVer] = useState<Record<string, VerifyState>>({});
+  const [tab, setTab] = useState<Tab>("sum");
+  const reqId = useRef(0);
 
-  const loadBase = async () => {
+  const perErr = kind === "all" ? ""
+    : per.from > per.to ? `기간 끝은 어제(${yday})까지입니다`
+    : daysOf(per) > 92 ? "92일 이내로 고르세요"
+    : kind === "weekday" && !wds.length ? "요일을 1개 이상 고르세요" : "";
+  const baseKey = JSON.stringify([kind, meal, kind === "all" ? null : [per.from, per.to], kind === "weekday" ? wds : null]);
+  useEffect(() => {
+    if (perErr) return;
+    const id = ++reqId.current;
     setBaseLoading(true);
     setBaseErr(null);
-    try {
-      setBase(await api.getBase(kind, from, to, wds, meal));
-      setRes(null);
-      setVer({});
-      setPreview(null);
-      setFocusMid(null);
-    } catch (e) {
-      setBaseErr(errText(e));
-    } finally {
-      setBaseLoading(false);
-    }
-  };
-  useEffect(() => { void loadBase(); }, []);
+    api.getBase(kind, per.from, per.to, wds, meal)
+      .then((b) => {
+        if (id !== reqId.current) return;
+        setBase(b); setRes(null); setVer({}); setPreview(null); setFocusMid(null);
+      })
+      .catch((e: unknown) => { if (id === reqId.current) setBaseErr(errText(e)); })
+      .finally(() => { if (id === reqId.current) setBaseLoading(false); });
+  }, [baseKey, perErr]);
+  const onPeriod = (p: Period) => setPer({ ...p, to: p.to > yday ? yday : p.to });
 
   const colorMap = useMemo(() => {
     const m = new Map<number, string>();
@@ -263,6 +318,7 @@ export default function SimulationPage() {
   const sig = JSON.stringify([base?.meta.kind, base?.meta.from, base?.meta.to, base?.meta.weekdays, base?.meta.meal,
     cands.map((c) => [c.id, c.lat, c.lng, c.target, c.dwell, c.rev])]);
   const stale = res != null && sig !== resSig;
+  const resById = useMemo(() => new Map((res?.results ?? []).map((r) => [r.id, r] as const)), [res]);
 
   const search = async () => {
     if (!q.trim()) return;
@@ -271,76 +327,57 @@ export default function SimulationPage() {
     try {
       const r = await api.geocode(q.trim());
       setGeo(r.items);
-      if (!r.items.length) setGeoErr("검색 결과 없음 — 도로명·지번 주소로 다시 검색하거나 '지도 클릭으로 추가'를 켜고 지도에서 지정하세요");
+      if (!r.items.length) setGeoErr("검색 결과 없음 — 도로명·지번으로 다시 검색하거나 '지도 클릭으로 추가'를 켜고 지도를 누르세요");
     } catch (e) {
       setGeoErr(errText(e));
     } finally {
       setGeoLoading(false);
     }
   };
-  const addCand = (lat: number, lng: number, name: string, addr: string) =>
-    setCands((cs) => (cs.length >= MAX ? cs : [...cs, {
-      id: `n${Date.now().toString(36)}${cs.length}`, name: name || `신규 ${cs.length + 1}`, addr, lat, lng, target: "", dwell: "", rev: "",
-    }]));
+  const addCand = (lat: number, lng: number, name: string, addr: string) => {
+    if (cands.length >= MAX) return;
+    const id = `n${Date.now().toString(36)}${cands.length}`;
+    setCands((cs) => [...cs, { id, name: name || `신규 ${cs.length + 1}`, addr, lat, lng, target: "", dwell: "", rev: "" }]);
+    setSel(id); setFocusMid(null); setPreview(null);
+  };
   const upd = (id: string, p: Partial<Cand>) => setCands((cs) => cs.map((c) => (c.id === id ? { ...c, ...p } : c)));
   const remove = (id: string) => {
     setCands((cs) => cs.filter((c) => c.id !== id));
     if (sel === id) setSel(null);
   };
+  const pick = (id: string) => { setSel(id); setFocusMid(null); setPreview(null); };
 
   const run = async () => {
     if (!base) return;
-    setEvalLoading(true);
-    setEvalErr(null);
-    setPreview(null);
-    setFocusMid(null);
+    setEvalLoading(true); setEvalErr(null); setPreview(null); setFocusMid(null);
     const m = base.meta;
     try {
-      const r = await api.evaluate({
-        kind: m.kind, from: m.from, to: m.to, weekdays: m.weekdays, meal: m.meal,
-        cands: cands.map((c) => {
-          const rv = Number(c.rev.replace(/[,\s원]/g, ""));
-          const dw = c.dwell.trim() === "" ? null : Number(c.dwell);
-          return {
-            id: c.id, name: c.name || c.addr, lat: c.lat, lng: c.lng, target: c.target || null,
-            dwell: dw != null && Number.isFinite(dw) ? dw : null, daily_revenue: Number.isFinite(rv) ? rv : 0,
-          };
-        }),
-      });
-      setRes(r);
-      setResSig(sig);
-      setVer({});
-      setSel(r.results[0]?.id ?? null);
+      const r = await api.evaluate({ kind: m.kind, from: m.from, to: m.to, weekdays: m.weekdays, meal: m.meal, cands: cands.map(candBody) });
+      setRes(r); setResSig(sig); setVer({}); setTab("sum");
+      if (!sel || !r.results.some((x) => x.id === sel)) setSel(r.results[0]?.id ?? null);
     } catch (e) {
       setEvalErr(errText(e));
     } finally {
       setEvalLoading(false);
     }
   };
-
-  const verifyOne = async (id: string) => {   // [P9-3]
+  const verifyOne = async (id: string) => {
     if (!res || stale) return;
     const c = cands.find((x) => x.id === id);
     if (!c) return;
     setVer((v) => ({ ...v, [id]: { loading: true, err: null, data: v[id]?.data ?? null } }));
     const m = res.meta;
-    const rv = Number(c.rev.replace(/[,\s원]/g, ""));
-    const dw = c.dwell.trim() === "" ? null : Number(c.dwell);
     try {
-      const d = await api.verify({
-        kind: m.kind, from: m.from, to: m.to, weekdays: m.weekdays, meal: m.meal,
-        cand: {
-          id: c.id, name: c.name || c.addr, lat: c.lat, lng: c.lng, target: c.target || null,
-          dwell: dw != null && Number.isFinite(dw) ? dw : null, daily_revenue: Number.isFinite(rv) ? rv : 0,
-        },
-      });
+      const d = await api.verify({ kind: m.kind, from: m.from, to: m.to, weekdays: m.weekdays, meal: m.meal, cand: candBody(c) });
       setVer((v) => ({ ...v, [id]: { loading: false, err: null, data: d } }));
     } catch (e) {
       setVer((v) => ({ ...v, [id]: { loading: false, err: errText(e), data: v[id]?.data ?? null } }));
     }
   };
 
-  const selRes = useMemo(() => res?.results.find((x) => x.id === sel) ?? null, [res, sel]);
+  const selCand = useMemo(() => cands.find((c) => c.id === sel) ?? null, [cands, sel]);
+  const selNo = selCand ? cands.indexOf(selCand) + 1 : 0;
+  const selRes = sel ? resById.get(sel) ?? null : null;
   const prevItem = useMemo<AdjustItem | null>(() => {
     if (!preview || !res) return null;
     return res.results.find((x) => x.id === preview.cid)?.adjust.items[preview.i] ?? null;
@@ -361,211 +398,257 @@ export default function SimulationPage() {
   const mapCands = useMemo<MapCand[]>(
     () => cands.map((c, i) => ({ id: c.id, no: i + 1, name: c.name, lat: c.lat, lng: c.lng, sel: c.id === sel })), [cands, sel]);
   const points = useMemo(() => base?.points ?? [], [base]);
+  const nearPts = useMemo<NearPt[]>(() => {
+    if (!selCand) return [];
+    return points.map((p) => ({ ...p, d: dist(selCand.lat, selCand.lng, p.lat, p.lng) }))
+      .filter((p) => p.d <= 2000).sort((a, b) => a.d - b.d);
+  }, [selCand, points]);
+  const nearKeys = useMemo(() => new Set(nearPts.filter((p) => p.d <= 1000).map(ptKey)), [nearPts]);
+  const nearRoutes = useMemo<NearRoute[]>(() => {
+    const m = new Map<number, NearRoute>();
+    for (const p of nearPts) {
+      const x = m.get(p.mid) ?? { mid: p.mid, n1: 0, v1: 0, n2: 0, d: Infinity, name: null };
+      x.n2 += 1;
+      if (p.d <= 1000) { x.n1 += 1; x.v1 += p.n; }
+      if (p.d < x.d) { x.d = p.d; x.name = p.name; }
+      m.set(p.mid, x);
+    }
+    return Array.from(m.values()).sort((a, b) => b.v1 - a.v1 || a.d - b.d);
+  }, [nearPts]);
+  const guide = useMemo<[number, number, number, number] | null>(() => {
+    if (!selCand || !focus || !focus.length || prevItem) return null;
+    let best: SimPoint | null = null;
+    let bd = Infinity;
+    for (const p of points) {
+      if (p.mid !== focus[0]) continue;
+      const d = dist(selCand.lat, selCand.lng, p.lat, p.lng);
+      if (d < bd) { bd = d; best = p; }
+    }
+    return best ? [selCand.lat, selCand.lng, best.lat, best.lng] : null;
+  }, [selCand, focus, prevItem, points]);
 
   const mapDesc = prevItem
     ? `조정안 미리보기 — 진한 점 = ${prevItem.route}${prevItem.recv.length ? ` · ${prevItem.recv.map((x) => x.route).join(", ")}` : ""} · 빨간 고리 = 옮기는 배송지(점선 = 받는 노선) · 주황 고리 = 순서 바꾸는 배송지`
-    : focus
-      ? `진한 점 = ${focus.map((m) => nameOf(m)).join(", ")} · 번호 = 신규 배송지`
-      : "점 = 기존 배송지(노선 색) · 번호 = 신규 배송지 · 결과 카드·노선 행을 누르면 강조";
+    : focus ? `진한 점 = ${focus.map((m) => nameOf(m)).join(", ")} · 점선 = 가장 가까운 배송지 · 고리 = 1km·2km`
+    : "점 = 기존 배송지(노선 색, 누르면 이름) · 번호 = 신규 배송지 · 범례를 누르면 그 노선 강조";
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(460px, 1fr))", gap: 16, alignItems: "start" }}>
-      <div style={{ display: "grid", gap: 16, minWidth: 0 }}>
-        <Panel title="기준 배송지" desc="판정에 쓸 기존 운행 — 전체(최근 28일) · 특정 기간 · 기간 중 특정 요일"
-          right={<Button size="sm" variant="primary" onClick={() => void loadBase()} disabled={baseLoading}>기준 적용</Button>}>
-          <div style={{ display: "grid", gap: 8 }}>
-            <div style={ROW}>
-              {(["all", "period", "weekday"] as SimKind[]).map((k) => (
-                <Button key={k} size="sm" variant={kind === k ? "primary" : "ghost"} onClick={() => setKind(k)}>{KIND_LABEL[k]}</Button>
+    <PageLayout title="배송지 시뮬레이션" right={
+      <div className="sim-top">
+        <div className="seg sim-seg">
+          {(["all", "period", "weekday"] as SimKind[]).map((k) => (
+            <button key={k} type="button" className={kind === k ? "on" : undefined} onClick={() => setKind(k)}>{KIND_LABEL[k]}</button>
+          ))}
+        </div>
+        <div className="seg sim-seg">
+          {(["lunch", "dinner"] as SimMeal[]).map((m) => (
+            <button key={m} type="button" className={meal === m ? "on" : undefined} onClick={() => setMeal(m)}>{MEAL_LABEL[m]}</button>
+          ))}
+        </div>
+      </div>
+    }>
+      {kind !== "all" && (
+        <div className="toolbar sim-bar">
+          <PeriodPicker value={per} onChange={onPeriod} maxDays={92} />
+          {kind === "weekday" && (
+            <div className="form-row">
+              {WD7.slice(0, 6).map((w, i) => (
+                <label key={w} className="check">
+                  <input type="checkbox" checked={wds.includes(i)}
+                    onChange={() => setWds((v) => (v.includes(i) ? v.filter((x) => x !== i) : [...v, i].sort((a, b) => a - b)))} />
+                  {w}
+                </label>
               ))}
-              <select value={meal} onChange={(e) => setMeal(e.target.value as SimMeal)} style={INPUT}>
-                <option value="lunch">중식</option>
-                <option value="dinner">석식</option>
-              </select>
             </div>
-            {kind !== "all" && (
-              <div style={ROW}>
-                <input type="date" style={INPUT} value={from} max={yday} onChange={(e) => setFrom(e.target.value)} />
-                <span>~</span>
-                <input type="date" style={INPUT} value={to} max={yday} onChange={(e) => setTo(e.target.value)} />
-                {QUICK.map(([l, n]) => (
-                  <Button key={l} size="sm" variant="ghost" onClick={() => { setTo(yday); setFrom(addDays(yday, -(n - 1))); }}>{`최근 ${l}`}</Button>
-                ))}
-                <span style={MUTED}>최대 92일 · 어제까지</span>
-              </div>
-            )}
-            {kind === "weekday" && (
-              <div style={ROW}>
-                {WD7.slice(0, 6).map((w, i) => (
-                  <label key={w} style={{ fontSize: 13 }}>
-                    <input type="checkbox" checked={wds.includes(i)}
-                      onChange={() => setWds((v) => (v.includes(i) ? v.filter((x) => x !== i) : [...v, i].sort((a, b) => a - b)))} /> {w}
-                  </label>
-                ))}
-              </div>
-            )}
-            {baseLoading && <Spinner label="기준 배송지 불러오는 중… (첫 계산 수 초)" />}
-            {baseErr && <ErrorBox message={baseErr} />}
-            {base && (
-              <div style={MUTED}>
-                적용: {KIND_LABEL[base.meta.kind]} {base.meta.from}~{base.meta.to}
-                {base.meta.weekdays.length ? ` (${base.meta.weekdays.map((i) => WD7[i]).join("")})` : ""} · {base.meta.meal === "lunch" ? "중식" : "석식"}
-                {" "}· 운행일 {base.meta.days} · 노선 {base.routes.length} · 배송지 점 {num(base.points.length)}
-              </div>
-            )}
-            {base?.meta.meal === "dinner" && <div style={WARN}>석식은 희망 시각 있는 배송지가 거의 없어 사실상 시간 조건 없이 판정합니다.</div>}
-            {base && base.meta.late_ignored.length > 0 && (
-              <div style={ROW}>
-                <span style={MUTED}>희망 시각 점검 필요 (판정 제외):</span>
-                {base.meta.late_ignored.map((x) => (
-                  <Chip key={`${x.mid}-${x.aid}`} tone="caution" title={`${nameOf(x.mid)} · ${x.n}회 중 ${x.late}회 늦음 · 여유 중앙 ${x.slack_med}분`}>
-                    {x.name ?? x.aid} {x.target ?? ""}
-                  </Chip>
-                ))}
-              </div>
-            )}
-            {base && (
-              <details>
-                <summary style={{ cursor: "pointer", fontSize: 13 }}>노선 현황 · 색 범례 ({base.routes.length})</summary>
-                <div style={{ overflowX: "auto" }}>
-                  <table style={TBL}>
-                    <thead><tr>{["노선", "운행일", "배송지 중앙", "완료 중앙", "하루 최소 여유 중앙 (p10)", "일 비용", "물류비율", "분당 비용", "km당 유류"].map((h) => <th key={h} style={TH}>{h}</th>)}</tr></thead>
-                    <tbody>
-                      {base.routes.map((r) => (
-                        <tr key={r.mid}>
-                          <td style={TD}>
-                            <Dot c={color(r.mid)} /> {r.name}
-                            {r.support ? <span style={MUTED}> 대신</span> : null}{r.few ? <span style={MUTED}> 운행 적음</span> : null}
-                          </td>
-                          <td style={TD}>{r.route_days}</td>
-                          <td style={TD}>{r.stops_med ?? "-"}</td>
-                          <td style={TD}>{r.finish_med ?? "-"}</td>
-                          <td style={TD}>{r.slack_med == null ? "-" : `${f1(r.slack_med)}분`} <span style={MUTED}>({f1(r.slack_p10)})</span></td>
-                          <td style={TD}>{r.cost_day == null ? "미확정" : won(r.cost_day)}</td>
-                          <td style={TD}>{r.ratio == null ? "-" : `${r.ratio}%`}</td>
-                          <td style={TD}>{r.cost_per_min == null ? "-" : won(r.cost_per_min)}</td>
-                          <td style={TD}>{r.fuel_per_km == null ? "-" : won(r.fuel_per_km)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </details>
-            )}
-          </div>
-        </Panel>
+          )}
+        </div>
+      )}
+      <div className="form-row small muted sim-bar">
+        {perErr ? <span className="form-error">{perErr}</span>
+          : baseLoading ? <span>기준 배송지 불러오는 중… (첫 계산 수 초)</span>
+          : base ? (
+            <span>
+              기준 {base.meta.from}~{base.meta.to}{base.meta.weekdays.length ? ` (${base.meta.weekdays.map((i) => WD7[i]).join("")})` : ""}
+              {" "}· {MEAL_LABEL[base.meta.meal]} · 운행일 {base.meta.days} · 노선 {base.routes.length} · 배송지 점 {num(base.points.length)}
+            </span>
+          ) : null}
+        {base?.meta.meal === "dinner" && <span className="sim-warn">석식은 희망 시각이 거의 없어 사실상 시간 조건 없이 판정</span>}
+        {base && base.meta.late_ignored.length > 0 && (
+          <>
+            <span>희망 시각 점검 필요(판정 제외):</span>
+            {base.meta.late_ignored.map((x) => (
+              <Chip key={`${x.mid}-${x.aid}`} tone="caution" title={`${nameOf(x.mid)} · ${x.n}회 중 ${x.late}회 늦음 · 여유 중앙 ${x.slack_med}분`}>
+                {x.name ?? x.aid} {x.target ?? ""}
+              </Chip>
+            ))}
+          </>
+        )}
+      </div>
+      {baseErr && <ErrorBox message={baseErr} />}
 
-        <Panel title="신규 배송지" desc="주소 검색 또는 지도 클릭 · 최대 10곳 · 희망 시각 = 그 시각까지 배송 완료(배송지 마감) — 비우면 낙관적 판정">
-          <div style={{ display: "grid", gap: 8 }}>
-            <div style={ROW}>
-              <input style={{ ...INPUT, flex: "1 1 240px" }} value={q} placeholder="도로명·지번 주소 (예: 테헤란로 152)"
-                onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void search(); }} />
-              <Button size="sm" onClick={() => void search()} disabled={geoLoading || !q.trim()}>{geoLoading ? "검색 중…" : "검색"}</Button>
-              <label style={MUTED}><input type="checkbox" checked={pickMode} onChange={(e) => setPickMode(e.target.checked)} /> 지도 클릭으로 추가</label>
-            </div>
-            {geoErr && <div style={MUTED}>{geoErr}</div>}
-            {geo.length > 0 && (
-              <div style={{ display: "grid", gap: 4 }}>
-                {geo.map((g, i) => (
-                  <div key={i} style={ROW}>
-                    <span style={{ flex: 1 }}>{g.road ?? g.jibun}{g.road && g.jibun ? <span style={MUTED}> {g.jibun}</span> : null}</span>
-                    <Button size="sm" variant="ghost" disabled={cands.length >= MAX}
-                      onClick={() => { addCand(g.lat, g.lng, "", g.road ?? g.jibun ?? ""); setGeo([]); setQ(""); }}>추가</Button>
+      <div className="map-layout">
+        <aside className="rl">
+          <div className="rl-tools">
+            <input className="input grow" value={q} placeholder="주소 검색 (예: 망우로 265)"
+              onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void search(); }} />
+            <Button onClick={() => void search()} disabled={geoLoading || !q.trim()}>{geoLoading ? "…" : "검색"}</Button>
+          </div>
+          <div className="rl-body">
+            {geoErr && <div className="rl-foot">{geoErr}</div>}
+            {geo.map((g, i) => (
+              <button key={`g${i}`} type="button" className="rl-row" disabled={cands.length >= MAX}
+                onClick={() => { addCand(g.lat, g.lng, "", g.road ?? g.jibun ?? ""); setGeo([]); setQ(""); }}>
+                <div className="rl-line"><span className="rl-name">{g.road ?? g.jibun}</span><span className="rl-count">+ 추가</span></div>
+                {g.road && g.jibun ? <div className="rl-meta">{g.jibun}</div> : null}
+              </button>
+            ))}
+            {cands.map((c, i) => {
+              const r = resById.get(c.id);
+              const st = r ? STATUS[r.status] ?? STATUS.none : null;
+              const pm = r ? (r.overall ?? r.fallback) : null;
+              return (
+                <button key={c.id} type="button" className={`rl-row${sel === c.id ? " active" : ""}`}
+                  style={{ "--c": pm != null ? color(pm) : undefined } as CSSProperties} onClick={() => pick(c.id)}>
+                  <div className="rl-line">
+                    <span className="iw-no iw-no-sm sim-no">{i + 1}</span>
+                    <span className="rl-name">{c.name}</span>
+                    {st && <Chip tone={st.tone}>{st.label}</Chip>}
                   </div>
+                  <div className="rl-meta">{c.addr}{c.target ? ` · 마감 ${c.target}` : " · 마감 미입력"}</div>
+                  {pm != null && <div className="rl-meta"><Dot c={color(pm)} />{r?.overall != null ? "추천" : "조건부"} {nameOf(pm)}</div>}
+                </button>
+              );
+            })}
+            {!cands.length && !geo.length && !geoErr && (
+              <div className="rl-foot">주소를 검색하거나 아래 '지도 클릭으로 추가'를 켜고 지도를 누르세요 (최대 {MAX}곳)</div>
+            )}
+          </div>
+          <div className="rl-foot sim-foot">
+            <label className="switch">
+              <input type="checkbox" checked={pickMode} onChange={(e) => setPickMode(e.target.checked)} />
+              <span className="switch-track" />지도 클릭으로 추가
+            </label>
+            <Button variant="primary" disabled={!base || !cands.length || evalLoading} onClick={() => void run()}>
+              {evalLoading ? "판정 중…" : `판정 실행 (${cands.length}/${MAX})`}
+            </Button>
+            {stale && <Chip tone="caution">입력 바뀜 — 다시 판정</Chip>}
+          </div>
+        </aside>
+        <div>
+          <div className="map-box">
+            <SimMap points={points} color={color} names={nameOf} focus={focus} near={nearKeys} cands={mapCands} links={links}
+              guide={guide} guideColor={focus && focus.length ? color(focus[0]) : "#111827"} origin={base?.meta.origin ?? null}
+              onPick={(lat, lng) => { if (pickMode && cands.length < MAX) addCand(lat, lng, "", `지도 지정 ${lat.toFixed(5)}, ${lng.toFixed(5)}`); }}
+              onCand={pick} />
+          </div>
+          <div className="map-foot">
+            {(base?.routes ?? []).map((r) => (
+              <button key={r.mid} type="button" className={`lg-btn${focusMid === r.mid ? " on" : ""}`}
+                onClick={() => { setPreview(null); setFocusMid(focusMid === r.mid ? null : r.mid); }}>
+                <Dot c={color(r.mid)} />{r.name}{r.support ? " (대신)" : r.few ? " (운행 적음)" : ""}
+              </button>
+            ))}
+          </div>
+          <p className="muted small sim-p">{mapDesc}</p>
+        </div>
+      </div>
+      {evalErr && <ErrorBox message={evalErr} />}
+
+      {cands.length > 0 && (
+        <Panel title="신규 배송지 조건" desc="희망 시각 = 그 시각까지 배송 완료(배송지 마감) — 비우면 낙관적 판정 · 머무는 분 기본 4.5 · 일 매출은 물류비율 계산용">
+          <div className="tbl-wrap">
+            <table className="tbl">
+              <thead><tr><th>#</th><th>이름 · 주소</th><th>희망 시각</th><th>머무는 분</th><th>일 매출(원)</th><th /></tr></thead>
+              <tbody>
+                {cands.map((c, i) => (
+                  <tr key={c.id} className={sel === c.id ? "sel" : undefined}>
+                    <td>{i + 1}</td>
+                    <td><input className="input input-sm sim-in-full" value={c.name} onChange={(e) => upd(c.id, { name: e.target.value })} /><div className="muted small">{c.addr}</div></td>
+                    <td><input type="time" className="input input-sm" value={c.target} onChange={(e) => upd(c.id, { target: e.target.value })} /></td>
+                    <td><input type="number" min={0} max={60} step={0.5} placeholder="4.5" className="input input-sm sim-in-sm" value={c.dwell} onChange={(e) => upd(c.id, { dwell: e.target.value })} /></td>
+                    <td><input inputMode="numeric" placeholder="0" className="input input-sm sim-in-md" value={c.rev} onChange={(e) => upd(c.id, { rev: e.target.value })} /></td>
+                    <td><Button size="sm" variant="danger" onClick={() => remove(c.id)}>삭제</Button></td>
+                  </tr>
                 ))}
-              </div>
-            )}
-            {cands.length > 0 && (
-              <div style={{ overflowX: "auto" }}>
-                <table style={TBL}>
-                  <thead><tr>{["#", "이름 · 주소", "희망 시각", "머무는 분", "일 매출(원)", ""].map((h, i) => <th key={i} style={TH}>{h}</th>)}</tr></thead>
-                  <tbody>
-                    {cands.map((c, i) => (
-                      <tr key={c.id} style={{ background: sel === c.id ? "#f9fafb" : undefined }}>
-                        <td style={TD}>{i + 1}</td>
-                        <td style={TD}>
-                          <input style={{ ...INPUT, width: "100%" }} value={c.name} onChange={(e) => upd(c.id, { name: e.target.value })} />
-                          <div style={MUTED}>{c.addr}</div>
-                        </td>
-                        <td style={TD}><input type="time" style={INPUT} value={c.target} onChange={(e) => upd(c.id, { target: e.target.value })} /></td>
-                        <td style={TD}>
-                          <input type="number" min={0} max={60} step={0.5} placeholder="4.5" style={{ ...INPUT, width: 64 }}
-                            value={c.dwell} onChange={(e) => upd(c.id, { dwell: e.target.value })} />
-                        </td>
-                        <td style={TD}>
-                          <input inputMode="numeric" placeholder="0" style={{ ...INPUT, width: 96 }}
-                            value={c.rev} onChange={(e) => upd(c.id, { rev: e.target.value })} />
-                        </td>
-                        <td style={TD}><Button size="sm" variant="ghost" onClick={() => remove(c.id)}>삭제</Button></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            <div style={ROW}>
-              <Button variant="primary" disabled={!base || !cands.length || evalLoading} onClick={() => void run()}>
-                {evalLoading ? "판정 중…" : "판정 실행"}
-              </Button>
-              {stale && <Chip tone="caution">입력이 바뀌었습니다 — 다시 판정</Chip>}
-              <span style={MUTED}>{cands.length}/{MAX}곳 · 2곳 이상이면 함께 배치도 계산</span>
-            </div>
-            {evalErr && <ErrorBox message={evalErr} />}
+              </tbody>
+            </table>
           </div>
         </Panel>
+      )}
 
-        {res && (
-          <Panel title="판정 결과"
-            desc={`${res.meta.from}~${res.meta.to} · 운행일 ${res.meta.days} · 계산 ${res.meta.calc_s ?? "-"}초 · 시간 = 완료 기록 기준 추정(±3.7분) · 추가 비용 = 분당 배분 비용 기준(한계비용 아님)`}>
-            <div style={{ display: "grid", gap: 12 }}>
-              {res.results.map((r, i) => (
-                <ResultCard key={r.id} r={r} no={i + 1} selected={sel === r.id}
-                  preview={preview?.cid === r.id ? preview.i : null} focusMid={sel === r.id ? focusMid : null}
-                  nameOf={nameOf} color={color}
-                  onSelect={() => { setSel(r.id); setFocusMid(null); setPreview(null); }}
-                  onPreview={(k) => { setSel(r.id); setFocusMid(null); setPreview(k == null ? null : { cid: r.id, i: k }); }}
-                  onFocus={(m) => { setSel(r.id); setPreview(null); setFocusMid(m); }}
-                  ver={ver[r.id]} verifyOff={stale} onVerify={() => void verifyOne(r.id)} />
+      {res && (
+        <Panel title={selRes ? `판정 결과 — #${selNo} ${selRes.name}` : "판정 결과"}
+          desc={`${res.meta.from}~${res.meta.to} · 운행일 ${res.meta.days} · 계산 ${res.meta.calc_s ?? "-"}초 · 시간 = 완료 기록 기준 추정(±3.7분) · 추가 비용 = 분당 배분 비용(한계비용 아님)`}
+          right={selRes ? (
+            <div className="seg">
+              {TABS.map(([k, l]) => (
+                <button key={k} type="button" className={tab === k ? "on" : undefined} onClick={() => setTab(k)}>
+                  {k === "adj" && selRes.adjust.items.length ? `${l} ${selRes.adjust.items.length}` : l}
+                </button>
               ))}
             </div>
-          </Panel>
-        )}
-
-        {res?.combined && res.combined.length > 0 && (
-          <Panel title="함께 배치 (여러 곳 동시)" desc="다른 노선으로 가면 손해가 큰 곳부터 차례로 넣고, 넣은 노선은 다음 판정에 반영 · 가능 노선 없는 곳은 맨 나중">
-            <div style={{ overflowX: "auto" }}>
-              <table style={TBL}>
-                <thead><tr>{["순서", "신규", "배치 노선", "상태", "개별 판정", "비교 상위"].map((h) => <th key={h} style={TH}>{h}</th>)}</tr></thead>
-                <tbody>
-                  {res.combined.map((s) => (
-                    <tr key={s.id}>
-                      <td style={TD}>{s.order}</td>
-                      <td style={TD}>{s.name}</td>
-                      <td style={TD}>{s.mid != null ? <><Dot c={color(s.mid)} /> {s.route}</> : (s.reason ?? "-")}</td>
-                      <td style={TD}>{s.status ? <Chip tone={STATUS[s.status].tone}>{STATUS[s.status].label}</Chip> : "-"}</td>
-                      <td style={TD}>
-                        {nameOf(s.solo)}{" "}
-                        {s.changed && <Chip tone="caution" title="앞 순서 배치 영향으로 개별 판정과 다른 노선">다름</Chip>}
-                      </td>
-                      <td style={{ ...TD, ...MUTED }}>
-                        {(s.top ?? []).map((t) => `${t.name}${t.eligible ? "" : "(불가)"} 지킨 날 ${pct(t.ok_share)} 안전 ${pct(t.safe_share)} ${sgn(t.delta_med)}`).join(" / ")}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Panel>
-        )}
-      </div>
-
-      <div style={{ position: "sticky", top: 12, minWidth: 0 }}>
-        <Panel title="지도" desc={mapDesc}>
-          <SimMap points={points} color={color} focus={focus} cands={mapCands} links={links} origin={base?.meta.origin ?? null}
-            onPick={(lat, lng) => { if (pickMode && cands.length < MAX) addCand(lat, lng, "", `지도 지정 ${lat.toFixed(5)}, ${lng.toFixed(5)}`); }}
-            onCand={(id) => { setSel(id); setFocusMid(null); setPreview(null); }} />
+          ) : undefined}>
+          {stale && <p className="sim-warn">입력이 바뀌었습니다 — 다시 판정하면 반영됩니다</p>}
+          {!selRes ? <p className="muted small sim-p">왼쪽 목록에서 판정한 신규 배송지를 고르세요 (새로 추가한 곳은 다시 판정 필요)</p> : (
+            <>
+              {tab === "sum" && <Summary r={selRes} near={nearPts} nearRoutes={nearRoutes} nameOf={nameOf} color={color} focusMid={focusMid} onFocus={(m) => { setPreview(null); setFocusMid(m); }} />}
+              {tab === "rows" && <RowsTable rows={selRes.rows} color={color} focusMid={focusMid} onFocus={(m) => { setPreview(null); setFocusMid(m); }} />}
+              {tab === "adj" && (
+                <AdjustBox adj={selRes.adjust} nameOf={nameOf} preview={preview?.cid === selRes.id ? preview.i : null}
+                  onPreview={(k) => { setFocusMid(null); setPreview(k == null ? null : { cid: selRes.id, i: k }); }} />
+              )}
+              {tab === "ver" && <VerifyBox v={ver[selRes.id]} off={stale} onRun={() => void verifyOne(selRes.id)} color={color} />}
+            </>
+          )}
         </Panel>
-      </div>
-    </div>
+      )}
+
+      {res?.combined && res.combined.length > 0 && (
+        <Panel title="함께 배치 (여러 곳 동시)" desc="다른 노선으로 가면 손해가 큰 곳부터 차례로 넣고, 넣은 노선은 다음 판정에 반영 · 가능 노선 없는 곳은 맨 나중">
+          <div className="tbl-wrap">
+            <table className="tbl">
+              <thead><tr><th className="num">순서</th><th>신규</th><th>배치 노선</th><th>상태</th><th>개별 판정</th><th>비교 상위</th></tr></thead>
+              <tbody>
+                {res.combined.map((s) => (
+                  <tr key={s.id}>
+                    <td className="num">{s.order}</td>
+                    <td>{s.name}</td>
+                    <td>{s.mid != null ? <><Dot c={color(s.mid)} />{s.route}</> : (s.reason ?? "-")}</td>
+                    <td>{s.status ? <Chip tone={STATUS[s.status].tone}>{STATUS[s.status].label}</Chip> : "-"}</td>
+                    <td>{nameOf(s.solo)} {s.changed && <Chip tone="caution" title="앞 순서 배치 영향으로 개별 판정과 다른 노선">다름</Chip>}</td>
+                    <td className="muted small">{(s.top ?? []).map((t) => `${t.name}${t.eligible ? "" : "(불가)"} 지킨 날 ${pct(t.ok_share)} 안전 ${pct(t.safe_share)} ${sgn(t.delta_med)}`).join(" / ")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
+
+      {base && (
+        <Panel title="기준 노선 현황" desc="색 = 지도 점 색 · 행을 누르면 지도 강조">
+          <div className="tbl-wrap">
+            <table className="tbl">
+              <thead><tr><th>노선</th><th className="num">운행일</th><th className="num">배송지 중앙</th><th className="num">완료 중앙</th><th className="num">하루 최소 여유 중앙 (p10)</th><th className="num">일 비용</th><th className="num">물류비율</th><th className="num">분당 비용</th><th className="num">km당 유류</th></tr></thead>
+              <tbody>
+                {base.routes.map((r) => (
+                  <tr key={r.mid} className={`click${focusMid === r.mid ? " sel" : ""}`} onClick={() => { setPreview(null); setFocusMid(focusMid === r.mid ? null : r.mid); }}>
+                    <td><Dot c={color(r.mid)} />{r.name}{r.support ? <span className="muted small"> 대신</span> : null}{r.few ? <span className="muted small"> 운행 적음</span> : null}</td>
+                    <td className="num">{r.route_days}</td>
+                    <td className="num">{r.stops_med ?? "-"}</td>
+                    <td className="num">{r.finish_med ?? "-"}</td>
+                    <td className="num">{r.slack_med == null ? "-" : `${f1(r.slack_med)}분`} <span className="muted small">({f1(r.slack_p10)})</span></td>
+                    <td className="num">{r.cost_day == null ? "미확정" : won(r.cost_day)}</td>
+                    <td className="num">{r.ratio == null ? "-" : `${r.ratio}%`}</td>
+                    <td className="num">{r.cost_per_min == null ? "-" : won(r.cost_per_min)}</td>
+                    <td className="num">{r.fuel_per_km == null ? "-" : won(r.fuel_per_km)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
+    </PageLayout>
   );
 }

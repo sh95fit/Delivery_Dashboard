@@ -994,3 +994,32 @@ tr.pt-adj td { color: var(--warn); }
 .rc-dot { position: absolute; display: block; width: 6px; height: 6px; border-radius: 50%; transform: translate(-50%, 50%); box-shadow: 0 0 0 2px var(--panel); pointer-events: none; }
 .rc-dot.on { width: 10px; height: 10px; }
 .rr-lg i.rc-lg-line { height: 3px; border-radius: 2px; }
+
+/* ---------- 배송지 시뮬레이션 (P9-2b) — 점 색만 인라인(데이터 색) ---------- */
+.sim-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.sim-seg { margin-left: 0; }
+.sim-bar { margin-bottom: 10px; }
+.sim-p { margin: 0; }
+.sim-warn { margin: 0; color: var(--warn); font-size: var(--fs-sm); }
+.sim-crit { display: flex; flex-wrap: wrap; gap: 6px; }
+.sim-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sim-no { background: var(--side); }
+.sim-in-sm { width: 72px; }
+.sim-in-md { width: 104px; }
+.sim-in-full { width: 100%; min-width: 160px; }
+.sim-map-err { position: absolute; left: 12px; right: 12px; top: 12px; }
+.rl-row .chip { flex: none; }
+.sim-pt { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .25); cursor: pointer; }
+.sim-pt.on { width: 14px; height: 14px; border-width: 2px; }
+.sim-pt.dim { opacity: .3; box-shadow: none; }
+.sim-pt.near { box-shadow: 0 0 0 2px var(--text); }
+.sim-cand .mk-num { background: var(--side); }
+.sim-cand.sel .mk-num { background: var(--brand); min-width: 30px; height: 30px; border-radius: 15px; font-size: 13px; }
+.lg-btn {
+  display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-sm); cursor: pointer;
+}
+.lg-btn:hover { background: #f9fafb; }
+.lg-btn.on { border-color: var(--brand); background: #eff6ff; font-weight: 600; }
+.tbl tr.click { cursor: pointer; }
+.tbl tr.sel td { background: #eff6ff; }

@@ -423,6 +423,15 @@ def evaluate(body: dict):
                     if b["ok_share"] is not None and b["ok_share"] < sc.OK_SHARE] or None
         adj = _adj_out(sc.adjust(data["plans"], c, rows, rec, data["costs"], data["names"], n_days, sup),
                        data["names"])   # [P9-1h] tight·conditional만 계산
+        alt = _near_alt(rec, rows)   # [P9-3c] 가까운 노선이 기준 미달 → 그 노선 조정안
+        if alt is not None and not adj["items"]:
+            a2 = _adj_out(sc.adjust(data["plans"], c, rows, {"status": "conditional", "overall": None, "fallback": alt["mid"]},
+                                    data["costs"], data["names"], n_days, sup), data["names"])
+            if a2["items"]:
+                a2["alt_near"] = alt["mid"]
+                a2["note"] = (f"가까운 노선 {alt['name']}(지킨 날 {alt['ok_share']:.0%})은 기준 미달 — 아래처럼 조정하면 "
+                              f"{alt['name']}로 배치 가능 (추천 {data['names'].get(rec['overall'], rec['overall'])}보다 추가 {alt['gap']:.1f}분 적음)")
+                adj = a2
         out.append({"id": c["id"], "name": c["name"], "lat": c["lat"], "lng": c["lng"],
                     "target": sc.min_to_hm(c["target"]), "weekdays": c["weekdays"],
                     "criteria": rec["criteria"], "overall": rec["overall"], "reason": rec["reason"],
@@ -449,6 +458,28 @@ def evaluate(body: dict):
                      "days": n_days, "build_s": data["build_s"], "calc_s": round(time.time() - t0, 2),
                      "late_ignored": data["late"], "origin": data["origin"]},
             "results": out, "combined": steps}
+
+
+NEAR_ALT_OK = 0.6    # [P9-3c] 가까운 노선 조정안 = 지킨 날 60% 이상
+NEAR_ALT_GAP = 5.0   # 추천보다 추가 5분 이상 적을 때
+
+
+def _near_alt(rec, rows):
+    """[P9-3c] 추천이 가까운 노선이 아님 · 가까운 노선 = 지킨 날 60% 이상 · 운행 적음/대신/원거리 아님 · 추가 시간 5분 이상 적음."""
+    if rec.get("status") not in ("ok", "tight") or rec.get("overall") is None:
+        return None
+    near = next((x["first"] for x in rec["criteria"] if x["key"] == "near"), None)
+    if near is None or near == rec["overall"]:
+        return None
+    by = {r["mid"]: r for r in rows}
+    r, best = by.get(near), by.get(rec["overall"])
+    if (r is None or best is None or r.get("few") or r.get("support") or r.get("far_m") or r.get("far_min")
+            or r["ok_share"] < NEAR_ALT_OK):
+        return None
+    gap = best["delta_med"] - r["delta_med"]
+    if gap < NEAR_ALT_GAP:
+        return None
+    return {"mid": near, "name": r["name"], "ok_share": r["ok_share"], "gap": gap}
 
 
 def geocode(q: str):
@@ -557,7 +588,7 @@ def verify(body: dict):
     if not mids:
         mids = [rec["overall"] or rec.get("fallback")] + [x["first"] for x in rec["criteria"]]
     mids = list(dict.fromkeys(m for m in mids if m is not None))[:sc.VERIFY_ROUTES]
-    cnt, out = [0], []
+    cnt, out, pend = [0], [], []   # [P9-3c] 보정 배수 = 전부 잰 뒤 계산
     for mid in mids:
         plans = data["plans"].get(mid) or []
         pk = {p["key"]: p for p in plans}
@@ -572,19 +603,29 @@ def verify(body: dict):
                 it["error"] = f"경로 없음 (NAVER code {res['code']})"
             else:
                 g = res["legs"]
-                f, base_min = 1.0, None   # [P9-3b] 같은 시각 앞→뒤로 보정
+                f, base_min = None, None   # [P9-3b] 같은 시각 앞→뒤 · [P9-3c] 5분 미만·마지막 순서 = 이번 확인 중앙
                 if vp["next"] is not None and len(g) > 1:
                     bres, _ = _d5_legs(vp["prev"], vp["next"], None, cnt)
                     if bres["legs"]:
                         base_min = bres["legs"][0]["min"]
-                        f = sc.time_factor(vp["next"]["leg_min"], base_min)
-                ev = sc.verify_eval(pk[vp["key"]], c, vp, g[0]["min"], g[1]["min"] if len(g) > 1 else None,
-                                    g[0]["km"], g[1]["km"] if len(g) > 1 else None, f=f)
-                it.update({"real_delta": _r(ev["delta"]), "diff": _r(ev["delta"] - vp["est_delta"]),
-                           "real_fail": ev["fail"], "newly": ev["newly"] or None, "real_after": _r(ev["after_min"]), "tf": _r(f, 2), "base_now": _r(base_min)})
+                        if base_min >= sc.TF_MIN_BASE:
+                            f = sc.time_factor(vp["next"]["leg_min"], base_min)
+                pend.append((it, pk[vp["key"]], vp, g, f, base_min))
             items.append(it)
         r = by.get(mid) or {}
         out.append({"mid": mid, "name": data["names"].get(mid, str(mid)), "delta_med": _r(r.get("delta_med")),
-                    "ok_share": _r(r.get("ok_share"), 3), "verdict": _verdict(items), "items": items})
+                    "ok_share": _r(r.get("ok_share"), 3), "verdict": None, "items": items})
+    fs = [x[4] for x in pend if x[4] is not None]
+    f0 = median(fs) if fs else 1.0
+    for it, plan, vp, g, f, base_min in pend:
+        ff = f if f is not None else f0
+        ev = sc.verify_eval(plan, c, vp, g[0]["min"], g[1]["min"] if len(g) > 1 else None,
+                            g[0]["km"], g[1]["km"] if len(g) > 1 else None, f=ff)
+        it.update({"real_delta": _r(ev["delta"]), "diff": _r(ev["delta"] - vp["est_delta"]),
+                   "real_fail": ev["fail"], "newly": ev["newly"] or None, "real_after": _r(ev["after_min"]),
+                   "tf": _r(ff, 2), "tf_src": "same" if f is not None else ("median" if fs else "none"),
+                   "base_now": _r(base_min)})
+    for o in out:
+        o["verdict"] = _verdict(o["items"])
     return {"meta": {"kind": kind, "from": s.isoformat(), "to": e.isoformat(), "days": n_days},
             "routes": out, "calls": {"new": cnt[0], "today": _sim_calls(), "cap": SIM_VERIFY_DAILY}}

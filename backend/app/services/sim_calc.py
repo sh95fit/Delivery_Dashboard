@@ -808,6 +808,7 @@ def verify_days(plans: list, cand: dict, n: int = 2) -> list[dict]:
 
 
 TF_LO, TF_HI = 0.5, 1.5
+TF_MIN_BASE = 5.0   # [P9-3c] 지금 앞→뒤 5분 미만 = 잡음 큼 (12-11 2.4분 → ×0.55) → 이번 확인 중앙 배수
 
 
 def time_factor(stored, now_min) -> float:
