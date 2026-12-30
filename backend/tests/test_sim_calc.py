@@ -219,3 +219,29 @@ def test_summarize_fail_causes():
 def test_target_sens():
     by = sc.target_sens({1: [_near()]}, C, [1], ("10:00", "13:00"))[0]["by"]
     assert by[0]["ok_share"] == 0 and by[1]["ok_share"] == 1
+
+
+# [P9-1h] 빼기 = 뒤 배송지 앞당김 · 조정안(옮기기·순서 바꾸기)
+def test_remove_stop_shifts_earlier():
+    p = _near()
+    q, save = sc.remove_stop(p, 1)
+    assert len(q["stops"]) == 1 and save >= sc.DWELL_MIN
+    assert abs(q["stops"][0]["done"] - (620.0 - save)) < 1e-9 and p["stops"][1]["done"] == 620.0
+    assert sc.remove_stop(p, 99) == (p, 0.0)
+
+
+def test_adjust_move_blocker():
+    r2 = _plan(2, [
+        {"id": 7, "lat": 37.50, "lng": 127.06, "done": 600.0, "target": None, "leg_min": 25.0, "leg_km": 8.0},
+        {"id": 8, "lat": 37.50, "lng": 127.065, "done": 610.0, "target": None, "leg_min": 3.0, "leg_km": 1.0},
+    ])
+    pl, nm, cand = {1: [_near(target_b=623.0)], 2: [r2]}, {1: "가", 2: "나"}, dict(C, target=612.0)
+    rows = sc.route_rows(pl, cand, {}, nm, 1)
+    rec = sc.recommend(rows)
+    assert rec["status"] == "conditional" and rec["fallback"] == 1
+    adj = sc.adjust(pl, cand, rows, rec, {}, nm, 1)
+    assert adj["blockers"][0]["key"] == 2 and adj["blockers"][0]["recv"] == 2
+    mv = [x for x in adj["items"] if x["kind"] == "move"]
+    assert mv and mv[0]["new"]["ok_share"] == 1 and mv[0]["recv"][0]["mid"] == 2
+    assert adj["items"][0]["kind"] == "move"
+    assert sc.adjust(pl, cand, rows, {"status": "ok"}, {}, nm, 1)["items"] == []

@@ -372,6 +372,20 @@ def _row_out(r):
     return o
 
 
+def _adj_out(a, names):
+    """[P9-1h] 조정안 반올림 · 받는 노선 이름."""
+    for it in a.get("items") or []:
+        for d in [it["new"], it["base"]] + it["recv"]:
+            for k in ("ok_share", "safe_share"):
+                if k in d:
+                    d[k] = _r(d[k], 3)
+            d["delta_med"] = _r(d.get("delta_med"))
+        it["safe_min"], it["net_min"], it["add_cost"] = _r(it["safe_min"], 3), _r(it["net_min"]), _r(it["add_cost"], 0)
+    for b in a.get("blockers") or []:
+        b["recv_name"] = names.get(b["recv"]) if b.get("recv") is not None else None
+    return a
+
+
 def evaluate(body: dict):
     meal = _meal(body.get("meal"))
     kind = body.get("kind") or "all"
@@ -402,11 +416,19 @@ def evaluate(body: dict):
                 x["name"] = data["names"].get(x["mid"], str(x["mid"]))
                 for b in x["by"]:
                     b["ok_share"], b["safe_share"] = _r(b["ok_share"], 3), _r(b["safe_share"], 3)
+        warn = None
+        if sens and rec["overall"] is not None:   # [P9-1h] 시각 미입력 추천이 특정 시각엔 지킨 날 80% 미만
+            w = next((x for x in sens if x["mid"] == rec["overall"]), None)
+            warn = [b["target"] for b in (w["by"] if w else [])
+                    if b["ok_share"] is not None and b["ok_share"] < sc.OK_SHARE] or None
+        adj = _adj_out(sc.adjust(data["plans"], c, rows, rec, data["costs"], data["names"], n_days, sup),
+                       data["names"])   # [P9-1h] tight·conditional만 계산
         out.append({"id": c["id"], "name": c["name"], "lat": c["lat"], "lng": c["lng"],
                     "target": sc.min_to_hm(c["target"]), "weekdays": c["weekdays"],
                     "criteria": rec["criteria"], "overall": rec["overall"], "reason": rec["reason"],
                     "fallback": rec.get("fallback"),   # [P9-1e] 조건부 후보
                     "status": rec["status"], "sens": sens,   # [P9-1g]
+                    "sens_warn": warn, "adjust": adj,   # [P9-1h]
                     "rows": [_row_out(r) for r in rows]})
     steps = None
     if len(cands) > 1:

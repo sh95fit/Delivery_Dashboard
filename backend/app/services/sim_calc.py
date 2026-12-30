@@ -508,3 +508,204 @@ def target_sens(plans_by_mid: dict, cand: dict, mids, times=SENS_TIMES) -> list[
                        "safe_share": s["safe_share"] if s else None})
         out.append({"mid": mid, "by": by})
     return out
+
+
+# ---------- [P9-1h] 조정안 — tight·conditional일 때 자동 (규칙: SIMULATION_RULES.md 10장) ----------
+ADJ_TOP = 3     # 막는 배송지 상위 몇 곳
+ADJ_MAX = 3     # 조정안 최대 수
+
+
+def _skey(st):
+    return st.get("id") if st.get("id") is not None else st.get("name")
+
+
+def remove_stop(plan: dict, key) -> tuple:
+    """배송지 1곳 빼기 (원본 안 바꿈). 뒤 배송지 완료 시각 -= 절약 분.
+    절약 = (실측 앞→뺀 곳→뒤 - 추정 앞→뒤 × 같은 배율) + 뺀 곳 머문 시간(최대 DWELL_MIN), 0 이상. 반환 (새 계획, 절약 분)."""
+    stops = plan["stops"]
+    idx = next((i for i, s in enumerate(stops) if _skey(s) == key), None)
+    if idx is None:
+        return plan, 0.0
+    x = stops[idx]
+    if idx == 0:
+        p_lat, p_lng = plan["origin"][0], plan["origin"][1]
+        p_done = x["done"] - x["leg_min"] - DWELL_MIN
+    else:
+        p = stops[idx - 1]
+        p_lat, p_lng, p_done = p["lat"], p["lng"], p["done"]
+    dw = max(0.0, min(DWELL_MIN, x["done"] - p_done - x["leg_min"]))
+    new = list(stops[:idx])
+    if idx + 1 < len(stops):
+        n = stops[idx + 1]
+        m1 = straight_m(p_lat, p_lng, x["lat"], x["lng"])
+        m2 = straight_m(x["lat"], x["lng"], n["lat"], n["lng"])
+        m0 = straight_m(p_lat, p_lng, n["lat"], n["lng"])
+        f = _ratio(x["leg_min"] + n["leg_min"], drive_min(m1) + drive_min(m2))
+        fk = _ratio((x.get("leg_km") or 0) + (n.get("leg_km") or 0), road_km(m1) + road_km(m2))
+        leg0 = drive_min(m0) * f
+        save = max(x["leg_min"] + n["leg_min"] - leg0, 0.0) + dw
+        for i, s in enumerate(stops[idx + 1:]):
+            s2 = dict(s)
+            s2["done"] = s["done"] - save
+            if i == 0:
+                s2["leg_min"], s2["leg_km"] = leg0, road_km(m0) * fk
+            new.append(s2)
+    else:
+        save = x["leg_min"] + dw
+    return {**plan, "stops": new}, save
+
+
+def _as_cand(st):
+    return {"id": _skey(st), "name": st.get("name"), "lat": st["lat"], "lng": st["lng"],
+            "target": st.get("target"), "dwell": None}
+
+
+def _day_adjust(plan, cand, out_keys=(), back_keys=()):
+    """하루: out_keys 빼기(다른 노선으로) · back_keys는 빼고 신규 넣은 뒤 같은 노선에 다시 넣기(순서 바꾸기)."""
+    bk = set(back_keys)
+    back = [_as_cand(s) for s in plan["stops"] if _skey(s) in bk]
+    p, save = plan, 0.0
+    for k in list(out_keys) + [b["id"] for b in back]:
+        p, s = remove_stop(p, k)
+        save += s
+    ins = try_insert(p, cand)
+    if ins is None:
+        return None
+    p = apply_insert(p, cand, ins)
+    fail, safe, add = ins["fail"], ins["safe"], ins["delta"]
+    for b in back:
+        i2 = try_insert(p, b)
+        p = apply_insert(p, b, i2)
+        fail, safe, add = fail or i2["fail"], safe and i2["safe"], add + i2["delta"]
+    return {"fail": fail, "safe": safe and not fail, "delta": add - save}
+
+
+def _variant(plans, cand, out_keys=(), back_keys=()):
+    wds = cand.get("weekdays")
+    res = [r for r in (_day_adjust(p, cand, out_keys, back_keys) for p in plans
+                       if not wds or p.get("wd") in wds) if r is not None]
+    if not res:
+        return None
+    n = len(res)
+    return {"n": n, "ok_share": sum(1 for r in res if not r["fail"]) / n,
+            "safe_share": sum(1 for r in res if r["safe"]) / n, "delta_med": _q([r["delta"] for r in res], .5)}
+
+
+def blockers_of(plans, cand, tight=False, n=ADJ_TOP) -> list[dict]:
+    """신규를 넣으면 지연으로 바뀌는(tight면 여유 SAFE_MIN 미만으로 떨어지는) 기존 배송지 — 많은 날 순 상위 n."""
+    wds = cand.get("weekdays")
+    cnt, pts = {}, {}
+    for p in plans:
+        if wds and p.get("wd") not in wds:
+            continue
+        i = try_insert(p, cand)
+        if i is None:
+            continue
+        for st in p["stops"][i["k"]:]:
+            x = _slack(st)
+            if x is None or _late(x):
+                continue
+            y = x - i["delta"]
+            if (x >= SAFE_MIN and y < SAFE_MIN) if tight else _late(y):
+                k = _skey(st)
+                cnt[k] = cnt.get(k, 0) + 1
+                pts.setdefault(k, []).append(st)
+    out = []
+    for k in sorted(cnt, key=lambda k: (-cnt[k], str(k)))[:n]:
+        v = pts[k]
+        tg = [s["target"] for s in v if s.get("target") is not None]
+        out.append({"key": k, "name": v[0].get("name"), "days": cnt[k],
+                    "lat": _q([s["lat"] for s in v], .5), "lng": _q([s["lng"] for s in v], .5),
+                    "target": _q(tg, .5) if tg else None})
+    return out
+
+
+def _recv(others, combo, recv_mid, wds):
+    """옮길 배송지를 받는 노선에 차례로 넣기 (같은 노선 2곳이면 앞 곳 넣은 계획에 다음 곳)."""
+    cur, out = {}, []
+    for b in combo:
+        m = recv_mid[b["key"]]
+        ps = cur.get(m, others[m])
+        bc = {"id": b["key"], "name": b["name"], "lat": b["lat"], "lng": b["lng"], "target": b["target"],
+              "dwell": None, "weekdays": wds}
+        s = summarize(ps, bc)
+        if s is None:
+            return None
+        out.append({"key": b["key"], "name": b["name"], "mid": m, "ok_share": s["ok_share"],
+                    "safe_share": s["safe_share"], "delta_med": s["delta_med"]})
+        nps = []
+        for p in ps:
+            if wds and p.get("wd") not in wds:
+                nps.append(p)
+                continue
+            i = try_insert(p, bc)
+            nps.append(apply_insert(p, bc, i) if i else p)
+        cur[m] = nps
+    return out
+
+
+def adjust(plans_by_mid, cand, rows, rec, cost_by_mid, names, n_days, sup=None) -> dict:
+    """[P9-1h] 조정안. 대상 노선 = 추천(tight) 또는 조건부 후보(conditional).
+    move = 막는 배송지를 받는 노선(그 배송지의 종합 추천)으로 / reorder = 같은 노선 안에서 다시 넣기."""
+    out = {"items": [], "note": None, "blockers": []}
+    st = rec.get("status")
+    if st not in ("tight", "conditional"):
+        return out
+    m = rec.get("overall") or rec.get("fallback")
+    base = next((r for r in rows if r["mid"] == m), None)
+    if base is None or m not in plans_by_mid:
+        return out
+    bls = blockers_of(plans_by_mid[m], cand, tight=(st == "tight"))
+    if not bls:
+        out["note"] = "막는 기존 배송지 없음 (신규 자체 시간 조건·거리 문제) — 전체 최적화 검토"
+        return out
+    sup = support_mids(plans_by_mid) if sup is None else sup
+    others = {k: v for k, v in plans_by_mid.items() if k != m}
+    wds = cand.get("weekdays") or []
+    recv_mid = {}
+    for b in bls:
+        bc = {"id": b["key"], "name": b["name"], "lat": b["lat"], "lng": b["lng"], "target": b["target"],
+              "dwell": None, "daily_revenue": 0, "weekdays": wds}
+        recv_mid[b["key"]] = recommend(route_rows(others, bc, cost_by_mid, names, n_days, sup))["overall"]
+    out["blockers"] = [{"key": b["key"], "name": b["name"], "days": b["days"], "target": min_to_hm(b["target"]),
+                        "recv": recv_mid[b["key"]]} for b in bls]
+
+    def cpm(mid):
+        return (cost_by_mid.get(mid) or {}).get("cost_per_min")
+
+    combos = [(b,) for b in bls] + [(a, c) for i, a in enumerate(bls) for c in bls[i + 1:]]
+    props = []
+    for combo in combos:
+        keys = [b["key"] for b in combo]
+        if all(recv_mid[k] is not None for k in keys):
+            v = _variant(plans_by_mid[m], cand, out_keys=keys)
+            rv = _recv(others, combo, recv_mid, wds) if v else None
+            if v and rv is not None:
+                props.append(("move", combo, v, rv))
+        v = _variant(plans_by_mid[m], cand, back_keys=keys)
+        if v:
+            props.append(("reorder", combo, v, []))
+    items = []
+    for kind, combo, v, rv in props:
+        ok = v["ok_share"] >= OK_SHARE and all(x["ok_share"] >= OK_SHARE for x in rv)
+        safe = min([v["safe_share"]] + [x["safe_share"] for x in rv])
+        if not ok or (st == "tight" and safe <= (base.get("safe_share") or 0)):
+            continue
+        cost = None
+        if cpm(m) is not None and all(cpm(x["mid"]) is not None for x in rv):
+            cost = v["delta_med"] * cpm(m) + sum(x["delta_med"] * cpm(x["mid"]) for x in rv)
+        for x in rv:
+            x["route"] = names.get(x["mid"], str(x["mid"]))
+        items.append({"kind": kind, "mid": m, "route": names.get(m, str(m)),
+                      "stops": [{"key": b["key"], "name": b["name"], "days": b["days"],
+                                 "target": min_to_hm(b["target"])} for b in combo],
+                      "new": v, "recv": rv, "safe_min": safe,
+                      "net_min": v["delta_med"] + sum(x["delta_med"] for x in rv), "add_cost": cost,
+                      "base": {"ok_share": base["ok_share"], "safe_share": base.get("safe_share"),
+                               "delta_med": base["delta_med"]}})
+    items.sort(key=lambda x: (len(x["stops"]), -x["safe_min"], x["net_min"], x["kind"]))
+    out["items"] = items[:ADJ_MAX]
+    if not items:
+        out["note"] = (f"막는 배송지 {len(bls)}곳을 1~2곳 옮기거나 순서를 바꿔도 지킨 날 "
+                       f"{int(OK_SHARE * 100)}% 미만 — 전체 최적화(P9-4) 검토")
+    return out
