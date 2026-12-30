@@ -3,7 +3,7 @@ from datetime import date as date_type
 from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.deps import guard, require_admin
 from app.services import sim_service as svc
@@ -24,20 +24,19 @@ def get_base(kind: str = Query("all"), from_date: Optional[date_type] = Query(No
 
 
 class EvalIn(BaseModel):
+    """[P9-2] pydantic v2(requirements 2.13.5) — v1식 Config.fields는 v2에서 무시되어 본문 "from"이 버려졌음 → Field alias."""
+    model_config = ConfigDict(populate_by_name=True)
+
     kind: str = "all"
-    from_: Optional[str] = None
+    from_: Optional[str] = Field(None, alias="from")
     to: Optional[str] = None
     weekdays: Optional[List[int]] = None
     meal: str = "lunch"
     cands: List[dict[str, Any]]
 
-    class Config:
-        fields = {"from_": "from"}
-        allow_population_by_field_name = True
-
 
 @router.post("/evaluate")   # 계산만 (저장 없음) — simulation R
 def post_evaluate(body: EvalIn, _: str = Depends(require_admin)):
-    d = body.dict()
+    d = body.model_dump()
     d["from"] = d.pop("from_", None)
     return guard(svc.evaluate, d, fail="시뮬레이션 계산 실패")

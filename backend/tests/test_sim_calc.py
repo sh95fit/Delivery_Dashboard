@@ -245,3 +245,23 @@ def test_adjust_move_blocker():
     assert mv and mv[0]["new"]["ok_share"] == 1 and mv[0]["recv"][0]["mid"] == 2
     assert adj["items"][0]["kind"] == "move"
     assert sc.adjust(pl, cand, rows, {"status": "ok"}, {}, nm, 1)["items"] == []
+
+
+# [P9-2] 조정안 정리 · 좌표
+def test_drop_dominated():
+    def it(keys, ok, safe, net):
+        return {"stops": [{"key": k} for k in keys], "new": {"ok_share": ok}, "safe_min": safe, "net_min": net}
+    a, b, c = it([1], .84, .42, 7.4), it([1, 2], .84, .21, 13.7), it([1, 3], .95, .3, 9.0)
+    assert sc.drop_dominated([a, b, c]) == [a, c]
+
+
+def test_adjust_stops_have_coords():
+    r2 = _plan(2, [
+        {"id": 7, "lat": 37.50, "lng": 127.06, "done": 600.0, "target": None, "leg_min": 25.0, "leg_km": 8.0},
+        {"id": 8, "lat": 37.50, "lng": 127.065, "done": 610.0, "target": None, "leg_min": 3.0, "leg_km": 1.0},
+    ])
+    pl, nm, cand = {1: [_near(target_b=623.0)], 2: [r2]}, {1: "가", 2: "나"}, dict(C, target=612.0)
+    rows = sc.route_rows(pl, cand, {}, nm, 1)
+    adj = sc.adjust(pl, cand, rows, sc.recommend(rows), {}, nm, 1)
+    assert adj["blockers"][0]["lat"] == 37.50 and adj["items"]
+    assert all(s["lat"] is not None and s["lng"] is not None for it in adj["items"] for s in it["stops"])

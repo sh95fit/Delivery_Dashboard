@@ -668,7 +668,7 @@ def adjust(plans_by_mid, cand, rows, rec, cost_by_mid, names, n_days, sup=None) 
               "dwell": None, "daily_revenue": 0, "weekdays": wds}
         recv_mid[b["key"]] = recommend(route_rows(others, bc, cost_by_mid, names, n_days, sup))["overall"]
     out["blockers"] = [{"key": b["key"], "name": b["name"], "days": b["days"], "target": min_to_hm(b["target"]),
-                        "recv": recv_mid[b["key"]]} for b in bls]
+                        "recv": recv_mid[b["key"]], "lat": b["lat"], "lng": b["lng"]} for b in bls]
 
     def cpm(mid):
         return (cost_by_mid.get(mid) or {}).get("cost_per_min")
@@ -698,14 +698,30 @@ def adjust(plans_by_mid, cand, rows, rec, cost_by_mid, names, n_days, sup=None) 
             x["route"] = names.get(x["mid"], str(x["mid"]))
         items.append({"kind": kind, "mid": m, "route": names.get(m, str(m)),
                       "stops": [{"key": b["key"], "name": b["name"], "days": b["days"],
-                                 "target": min_to_hm(b["target"])} for b in combo],
+                                 "target": min_to_hm(b["target"]), "lat": b["lat"], "lng": b["lng"]} for b in combo],
                       "new": v, "recv": rv, "safe_min": safe,
                       "net_min": v["delta_med"] + sum(x["delta_med"] for x in rv), "add_cost": cost,
                       "base": {"ok_share": base["ok_share"], "safe_share": base.get("safe_share"),
                                "delta_med": base["delta_med"]}})
+    items = drop_dominated(items)   # [P9-2]
     items.sort(key=lambda x: (len(x["stops"]), -x["safe_min"], x["net_min"], x["kind"]))
     out["items"] = items[:ADJ_MAX]
     if not items:
         out["note"] = (f"막는 배송지 {len(bls)}곳을 1~2곳 옮기거나 순서를 바꿔도 지킨 날 "
                        f"{int(OK_SHARE * 100)}% 미만 — 전체 최적화(P9-4) 검토")
+    return out
+
+
+def drop_dominated(items: list) -> list:
+    """[P9-2] 조정안 정리 — 더 적은 배송지(부분 집합)로 지킨 날·최저 안전이 같거나 높고 순 추가 시간이 같거나 적은 안이 있으면 뺌.
+    P9-1h 여의도: 유밤+새담 순서 바꾸기(지킴 84% · 안전 21% · 13.7분)는 유밤만(84% · 42% · 7.4분)보다 모두 못함."""
+    def ks(x):
+        return {str(s["key"]) for s in x["stops"]}
+    out = []
+    for x in items:
+        if any(y is not x and len(y["stops"]) < len(x["stops"]) and ks(y) <= ks(x)
+               and y["new"]["ok_share"] >= x["new"]["ok_share"] and y["safe_min"] >= x["safe_min"]
+               and y["net_min"] <= x["net_min"] for y in items):
+            continue
+        out.append(x)
     return out

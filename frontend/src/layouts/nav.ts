@@ -27,7 +27,7 @@ export const NAV: NavSection[] = [
   {
     section: "도구",
     items: [
-      { to: "/tools/simulation", label: "시뮬레이션", hint: "신규 고객사 시뮬레이션", icon: "route", ready: false, step: "P9", page: "simulation" },
+      { to: "/tools/simulation", label: "시뮬레이션", hint: "신규 배송지 노선 판정 · 조정안 · 함께 배치", icon: "route", ready: true, page: "simulation" },   // [P9-2]
     ],
   },
   {
