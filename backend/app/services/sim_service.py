@@ -61,12 +61,6 @@ WHERE route_date BETWEEN :s AND :e AND status = 'ok' AND manager_id IS NOT NULL 
 
 # [P9-1c] 기간 유류비 0 (12월 미확정 — P9-1b 확인: 16개 노선 유류 합 0) → 직전 120일 중 유류비·도로 거리 둘 다 있는 날
 FUEL_BACK_DAYS = 120
-# [P9-1e] km당 유류비 = NAVER 유가 추정(ncp_fuel) ÷ 도로 거리 — 날마다 값 있음
-#   P9-1c는 주유한 날(fuel 몰아서 기록)만 골라 그날 거리로 나눠 약 3배 과대 (염슬기 505원 → 163원/km)
-SQL_FUEL_HIST = """SELECT manager_id, SUM(ncp_fuel) AS fuel, SUM(route_m) AS route_m,
-  MIN(work_date) AS s, MAX(work_date) AS e
-FROM fact_cost_day WHERE work_date BETWEEN :s AND :e AND manager_id IS NOT NULL
-  AND COALESCE(ncp_fuel, 0) > 0 AND COALESCE(route_m, 0) > 0 GROUP BY manager_id"""
 
 _cache: dict = {}
 _lock = threading.Lock()
@@ -186,7 +180,7 @@ def _build(s, e, wds, meal):
                 raw.append((d, mid, origin, rs))
     late = {}
     for k, v in obs.items():
-        n_late = sum(1 for sl, _ in v if sl < 0)
+        n_late = sum(1 for sl, _ in v if sc._late(sl))   # [P9-1g] 1분 이상 늦음
         if len(v) >= LATE_MIN_N and n_late * 2 >= len(v):
             late[k] = {"mid": k[0], "aid": k[1], "name": aname.get(k), "n": len(v), "late": n_late,
                        "target": sc.min_to_hm(median(t for _, t in v)),
@@ -252,9 +246,6 @@ def _costs(s, e):
     cost = {int(r["manager_id"]): dict(r) for r in dash_db.rows(SQL_COST, {"s": s, "e": e})}
     tms = {int(r["manager_id"]): float(r["ms"] or 0) for r in dash_db.rows(SQL_TIME, {"s": s, "e": e})}
     kms = {int(r["manager_id"]): float(r["m"] or 0) for r in dash_db.rows(SQL_KM, {"s": s, "e": e})}
-    hist = {int(r["manager_id"]): dict(r) for r in dash_db.rows(
-        SQL_FUEL_HIST, {"s": s - timedelta(days=FUEL_BACK_DAYS), "e": s - timedelta(days=1)})}
-    ncp = {int(r["manager_id"]): dict(r) for r in dash_db.rows(SQL_FUEL_HIST, {"s": s, "e": e})}
     fr = _fuel_rates(s, e)   # [P9-1f]
     rev = {int(r["manager_id"]): dict(r) for r in dash_db.rows(SQL_REV, {"s": s, "e": e})}
     out = {}
@@ -360,7 +351,7 @@ def _cand(c, i):
 
 
 ROW_KEYS = ("mid", "name", "route_days", "few", "support", "far", "n", "ok", "safe", "fail", "eligible", "score", "ranks",
-            "near_n", "near_name")
+            "near_n", "near_name", "fail_new", "fail_down", "blockers")   # [P9-1g] 실패 원인
 ROUND1 = ("ok_share", "safe_share", "delta_med", "delta_lo", "delta_hi", "delta_p25", "delta_p75",
           "after_med", "late_med")
 
@@ -402,10 +393,20 @@ def evaluate(body: dict):
         rows = sc.route_rows(data["plans"], c, data["costs"], data["names"], n_days, sup)
         rec = sc.recommend(rows)
         rows.sort(key=lambda r: (not r.get("eligible"), r.get("score", 999), r["mid"]))
+        sens = None
+        if c["target"] is None:   # [P9-1g] 희망 시각 미입력 → 시각별 가능 여부 (추천·조건부 + 기준별 1순위, 최대 3노선)
+            ms = [rec["overall"] or rec.get("fallback")] + [x["first"] for x in rec["criteria"]]
+            ms = list(dict.fromkeys(m for m in ms if m is not None))[:3]
+            sens = sc.target_sens(data["plans"], c, ms)
+            for x in sens:
+                x["name"] = data["names"].get(x["mid"], str(x["mid"]))
+                for b in x["by"]:
+                    b["ok_share"], b["safe_share"] = _r(b["ok_share"], 3), _r(b["safe_share"], 3)
         out.append({"id": c["id"], "name": c["name"], "lat": c["lat"], "lng": c["lng"],
                     "target": sc.min_to_hm(c["target"]), "weekdays": c["weekdays"],
                     "criteria": rec["criteria"], "overall": rec["overall"], "reason": rec["reason"],
                     "fallback": rec.get("fallback"),   # [P9-1e] 조건부 후보
+                    "status": rec["status"], "sens": sens,   # [P9-1g]
                     "rows": [_row_out(r) for r in rows]})
     steps = None
     if len(cands) > 1:
@@ -415,7 +416,8 @@ def evaluate(body: dict):
             st["ok_share"] = _r(st.get("ok_share"), 3)
             st["regret"] = _r(st.get("regret"))
             solo = next((o for o in out if o["id"] == st["id"]), None)   # [P9-1f] 개별 추천과 비교
-            st["solo"] = solo["overall"] if solo else None
+            st["solo"] = (solo["overall"] or solo.get("fallback")) if solo else None   # [P9-1g] 추천 없으면 조건부 후보
+            st["solo_status"] = solo["status"] if solo else None
             st["changed"] = st["solo"] is not None and st["solo"] != st["mid"]
             for t in st.get("top") or []:
                 for k2 in ("ok_share", "safe_share"):

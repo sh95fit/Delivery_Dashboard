@@ -27,6 +27,11 @@ ROAD_RATIO = ((300, 2.49), (1000, 1.68), (3000, 1.47), (10000, 1.45), (float("in
 OK_SHARE = 0.8      # 종합 추천 = 시간 조건 지킨 날 80% 이상
 FEW_SHARE = 0.5     # 기준 운행일의 절반 미만 = 운행 적은 노선 (대신·임시) → 종합 추천 제외
 NEAR_M = 1000
+# [P9-1g] 지연 = 완료 기록이 희망 시각(배송지 delivery_time)보다 1분 이상 늦음 — 관제 route_leg_calc.LATE_MIN = 1과 같은 기준
+#   P9-1g-0(12-02~12-29): 희망 시각은 배송지마다 1개 고정(점심 557/557), 점심 98.5% 제시간 → 이 시각까지 완료하는 마감
+LATE_GRACE = 1.0
+TIGHT_SAFE = 0.5    # 추천 노선 안전 비율이 이보다 낮으면 빠듯 (조정안 대상)
+SENS_TIMES = ("11:00", "11:30", "12:00", "12:30", "13:00")   # 신규 희망 시각 미입력 → 시각별 가능 여부 (점심 희망 시각 상위)
 # [P9-1b] 추가 시간 = (추정 앞→신규 + 추정 신규→뒤 − 추정 앞→뒤) × 실측 배율 + 머무는 시간
 #   P9-1은 추정 구간에서 실측(NAVER) 앞→뒤를 빼서 음수 → 0분·0원 (확인: 공용3 +0.0분, 이용희 +1.7분인데 +2.89km)
 #   배율 = 실측 앞→뒤 / 추정 앞→뒤, 0.8~2.5 제한 (추정 0.5 미만이면 1) → 추가 시간 ≥ 머무는 시간
@@ -95,6 +100,11 @@ def _slack(s):
     return None if s.get("target") is None else s["target"] - s["done"]
 
 
+def _late(x) -> bool:
+    """[P9-1g] 여유 x분이 지연인지 (1분 미만 늦음 = 제시간). None = 시간 조건 없음."""
+    return x is not None and x <= -LATE_GRACE
+
+
 def day_min_slack(plan):
     v = [x for x in (_slack(s) for s in plan["stops"]) if x is not None]
     return min(v) if v else None
@@ -137,14 +147,14 @@ def try_insert(plan: dict, cand: dict) -> dict | None:
         done = p_done + a1 + dw
         new_slack = None if tgt is None else tgt - done
         down = [x for x in slacks[k:] if x is not None]
-        newly = sum(1 for x in down if 0 <= x < delta)
+        newly = sum(1 for x in down if not _late(x) and _late(x - delta))   # [P9-1g] 1분 기준
         late_add = sum(max(0.0, delta - max(x, 0.0)) for x in down)
         if new_slack is not None:
             late_add += max(0.0, -new_slack)
         down_min = (min(down) - delta) if down else None
         after = [x for x in (new_slack, down_min) if x is not None]
         after_min = min(after) if after else None
-        fail = newly > 0 or (new_slack is not None and new_slack < 0)
+        fail = newly > 0 or _late(new_slack)
         r = {"k": k, "delta": delta, "dkm": dkm, "a1": a1, "km1": km1, "a2": a2, "km2": km2, "done": done,
              "new_slack": new_slack, "down_min": down_min, "after_min": after_min, "late_add": late_add,
              "newly": newly, "fail": fail, "safe": (not fail) and (after_min is None or after_min >= SAFE_MIN),
@@ -191,6 +201,21 @@ def summarize(plans: list[dict], cand: dict) -> dict | None:
     ok = sum(1 for _, i in res if not i["fail"])
     safe = sum(1 for _, i in res if i["safe"])
     afters = [i["after_min"] for _, i in res if i["after_min"] is not None]
+    # [P9-1g] 실패 원인 — 신규 늦음 / 뒤 배송지 늦어짐 + 막는 배송지 (조건부 사유·조정안 입력)
+    f_new = f_down = 0
+    blk: dict = {}
+    for p, i in res:
+        if not i["fail"]:
+            continue
+        if _late(i["new_slack"]):
+            f_new += 1
+        if i["newly"]:
+            f_down += 1
+            for st in p["stops"][i["k"]:]:
+                x = _slack(st)
+                if x is not None and not _late(x) and _late(x - i["delta"]):
+                    nm = st.get("name") or str(st.get("id"))
+                    blk[nm] = blk.get(nm, 0) + 1
     med = _q(ds, .5)
     p, ins = min(res, key=lambda x: (abs(x[1]["delta"] - med), x[0]["day"]))
     k = ins["k"]
@@ -202,6 +227,8 @@ def summarize(plans: list[dict], cand: dict) -> dict | None:
             "delta_p25": _q(ds, .25), "delta_p75": _q(ds, .75),
             "dkm_med": _q([i["dkm"] for _, i in res], .5),
             "after_med": _q(afters, .5), "late_med": _q([i["late_add"] for _, i in res], .5),
+            "fail_new": f_new, "fail_down": f_down,
+            "blockers": sorted(blk.items(), key=lambda x: (-x[1], x[0]))[:3],
             "sample": {"day": p["day"], "k": k, "n_stops": len(p["stops"]), "delta": ins["delta"],
                        "new_slack": ins["new_slack"], "eta": min_to_hm(ins["done"]),
                        "prev": _pt(prev), "next": _pt(nxt)}}
@@ -339,7 +366,8 @@ def _neg(v):
 # (키, 이름, 주 값(작을수록 좋음), 보조 값, 동률 폭)
 CRITERIA = (
     ("near", "가장 가까운 노선", lambda r: r["near_m"], lambda r: -r["near_n"], 200.0),
-    ("delay", "지연 최소", lambda r: -r["ok_share"], lambda r: (r["late_med"] or 0, r["delta_med"]), 0.05),
+    ("delay", "지연 최소", lambda r: -(r.get("safe_share") or 0),   # [P9-1g] 안전 비율 우선 (P9-1f 역삼: 안전 58% 노선이 1순위)
+     lambda r: (-r["ok_share"], r["late_med"] or 0, r["delta_med"]), 0.05),
     ("move", "이동 증가 최소", lambda r: r["delta_med"], lambda r: r["dkm_med"] or 0, 1.0),
     ("cost", "물류 효율", lambda r: r["add_cost"], lambda r: r["dkm_med"] or 0, 300.0),   # 추가 비용 = 전체 비율 변화와 같은 순위
     ("slack", "여유 최대", lambda r: _neg(r["after_med"]), lambda r: r["delta_med"], 5.0),
@@ -347,8 +375,13 @@ CRITERIA = (
 
 
 def recommend(rows: list[dict]) -> dict:
-    """기준별 1·2순위 + 종합 (시간 조건 80% 이상 · 운행 적음·대신·원거리 아님 중 순위 합 최소)."""
-    out = {"criteria": [], "overall": None, "reason": None, "fallback": None}
+    """기준별 1·2순위 + 종합. [P9-1g] status (규칙: SIMULATION_RULES.md 6장)
+    ok          추천 = 지킨 날 OK_SHARE 이상 · 운행 적음·대신·원거리 아님 중 순위 합 최소 (동점 = 안전 → 지킨 → 추가 시간)
+    tight       추천이지만 안전 비율 < TIGHT_SAFE → 조정안 대상
+    conditional 추천 없음 · 가까운 담당 노선 있음 → fallback = 지킨 비율 최고 → 조정안 대상
+    far         가까운 담당 노선 없음 (원거리·대신·운행 적음뿐)
+    none        평가할 운행일 없음"""
+    out = {"criteria": [], "overall": None, "reason": None, "fallback": None, "status": "none"}
     if not rows:
         out["reason"] = "평가할 운행일 없음 (요일·기간 확인)"
         return out
@@ -367,17 +400,33 @@ def recommend(rows: list[dict]) -> dict:
         r["eligible"] = r["ok_share"] >= OK_SHARE and not _bad(r)
     pool = [r for r in rows if r["eligible"]]
     if pool:
-        # [P9-1e] 동점 = 안전 비율 → 지킨 비율 → 추가 시간 (P9-1d: 역삼 9점 동점에서 여유 7.3분 염슬기가 여유 60분 최환영을 이김)
-        out["overall"] = min(pool, key=lambda r: (r["score"], -(r.get("safe_share") or 0), -r["ok_share"],
-                                                  r["delta_med"], r["mid"]))["mid"]
-    else:
-        # [P9-1e] 조건부 후보 = 원거리·대신·운행 적음 아닌 노선 중 지킨 비율 최고 (화면 "조건부" · 동선 최적화 출발점)
-        alt = [r for r in rows if not _bad(r)]
-        out["fallback"] = min(alt, key=lambda r: (-r["ok_share"], r["delta_med"], r["mid"]))["mid"] if alt else None
-        out["reason"] = (f"시간 조건을 지킨 날 {int(OK_SHARE * 100)}% 이상이면서 자주 가는 배송지 "
-                         f"{FAR_M // 1000}km 안 · 추가 {int(FAR_MIN)}분 이하인 담당 노선 없음")
+        best = min(pool, key=lambda r: (r["score"], -(r.get("safe_share") or 0), -r["ok_share"],
+                                        r["delta_med"], r["mid"]))
+        out["overall"] = best["mid"]
+        ss = best.get("safe_share") or 0
+        if ss < TIGHT_SAFE:
+            out["status"] = "tight"
+            out["reason"] = f"추천 노선 안전 비율 {ss:.0%} — 남는 여유 {SAFE_MIN:g}분 미만인 날이 많음 (조정안 확인)"
+        else:
+            out["status"] = "ok"
+        return out
+    alt = [r for r in rows if not _bad(r)]
+    if not alt:
+        out["status"] = "far"
+        out["reason"] = (f"자주 가는 배송지 {FAR_M // 1000}km 안 · 추가 {int(FAR_MIN)}분 이하인 담당 노선 없음 "
+                         "(원거리·대신·운행 적은 노선만 있음)")
+        return out
+    fb = min(alt, key=lambda r: (-r["ok_share"], -(r.get("safe_share") or 0), r["delta_med"], r["mid"]))
+    out["fallback"], out["status"] = fb["mid"], "conditional"
+    why = []
+    if fb.get("fail_down"):
+        bn = ", ".join(n for n, _ in fb.get("blockers") or [])
+        why.append(f"뒤 배송지 늦어짐 {fb['fail_down']}일" + (f" ({bn})" if bn else ""))
+    if fb.get("fail_new"):
+        why.append(f"신규 늦음 {fb['fail_new']}일")
+    out["reason"] = (f"시간 조건 지킨 날 {int(OK_SHARE * 100)}% 이상인 담당 노선 없음 — 가장 나은 "
+                     f"{fb.get('name', fb['mid'])} {fb['ok_share']:.0%}" + (" · " + " · ".join(why) if why else ""))
     return out
-
 
 def _top(rows, n=3):
     """[P9-1f] 함께 배치 단계별 비교 (화면 설명용) — 종합과 같은 순서: 가능 → 점수 → 안전 → 지킨 비율 → 추가 시간."""
@@ -415,18 +464,18 @@ def assign_all(plans_by_mid: dict, cands: list[dict], cost_by_mid: dict, names: 
                 others = [x["delta_med"] for x in rows if x["eligible"] and x["mid"] != r["mid"]]
                 regret, ok = ((min(others) - r["delta_med"]) if others else float("inf")), True
             else:
-                r = min(rows, key=lambda x: (_bad(x), -x["ok_share"], x["delta_med"], x["mid"]))
+                r = min(rows, key=lambda x: (_bad(x), -x["ok_share"], -(x.get("safe_share") or 0), x["delta_med"], x["mid"]))
                 regret, ok = float("-inf"), False
             t = c.get("target")
             key = (-regret, t if t is not None else 10 ** 9, str(c.get("id")))
             if pick is None or key < pick[0]:
-                pick = (key, c, r, ok, regret, rows)
+                pick = (key, c, r, ok, regret, rows, rec["status"])
         if pick is None:
             for c in left:
                 steps.append({"id": c.get("id"), "name": c.get("name"), "mid": None, "route": None,
                               "reason": "평가할 운행일 없음", "order": len(steps) + 1})
             break
-        _, c, r, ok, regret, rows_at = pick
+        _, c, r, ok, regret, rows_at, stt = pick
         wds = c.get("weekdays")
         new_ps = []
         for p in plans[r["mid"]]:
@@ -441,6 +490,21 @@ def assign_all(plans_by_mid: dict, cands: list[dict], cost_by_mid: dict, names: 
         steps.append({"id": c.get("id"), "name": c.get("name"), "mid": r["mid"], "route": r["name"],
                       "delta_med": r["delta_med"], "ok_share": r["ok_share"], "eligible": ok,
                       "regret": None if math.isinf(regret) else regret, "order": len(steps) + 1,
-                      "top": _top(rows_at)})
+                      "top": _top(rows_at), "status": stt})   # [P9-1g]
         left = [x for x in left if x is not c]
     return {"steps": steps, "plans": plans}
+
+
+def target_sens(plans_by_mid: dict, cand: dict, mids, times=SENS_TIMES) -> list[dict]:
+    """[P9-1g] 신규 희망 시각 미입력 → 시각별 지킨·안전 비율 (P9-1g-0 여의도 공용4: 시각 없음 100% · 11:30 68%)."""
+    out = []
+    for mid in mids:
+        if mid not in plans_by_mid:
+            continue
+        by = []
+        for tm in times:
+            s = summarize(plans_by_mid[mid], dict(cand, target=hm_to_min(tm)))
+            by.append({"target": tm, "ok_share": s["ok_share"] if s else None,
+                       "safe_share": s["safe_share"] if s else None})
+        out.append({"mid": mid, "by": by})
+    return out

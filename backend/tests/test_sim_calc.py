@@ -169,7 +169,7 @@ def test_overall_tie_prefers_safe():
     a = _row(1, ok_share=0.96, safe_share=0.5, after_med=7.0)
     b = _row(2, near_m=450.0, delta_med=10.0, dkm_med=1.7, add_cost=2000.0, after_med=60.0)
     rec = sc.recommend([a, b])
-    assert a["score"] == b["score"] == 6 and rec["overall"] == 2
+    assert b["score"] < a["score"] and rec["overall"] == 2   # [P9-1g] 지연 기준 = 안전 비율 → b 단독 1순위
 
 
 def test_fallback_when_none_eligible():
@@ -184,3 +184,38 @@ def test_assign_steps_have_top():
     st = sc.assign_all(pl, [C], costs, {1: "가", 2: "나"}, 1)["steps"][0]
     assert st["top"] and st["top"][0]["mid"] == st["mid"]
     assert {"score", "delta_med", "after_med", "safe_share", "eligible"} <= set(st["top"][0])
+    assert st["status"] in ("ok", "tight")   # [P9-1g]
+
+
+# [P9-1g] 지연 1분 기준 · 지연 기준 = 안전 비율 · 결과 상태 · 실패 원인 · 시각 민감도
+def test_late_grace_one_minute():
+    assert not sc._late(None) and not sc._late(-0.5) and sc._late(-1.0)
+    d = sc.try_insert(_near(), C)["delta"]
+    ins = sc.try_insert(_near(target_b=620.0 + d - 0.5), dict(C, target=612.0))
+    assert ins["k"] == 1 and not ins["fail"]
+
+
+def test_delay_criterion_prefers_safe():
+    a = _row(1, ok_share=0.947, safe_share=0.579)
+    b = _row(2, ok_share=0.944, safe_share=0.944)
+    first = {c["key"]: c["first"] for c in sc.recommend([a, b])["criteria"]}
+    assert first["delay"] == 2
+
+
+def test_status_tight_conditional_far_none():
+    assert sc.recommend([_row(1, safe_share=0.4)])["status"] == "tight"
+    r = sc.recommend([_row(1, ok_share=0.7, fail_down=6, blockers=[("서울새담치과", 3)])])
+    assert r["status"] == "conditional" and r["fallback"] == 1 and "서울새담치과" in r["reason"]
+    r = sc.recommend([_row(1, near_m=5000.0)])
+    assert r["status"] == "far" and r["fallback"] is None
+    assert sc.recommend([])["status"] == "none"
+
+
+def test_summarize_fail_causes():
+    s = sc.summarize([_near(target_b=623.0)], dict(C, target=625.0))
+    assert s["fail_down"] == 1 and s["fail_new"] == 0 and s["blockers"][0][0] == "x"
+
+
+def test_target_sens():
+    by = sc.target_sens({1: [_near()]}, C, [1], ("10:00", "13:00"))[0]["by"]
+    assert by[0]["ok_share"] == 0 and by[1]["ok_share"] == 1
