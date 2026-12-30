@@ -175,3 +175,12 @@ def test_overall_tie_prefers_safe():
 def test_fallback_when_none_eligible():
     rec = sc.recommend([_row(1, ok_share=0.7), _row(2, ok_share=0.5, near_m=5000.0)])
     assert rec["overall"] is None and rec["fallback"] == 1
+
+# [P9-1f] 함께 배치 단계별 비교 — 첫 줄 = 고른 노선
+def test_assign_steps_have_top():
+    pl = {1: [_near()], 2: [_mid("2026-11-02")]}
+    costs = {1: {"cost_per_min": 300, "cost_day": 100000, "rev_day": 2000000},
+             2: {"cost_per_min": 200, "cost_day": 100000, "rev_day": 2000000}}
+    st = sc.assign_all(pl, [C], costs, {1: "가", 2: "나"}, 1)["steps"][0]
+    assert st["top"] and st["top"][0]["mid"] == st["mid"]
+    assert {"score", "delta_med", "after_med", "safe_share", "eligible"} <= set(st["top"][0])

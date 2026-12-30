@@ -379,6 +379,15 @@ def recommend(rows: list[dict]) -> dict:
     return out
 
 
+def _top(rows, n=3):
+    """[P9-1f] 함께 배치 단계별 비교 (화면 설명용) — 종합과 같은 순서: 가능 → 점수 → 안전 → 지킨 비율 → 추가 시간."""
+    o = sorted(rows, key=lambda r: (not r.get("eligible"), r.get("score", 999), -(r.get("safe_share") or 0),
+                                    -r["ok_share"], r["delta_med"], r["mid"]))[:n]
+    return [{"mid": r["mid"], "name": r["name"], "score": r.get("score"), "eligible": r.get("eligible"),
+             "ok_share": r["ok_share"], "safe_share": r.get("safe_share"), "delta_med": r["delta_med"],
+             "after_med": r.get("after_med")} for r in o]
+
+
 def assign_all(plans_by_mid: dict, cands: list[dict], cost_by_mid: dict, names: dict, n_days: int) -> dict:
     """여러 곳 순차 배치. [P9-1d] 노선 선택 = 종합 추천(recommend)과 같은 규칙 (P9-1c: 역삼 개별 최환영 ↔ 함께 배치 염슬기).
     순서 = 손해(regret) 큰 곳부터: 다른 가능 노선의 최소 추가 시간 − 종합 노선 추가 시간 (다른 가능 노선 없으면 맨 먼저,
@@ -411,13 +420,13 @@ def assign_all(plans_by_mid: dict, cands: list[dict], cost_by_mid: dict, names: 
             t = c.get("target")
             key = (-regret, t if t is not None else 10 ** 9, str(c.get("id")))
             if pick is None or key < pick[0]:
-                pick = (key, c, r, ok, regret)
+                pick = (key, c, r, ok, regret, rows)
         if pick is None:
             for c in left:
                 steps.append({"id": c.get("id"), "name": c.get("name"), "mid": None, "route": None,
                               "reason": "평가할 운행일 없음", "order": len(steps) + 1})
             break
-        _, c, r, ok, regret = pick
+        _, c, r, ok, regret, rows_at = pick
         wds = c.get("weekdays")
         new_ps = []
         for p in plans[r["mid"]]:
@@ -431,6 +440,7 @@ def assign_all(plans_by_mid: dict, cands: list[dict], cost_by_mid: dict, names: 
             memo.pop(k)
         steps.append({"id": c.get("id"), "name": c.get("name"), "mid": r["mid"], "route": r["name"],
                       "delta_med": r["delta_med"], "ok_share": r["ok_share"], "eligible": ok,
-                      "regret": None if math.isinf(regret) else regret, "order": len(steps) + 1})
+                      "regret": None if math.isinf(regret) else regret, "order": len(steps) + 1,
+                      "top": _top(rows_at)})
         left = [x for x in left if x is not c]
     return {"steps": steps, "plans": plans}

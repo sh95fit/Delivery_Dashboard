@@ -207,6 +207,47 @@ def _build(s, e, wds, meal):
             "origin": list(origins.most_common(1)[0][0]) if origins else None}
 
 
+SQL_FUEL_MONTH = """SELECT manager_id, to_char(work_date, 'YYYY-MM') AS ym,
+  SUM(COALESCE(fuel, 0) + COALESCE(fuel_est, 0)) AS fuel, SUM(COALESCE(ncp_fuel, 0)) AS ncp,
+  SUM(COALESCE(route_m, 0)) AS route_m
+FROM fact_cost_day WHERE work_date BETWEEN :s AND :e AND manager_id IS NOT NULL GROUP BY manager_id, ym"""
+
+
+def _fuel_rates(s, e):
+    """[P9-1f] km당 유류비 = 실제 유류비 월 합 ÷ 같은 달 도로 거리 (유류비 기록 있는 달만, 직전 120일이 걸친 달부터).
+    P9-1e 진단 정정: 실제 ÷ NAVER 추정 = 1.26~2.72배 (9~11월, 출퇴근·복귀 등 배송 구간 밖 주행 포함) → NAVER만 쓰면 약 절반 과소.
+    실제 기록 없는 노선 = NAVER 추정 km당 × 기록 노선들의 보정 배수 중앙 (참고값).
+    반환 {mid: (km당 원, 출처, NAVER 추정 km당)}."""
+    s0 = (s - timedelta(days=FUEL_BACK_DAYS)).replace(day=1)
+    by = defaultdict(lambda: {"fuel": 0.0, "ncp_f": 0.0, "m_f": 0.0, "ncp": 0.0, "m": 0.0, "yms": []})
+    for r in dash_db.rows(SQL_FUEL_MONTH, {"s": s0, "e": e}):
+        v = by[int(r["manager_id"])]
+        f, n, m = float(r["fuel"] or 0), float(r["ncp"] or 0), float(r["route_m"] or 0)
+        if m <= 0:
+            continue
+        if n > 0:
+            v["ncp"] += n
+            v["m"] += m
+        if f > 0:
+            v["fuel"] += f
+            v["ncp_f"] += n
+            v["m_f"] += m
+            v["yms"].append(r["ym"])
+    ratios = [v["fuel"] / v["ncp_f"] for v in by.values() if v["fuel"] > 0 and v["ncp_f"] > 0]
+    k = median(ratios) if ratios else None
+    out = {}
+    for mid, v in by.items():
+        ncp_km = v["ncp"] / (v["m"] / 1000) if v["m"] > 0 and v["ncp"] > 0 else None
+        if v["fuel"] > 0 and v["m_f"] > 0:
+            yms = sorted(v["yms"])
+            out[mid] = (v["fuel"] / (v["m_f"] / 1000), f"실제 유류비 {yms[0]}~{yms[-1]} ({len(yms)}개월)", ncp_km)
+        elif ncp_km is not None and k:
+            out[mid] = (ncp_km * k, f"NAVER 추정 × 보정 {k:.2f} (실제 기록 없음 · 참고)", ncp_km)
+        elif ncp_km is not None:
+            out[mid] = (ncp_km, "NAVER 추정 (보정 없음 · 참고)", ncp_km)
+    return out
+
+
 def _costs(s, e):
     cost = {int(r["manager_id"]): dict(r) for r in dash_db.rows(SQL_COST, {"s": s, "e": e})}
     tms = {int(r["manager_id"]): float(r["ms"] or 0) for r in dash_db.rows(SQL_TIME, {"s": s, "e": e})}
@@ -214,6 +255,7 @@ def _costs(s, e):
     hist = {int(r["manager_id"]): dict(r) for r in dash_db.rows(
         SQL_FUEL_HIST, {"s": s - timedelta(days=FUEL_BACK_DAYS), "e": s - timedelta(days=1)})}
     ncp = {int(r["manager_id"]): dict(r) for r in dash_db.rows(SQL_FUEL_HIST, {"s": s, "e": e})}
+    fr = _fuel_rates(s, e)   # [P9-1f]
     rev = {int(r["manager_id"]): dict(r) for r in dash_db.rows(SQL_REV, {"s": s, "e": e})}
     out = {}
     for mid in set(cost) | set(rev):
@@ -222,15 +264,10 @@ def _costs(s, e):
         fu, rm = float(c.get("fuel") or 0), float(c.get("route_m") or 0) or kms.get(mid, 0.0)
         rd, rv = int(r.get("days") or 0), float(r.get("rev") or 0)
         ms = tms.get(mid, 0.0)
-        fpk, fsrc = None, None
-        for row in (ncp.get(mid), hist.get(mid)):   # 기간 → 직전 120일
-            if row and float(row["route_m"] or 0) > 0 and float(row["fuel"] or 0) > 0:
-                fpk = float(row["fuel"]) / (float(row["route_m"]) / 1000)
-                fsrc = f"NAVER 유가 추정 {row['s']}~{row['e']}"
-                break
+        fpk, fsrc, fncp = fr.get(mid, (None, None, None))
         out[mid] = {"cost_day": ct / days if days and ct > 0 else None, "rev_day": rv / rd if rd else None,
                     "cost_per_min": ct / (ms / 60000) if ms > 0 and ct > 0 else None,   # [P9-1c] 0원 = 미확정
-                    "fuel_per_km": fpk, "fuel_src": fsrc, "cost_days": days,
+                    "fuel_per_km": fpk, "fuel_src": fsrc, "fuel_ncp_per_km": fncp, "cost_days": days,
                     "km_src": "cost_day" if c.get("route_m") else ("legs" if kms.get(mid) else None)}
     # [P9-1d] km당 유류비 없는 노선(직전 120일 기록 없음 — 자차·전기차 등 추정) = 확정 노선들의 중앙값
     known = [v["fuel_per_km"] for v in out.values() if v["fuel_per_km"]]
@@ -377,6 +414,13 @@ def evaluate(body: dict):
             st["delta_med"] = _r(st.get("delta_med"))
             st["ok_share"] = _r(st.get("ok_share"), 3)
             st["regret"] = _r(st.get("regret"))
+            solo = next((o for o in out if o["id"] == st["id"]), None)   # [P9-1f] 개별 추천과 비교
+            st["solo"] = solo["overall"] if solo else None
+            st["changed"] = st["solo"] is not None and st["solo"] != st["mid"]
+            for t in st.get("top") or []:
+                for k2 in ("ok_share", "safe_share"):
+                    t[k2] = _r(t.get(k2), 3)
+                t["delta_med"], t["after_med"] = _r(t.get("delta_med")), _r(t.get("after_med"))
     return {"meta": {"kind": kind, "from": s.isoformat(), "to": e.isoformat(), "weekdays": wds, "meal": meal,
                      "days": n_days, "build_s": data["build_s"], "calc_s": round(time.time() - t0, 2),
                      "late_ignored": data["late"], "origin": data["origin"]},
