@@ -19,8 +19,10 @@ def get_geocode(q: str = Query(...), _: str = Depends(require_admin)):
 @router.get("/base")
 def get_base(kind: str = Query("all"), from_date: Optional[date_type] = Query(None, alias="from"),
              to_date: Optional[date_type] = Query(None, alias="to"), weekdays: Optional[str] = Query(None),
-             meal: str = Query("lunch"), _: str = Depends(require_admin)):
-    return guard(svc.base, kind, from_date, to_date, weekdays, meal, fail="기준 배송지 조회 실패")
+             meal: str = Query("lunch"), regroup: bool = Query(True), drop_late: bool = Query(True),
+             drop_ended: bool = Query(False), _: str = Depends(require_admin)):
+    opts = {"regroup": regroup, "drop_late": drop_late, "drop_ended": drop_ended}   # [P9-4a]
+    return guard(svc.base, kind, from_date, to_date, weekdays, meal, opts, fail="기준 배송지 조회 실패")
 
 
 class EvalIn(BaseModel):
@@ -33,6 +35,11 @@ class EvalIn(BaseModel):
     weekdays: Optional[List[int]] = None
     meal: str = "lunch"
     cands: List[dict[str, Any]]
+    regroup: bool = True              # [P9-4a] 대신 운행 날 = 원래 노선 · 섞임 날 제외
+    drop_late: bool = True            # 매번 늦는 배송지 희망 시각 판정 제외
+    drop_ended: bool = False          # 이용 종료 후보(기간 마지막 7일 배송 없음) 빼고 판정
+    min_ok: Optional[float] = None    # 조건: 지킨 날 비율 이상 (0~1)
+    max_add: Optional[float] = None   # 조건: 추가 분 이하
 
 
 @router.post("/evaluate")   # 계산만 (저장 없음) — simulation R
@@ -52,6 +59,11 @@ class VerifyIn(BaseModel):
     weekdays: Optional[List[int]] = None
     meal: str = "lunch"
     cand: dict[str, Any]
+    regroup: bool = True              # [P9-4a] 대신 운행 날 = 원래 노선 · 섞임 날 제외
+    drop_late: bool = True            # 매번 늦는 배송지 희망 시각 판정 제외
+    drop_ended: bool = False          # 이용 종료 후보(기간 마지막 7일 배송 없음) 빼고 판정
+    min_ok: Optional[float] = None    # 조건: 지킨 날 비율 이상 (0~1)
+    max_add: Optional[float] = None   # 조건: 추가 분 이하
     mids: Optional[List[int]] = None
 
 

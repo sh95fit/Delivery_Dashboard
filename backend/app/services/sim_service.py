@@ -34,6 +34,12 @@ ALL_DAYS = 28
 MAX_DAYS = 92
 MAX_CANDS = 10
 LATE_MIN_N = 5
+ENDED_DAYS = 7      # [P9-4a] 기간 마지막 7일 배송 없음 = 이용 종료 후보 (12월: 569곳 중 95곳)
+# [P9-4a] 담당자 지정 — 희망 시각을 판정에서 뺄 배송지 (노선 무관, 사유 필수)
+TARGET_IGNORE = {
+    2279: "점심 기준 시각 아님 — 09:30 (담당자 확인 2026-12-31)",   # 메종프리베의원(본원)
+    2261: "점심 기준 시각 아님 — 09:30 (담당자 확인 2026-12-31)",   # 메종프리베의원(사무실)
+}
 CACHE_TTL = 600
 CACHE_KEEP = 4
 MEALS = ("lunch", "dinner")
@@ -132,6 +138,7 @@ def _build(s, e, wds, meal):
             continue
         by_day[d][int(r["manager_id"])].append(r)
     names, aname, obs, raw, origins = {}, {}, defaultdict(list), [], Counter()
+    last = {}   # [P9-4a] 배송지별 마지막 배송일
     for d in sorted(by_day):
         stops = day_cache.get_day(d).get("stops") or []
         by = {stop_id(x): x for x in stops}
@@ -168,38 +175,43 @@ def _build(s, e, wds, meal):
                     aid = int(x["address_id"])
                     aids.append(aid)
                     nm = nm or x.get("address_name")
-                    aname[(mid, aid)] = x.get("address_name")
+                    aname[aid] = x.get("address_name")
+                    last[aid] = d
                     t = target_at(d, x.get("delivery_time"))
                     if t is not None:
                         tm = _mins(t)
                         tg[aid] = tm
-                        obs[(mid, aid)].append((tm - done, tm))
+                        if aid not in TARGET_IGNORE:
+                            obs[aid].append((tm - done, tm, mid))   # [P9-4a] 배송지 단위
                 rs.append({"aids": aids, "tg": tg, "name": nm, "lat": lat, "lng": lng, "done": done,
                            "leg_min": lm, "leg_km": lk})
             if rs:
                 raw.append((d, mid, origin, rs))
     late = {}
-    for k, v in obs.items():
-        n_late = sum(1 for sl, _ in v if sc._late(sl))   # [P9-1g] 1분 이상 늦음
+    for aid, v in obs.items():   # [P9-4a] 배송지 단위 — P9-4-2: 노선 단위라 메종프리베가 다른 노선 날엔 남았음
+        n_late = sum(1 for sl, _, _ in v if sc._late(sl))   # [P9-1g] 1분 이상 늦음
         if len(v) >= LATE_MIN_N and n_late * 2 >= len(v):
-            late[k] = {"mid": k[0], "aid": k[1], "name": aname.get(k), "n": len(v), "late": n_late,
-                       "target": sc.min_to_hm(median(t for _, t in v)),
-                       "slack_med": round(median(sl for sl, _ in v), 1)}
+            mids = Counter(m for _, _, m in v)
+            late[aid] = {"mid": mids.most_common(1)[0][0], "mids": sorted(mids), "aid": aid, "name": aname.get(aid),
+                         "n": len(v), "late": n_late, "target": sc.min_to_hm(median(t for _, t, _ in v)),
+                         "slack_med": round(median(sl for sl, _, _ in v), 1)}
     plans = defaultdict(list)
     for d, mid, origin, rs in raw:
         st = []
         for x in rs:
-            ts = [t for a, t in x["tg"].items() if (mid, a) not in late]
+            ts = [t for a, t in x["tg"].items() if a not in TARGET_IGNORE]
             st.append({"id": x["aids"][0] if x["aids"] else None, "aids": x["aids"], "name": x["name"],
                        "lat": x["lat"], "lng": x["lng"], "done": x["done"], "target": min(ts) if ts else None,
-                       "leg_min": x["leg_min"], "leg_km": x["leg_km"], "new": False})
+                       "tg": x["tg"], "leg_min": x["leg_min"], "leg_km": x["leg_km"], "new": False})
         plans[mid].append({"key": f"{d}:{mid}", "day": d.isoformat(), "wd": d.weekday(), "mid": mid,
                            "origin": origin, "stops": st})
+    cut_d = e - timedelta(days=ENDED_DAYS - 1)
     return {"plans": dict(plans), "names": names,
-            "late": sorted(late.values(), key=lambda x: (x["mid"], x["slack_med"])),
+            "late": sorted(late.values(), key=lambda x: (x["mid"], x["slack_med"])), "late_aids": set(late),
+            "ended": {a: d for a, d in last.items() if d < cut_d}, "anames": aname,
+            "target_ignored": [{"aid": a, "name": aname.get(a), "why": w} for a, w in TARGET_IGNORE.items() if a in aname],
             "days": sorted({d.isoformat() for d, *_ in raw}),
-            "origin": list(origins.most_common(1)[0][0]) if origins else None}
-
+            "origin": list(origins.most_common(1)[0][0]) if origins else None, "_views": {}}
 
 SQL_FUEL_MONTH = """SELECT manager_id, to_char(work_date, 'YYYY-MM') AS ym,
   SUM(COALESCE(fuel, 0) + COALESCE(fuel_est, 0)) AS fuel, SUM(COALESCE(ncp_fuel, 0)) AS ncp,
@@ -289,6 +301,87 @@ def _plans(kind, s, e, wds, meal):
     return data
 
 
+# ---------- [P9-4a] 판정 보기 — 날 분류 · 희망 시각 제외 · 이용 종료 (SIMULATION_RULES.md 14장) ----------
+OPT_DEFAULT = {"regroup": True, "drop_late": True, "drop_ended": False}
+
+
+def _opts(src) -> dict:
+    o = dict(OPT_DEFAULT)
+    for k in o:
+        v = (src or {}).get(k)
+        if v is not None:
+            o[k] = v if isinstance(v, bool) else str(v).lower() in ("1", "true", "yes", "on")
+    return o
+
+
+def _cond(src) -> dict:
+    c = {"min_ok": None, "max_add": None}
+    mo, ma = (src or {}).get("min_ok"), (src or {}).get("max_add")
+    if mo not in (None, ""):
+        mo = float(mo)
+        if not 0 <= mo <= 1:
+            raise ValueError("지킨 날 조건은 0~1 사이입니다")
+        c["min_ok"] = mo
+    if ma not in (None, ""):
+        ma = float(ma)
+        if not 0 < ma <= 180:
+            raise ValueError("최대 추가 시간은 1~180분입니다")
+        c["max_add"] = ma
+    return c
+
+
+def _trim(p, drop_t, ended):
+    st = []
+    for s in p["stops"]:
+        if drop_t and drop_t & set(s.get("aids") or ()):
+            ts = [t for a, t in (s.get("tg") or {}).items() if a not in drop_t and a not in TARGET_IGNORE]
+            s = dict(s, target=min(ts) if ts else None)
+        st.append(s)
+    q = {**p, "stops": st}
+    if ended:
+        for s in st:
+            aids = s.get("aids") or []
+            if aids and all(a in ended for a in aids):
+                q, _ = sc.remove_stop(q, sc._skey(s))
+    return q
+
+
+def _view(data, opts):
+    key = (opts["regroup"], opts["drop_late"], opts["drop_ended"])
+    with _lock:
+        hit = data["_views"].get(key)
+    if hit is not None:
+        return hit
+    raw = data["plans"]
+    cls = sc.classify_days(raw)
+    plans = sc.regroup(raw, cls) if opts["regroup"] else raw
+    drop_t = data["late_aids"] if opts["drop_late"] else set()
+    ended = set(data["ended"]) if opts["drop_ended"] else set()
+    if drop_t or ended:
+        plans = {m: [q for q in (_trim(p, drop_t, ended) for p in ps) if q["stops"]] for m, ps in plans.items()}
+        plans = {m: ps for m, ps in plans.items() if ps}
+    summ: dict = {}
+    for mid, ps in raw.items():
+        for p in ps:
+            kd, dom, _ = cls[p["key"]]
+            v = summ.setdefault(mid, {"own": 0, "cover_out": 0, "mixed": 0, "cover_in": 0})
+            v[{"own": "own", "cover": "cover_out", "mixed": "mixed"}[kd]] += 1
+            if kd == "cover":
+                summ.setdefault(dom, {"own": 0, "cover_out": 0, "mixed": 0, "cover_in": 0})["cover_in"] += 1
+    out = {"plans": plans, "day_class": summ}
+    with _lock:
+        data["_views"][key] = out
+    return out
+
+
+def _meta_extra(data, view, opts, cond=None):
+    nm = data["names"]
+    return {"opts": opts, "cond": cond, "target_ignored": data["target_ignored"],
+            "ended": [{"aid": a, "name": data["anames"].get(a), "last": d.isoformat()}
+                      for a, d in sorted(data["ended"].items(), key=lambda x: x[1])],
+            "day_class": [{"mid": m, "name": nm.get(m, str(m)), **v} for m, v in sorted(view["day_class"].items())]}
+
+
 def _r(v, n=1):
     return None if v is None else round(float(v), n)
 
@@ -308,30 +401,39 @@ def _route_summary(mid, plans, costs, names, n_days):
             "cost_per_min": _r(c.get("cost_per_min"), 0), "fuel_per_km": _r(c.get("fuel_per_km"), 0)}
 
 
-def base(kind="all", s=None, e=None, weekdays=None, meal="lunch"):
+def base(kind="all", s=None, e=None, weekdays=None, meal="lunch", opts=None):
     meal = _meal(meal)
     s, e, wds = _range(kind, s, e, weekdays)
     data = _plans(kind, s, e, wds, meal)
+    opts = _opts(opts)   # [P9-4a]
+    view = _view(data, opts)
+    P = view["plans"]
     n_days = len(data["days"])
-    routes = [_route_summary(m, ps, data["costs"], data["names"], n_days) for m, ps in data["plans"].items()]
-    sup = sc.support_mids(data["plans"])
+    routes = [_route_summary(m, ps, data["costs"], data["names"], n_days) for m, ps in P.items()]
+    sup = sc.support_mids(P)
     for r in routes:
         r["support"] = r["mid"] in sup
+        r["day_class"] = view["day_class"].get(r["mid"])
     routes.sort(key=lambda r: (r["few"] or r["support"], -r["route_days"], r["mid"]))
+    ended = data["ended"]
+    shown = _view(data, dict(opts, drop_ended=False))["plans"]   # 지도 = 종료 후보도 보냄 (화면 토글)
     pts = {}
-    for mid, ps in data["plans"].items():
+    for mid, ps in shown.items():
         for p in ps:
             for st in p["stops"]:
                 k = (round(st["lat"], 5), round(st["lng"], 5), mid)
-                v = pts.setdefault(k, {"lat": k[0], "lng": k[1], "mid": mid, "name": st.get("name"), "n": 0})
+                v = pts.setdefault(k, {"lat": k[0], "lng": k[1], "mid": mid, "name": st.get("name"), "n": 0,
+                                       "ended": False, "last": None})
                 v["n"] += 1
+                aids = st.get("aids") or []
+                if aids and all(a in ended for a in aids):
+                    v["ended"], v["last"] = True, max(ended[a] for a in aids).isoformat()
     return {"meta": {"kind": kind, "from": s.isoformat(), "to": e.isoformat(), "weekdays": wds, "meal": meal,
                      "days": n_days, "build_s": data["build_s"], "origin": data["origin"],
-                     "late_ignored": data["late"],
+                     "late_ignored": data["late"], **_meta_extra(data, view, opts),
                      "model": {"short_m": sc.SHORT_M, "fit": [sc.FIT_A, sc.FIT_B], "dwell": sc.DWELL_MIN,
                                "safe_min": sc.SAFE_MIN, "err_p75": sc.ERR_P75, "ok_share": sc.OK_SHARE}},
             "routes": routes, "points": list(pts.values())}
-
 
 def _cand(c, i):
     try:
@@ -351,7 +453,7 @@ def _cand(c, i):
 
 
 ROW_KEYS = ("mid", "name", "route_days", "few", "support", "far", "n", "ok", "safe", "fail", "eligible", "score", "ranks",
-            "near_n", "near_v", "near_basis", "near_name", "far_m", "far_min", "fail_new", "fail_down", "blockers")   # [P9-1g] 실패 원인
+            "near_n", "near_v", "near_basis", "near_name", "far_m", "far_min", "fail_new", "fail_down", "blockers", "cond_ok")   # [P9-1g] 실패 원인
 ROUND1 = ("ok_share", "safe_share", "delta_med", "delta_lo", "delta_hi", "delta_p25", "delta_p75",
           "after_med", "late_med")
 
@@ -400,18 +502,21 @@ def evaluate(body: dict):
     cands = [_cand(c, i) for i, c in enumerate(raw)]
     t0 = time.time()
     data = _plans(kind, s, e, wds, meal)
+    opts, cond = _opts(body), _cond(body)   # [P9-4a]
+    view = _view(data, opts)
+    P = view["plans"]
     n_days = len(data["days"])
-    sup = sc.support_mids(data["plans"])   # [P9-1c] 대신 노선 1회 계산
+    sup = sc.support_mids(P)   # [P9-1c] 대신 노선 1회 계산
     out = []
     for c in cands:
-        rows = sc.route_rows(data["plans"], c, data["costs"], data["names"], n_days, sup)
-        rec = sc.recommend(rows)
+        rows = sc.route_rows(P, c, data["costs"], data["names"], n_days, sup)
+        rec = sc.recommend(rows, cond)
         rows.sort(key=lambda r: (not r.get("eligible"), r.get("score", 999), r["mid"]))
         sens = None
         if c["target"] is None:   # [P9-1g] 희망 시각 미입력 → 시각별 가능 여부 (추천·조건부 + 기준별 1순위, 최대 3노선)
             ms = [rec["overall"] or rec.get("fallback")] + [x["first"] for x in rec["criteria"]]
             ms = list(dict.fromkeys(m for m in ms if m is not None))[:3]
-            sens = sc.target_sens(data["plans"], c, ms)
+            sens = sc.target_sens(P, c, ms)
             for x in sens:
                 x["name"] = data["names"].get(x["mid"], str(x["mid"]))
                 for b in x["by"]:
@@ -421,11 +526,11 @@ def evaluate(body: dict):
             w = next((x for x in sens if x["mid"] == rec["overall"]), None)
             warn = [b["target"] for b in (w["by"] if w else [])
                     if b["ok_share"] is not None and b["ok_share"] < sc.OK_SHARE] or None
-        adj = _adj_out(sc.adjust(data["plans"], c, rows, rec, data["costs"], data["names"], n_days, sup),
+        adj = _adj_out(sc.adjust(P, c, rows, rec, data["costs"], data["names"], n_days, sup),
                        data["names"])   # [P9-1h] tight·conditional만 계산
         alt = _near_alt(rec, rows)   # [P9-3c] 가까운 노선이 기준 미달 → 그 노선 조정안
         if alt is not None and not adj["items"]:
-            a2 = _adj_out(sc.adjust(data["plans"], c, rows, {"status": "conditional", "overall": None, "fallback": alt["mid"]},
+            a2 = _adj_out(sc.adjust(P, c, rows, {"status": "conditional", "overall": None, "fallback": alt["mid"]},
                                     data["costs"], data["names"], n_days, sup), data["names"])
             if a2["items"]:
                 a2["alt_near"] = alt["mid"]
@@ -441,7 +546,7 @@ def evaluate(body: dict):
                     "rows": [_row_out(r) for r in rows]})
     steps = None
     if len(cands) > 1:
-        steps = sc.assign_all(data["plans"], cands, data["costs"], data["names"], n_days)["steps"]
+        steps = sc.assign_all(P, cands, data["costs"], data["names"], n_days, cond=cond)["steps"]
         for st in steps:
             st["delta_med"] = _r(st.get("delta_med"))
             st["ok_share"] = _r(st.get("ok_share"), 3)
@@ -456,7 +561,7 @@ def evaluate(body: dict):
                 t["delta_med"], t["after_med"] = _r(t.get("delta_med")), _r(t.get("after_med"))
     return {"meta": {"kind": kind, "from": s.isoformat(), "to": e.isoformat(), "weekdays": wds, "meal": meal,
                      "days": n_days, "build_s": data["build_s"], "calc_s": round(time.time() - t0, 2),
-                     "late_ignored": data["late"], "origin": data["origin"]},
+                     "late_ignored": data["late"], "origin": data["origin"], **_meta_extra(data, view, opts, cond)},
             "results": out, "combined": steps}
 
 
@@ -579,10 +684,12 @@ def verify(body: dict):
         raise ValueError("확인할 신규 배송지를 넣으세요")
     c = _cand(body["cand"], 0)
     data = _plans(kind, s, e, wds, meal)
+    opts, cond = _opts(body), _cond(body)   # [P9-4a] 판정과 같은 보기
+    P = _view(data, opts)["plans"]
     n_days = len(data["days"])
-    sup = sc.support_mids(data["plans"])
-    rows = sc.route_rows(data["plans"], c, data["costs"], data["names"], n_days, sup)
-    rec = sc.recommend(rows)
+    sup = sc.support_mids(P)
+    rows = sc.route_rows(P, c, data["costs"], data["names"], n_days, sup)
+    rec = sc.recommend(rows, cond)
     by = {r["mid"]: r for r in rows}
     mids = [int(m) for m in (body.get("mids") or []) if int(m) in by]
     if not mids:
@@ -590,7 +697,7 @@ def verify(body: dict):
     mids = list(dict.fromkeys(m for m in mids if m is not None))[:sc.VERIFY_ROUTES]
     cnt, out, pend = [0], [], []   # [P9-3c] 보정 배수 = 전부 잰 뒤 계산
     for mid in mids:
-        plans = data["plans"].get(mid) or []
+        plans = P.get(mid) or []
         pk = {p["key"]: p for p in plans}
         items = []
         for vp in sc.verify_days(plans, c):

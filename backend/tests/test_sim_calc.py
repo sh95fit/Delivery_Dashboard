@@ -172,9 +172,11 @@ def test_overall_tie_prefers_safe():
     assert b["score"] < a["score"] and rec["overall"] == 2   # [P9-1g] 지연 기준 = 안전 비율 → b 단독 1순위
 
 
-def test_fallback_when_none_eligible():
+def test_fallback_when_none_eligible():   # [P9-4a] 기준선 없음 · 조건을 켰을 때만 조건부
     rec = sc.recommend([_row(1, ok_share=0.7), _row(2, ok_share=0.5, near_m=5000.0)])
-    assert rec["overall"] is None and rec["fallback"] == 1
+    assert rec["overall"] == 1 and rec["status"] == "tight"
+    rec = sc.recommend([_row(1, ok_share=0.7), _row(2, ok_share=0.5, near_m=5000.0)], {"min_ok": 0.8})
+    assert rec["overall"] is None and rec["fallback"] == 1 and rec["status"] == "conditional"
 
 # [P9-1f] 함께 배치 단계별 비교 — 첫 줄 = 고른 노선
 def test_assign_steps_have_top():
@@ -205,7 +207,9 @@ def test_delay_criterion_prefers_safe():
 def test_status_tight_conditional_far_none():
     assert sc.recommend([_row(1, safe_share=0.4)])["status"] == "tight"
     r = sc.recommend([_row(1, ok_share=0.7, fail_down=6, blockers=[("서울새담치과", 3)])])
-    assert r["status"] == "conditional" and r["fallback"] == 1 and "서울새담치과" in r["reason"]
+    assert r["status"] == "tight" and r["overall"] == 1 and "서울새담치과" in r["reason"]   # [P9-4a]
+    r = sc.recommend([_row(1, ok_share=0.7)], {"min_ok": 0.8})
+    assert r["status"] == "conditional" and r["fallback"] == 1
     r = sc.recommend([_row(1, near_m=5000.0)])
     assert r["status"] == "far" and r["fallback"] is None
     assert sc.recommend([])["status"] == "none"
@@ -238,12 +242,12 @@ def test_adjust_move_blocker():
     pl, nm, cand = {1: [_near(target_b=623.0)], 2: [r2]}, {1: "가", 2: "나"}, dict(C, target=612.0)
     rows = sc.route_rows(pl, cand, {}, nm, 1)
     rec = sc.recommend(rows)
-    assert rec["status"] == "conditional" and rec["fallback"] == 1
+    assert rec["status"] == "tight" and rec["overall"] == 1   # [P9-4a]
     adj = sc.adjust(pl, cand, rows, rec, {}, nm, 1)
     assert adj["blockers"][0]["key"] == 2 and adj["blockers"][0]["recv"] == 2
     mv = [x for x in adj["items"] if x["kind"] == "move"]
     assert mv and mv[0]["new"]["ok_share"] == 1 and mv[0]["recv"][0]["mid"] == 2
-    assert adj["items"][0]["kind"] == "move"
+    assert adj["items"][0]["kind"] in ("advance", "move")
     assert sc.adjust(pl, cand, rows, {"status": "ok"}, {}, nm, 1)["items"] == []
 
 
@@ -318,3 +322,36 @@ def test_time_factor_and_verify_scaled():
           "next": {"lat": 37.50, "lng": 127.03, "name": "x", "leg_min": 10.0, "leg_km": 2.5}, "est_delta": 5.0}
     r = sc.verify_eval(_near(), C, vp, 8.0, 8.0, 1.0, 1.0, f=0.75)
     assert abs(r["delta"] - (2.0 + sc.DWELL_MIN)) < 1e-9
+
+
+# [P9-4a] 날 분류 · 출발 앞당김 · 조건
+def test_classify_and_regroup_cover_day():
+    d = [f"2026-11-0{i}" for i in (2, 3, 4)]
+    own1 = [_plan(1, [_stop(10, 127.025), _stop(11, 127.03)], day=x) for x in d]
+    own3 = [_plan(3, [_stop(30, 127.2)], day=x) for x in d]
+    cover = _plan(3, [_stop(10, 127.025), _stop(11, 127.03)], day="2026-11-05")
+    pl = {1: own1, 3: own3 + [cover]}
+    cls = sc.classify_days(pl)
+    assert cls["2026-11-05:3"][:2] == ("cover", 1) and cls["2026-11-02:1"][0] == "own"
+    rg = sc.regroup(pl, cls)
+    assert len(rg[1]) == 4 and rg[1][-1]["cover_by"] == 3 and rg[1][-1]["key"] == "2026-11-05:1" and len(rg[3]) == 3
+    pl2 = {1: own1 + [_plan(1, [_stop(11, 127.03)], day="2026-11-05")], 3: own3 + [cover]}
+    assert sc.classify_days(pl2)["2026-11-05:3"][0] == "mixed"
+
+
+def test_advance_item_when_blocked():
+    pl, cand = [_near(target_b=623.0)], dict(C, target=612.0)
+    need = sc.advance_need(pl, cand)
+    assert len(need) == 1 and need[0] and need[0] > 0
+    base = sc.route_rows({1: pl}, cand, {}, {1: "가"}, 1)[0]
+    it = sc.advance_item(pl, cand, base, 1, {1: "가"}, {})
+    assert it["kind"] == "advance" and it["advance_min"] == need[0] and it["new"]["ok_share"] == 1 and it["stops"] == []
+
+
+def test_condition_max_add():
+    rows = [_row(1, delta_med=35.0), _row(2, near_m=900.0, delta_med=12.0)]
+    sc.recommend(rows)
+    assert rows[0]["far_min"] and rows[0]["eligible"]
+    rows = [_row(1, delta_med=35.0), _row(2, near_m=900.0, delta_med=12.0)]
+    rec = sc.recommend(rows, {"max_add": 30.0})
+    assert rec["overall"] == 2 and not rows[0]["cond_ok"]
