@@ -1050,3 +1050,14 @@ tr.pt-adj td { color: var(--warn); }
 .sim-help h3 { font-size: 14px; margin: 0 0 6px; }
 .sim-help ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; font-size: 13px; }
 .sim-help .tbl { margin-top: 6px; font-size: 13px; }
+
+/* [P9-4c] 시뮬레이션 지도 — 경로 순서 번호 · 지도 버튼 · 기준 선택 */
+.map-box { position: relative; }
+.sim-map-ctl { position: absolute; top: 10px; left: 10px; z-index: 5; display: flex; gap: 6px; }
+.sim-map-ctl button { font-size: 12px; padding: 4px 10px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.sim-map-ctl button:hover { background: #f3f4f6; }
+.sim-seq { width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 2px solid var(--c, #111827); color: #111827; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+.sim-seq.new { background: #dc2626; border-color: #dc2626; color: #fff; }
+.sim-seq.late { border-color: #dc2626; color: #dc2626; box-shadow: 0 0 0 3px rgba(220,38,38,.25); }
+.sim-seq.base-late { border-style: dashed; border-color: #9ca3af; color: #6b7280; }
+.sim-crit-bar { margin-top: 8px; flex-wrap: wrap; }

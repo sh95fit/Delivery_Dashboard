@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import ErrorBox from "@/components/ui/ErrorBox";
 import { loadNaverMaps } from "@/features/map/MapSection";
-import type { SimPoint } from "@/api/simulation";
+import type { RouteStep, SimPoint } from "@/api/simulation";
 
 /* [P9-2b] 시뮬레이션 지도 — 기존 배송지 = 노선 색 점(고정 픽셀 · 누르면 정보창 · 강조 노선 외는 흐리게) · 신규 = 번호 핀
  * 선택 신규 = 1km·2km 고리 + 1km 안 배송지 테두리 + 강조 노선 최근접 배송지 안내선 · 조정안 = 고리(빨강 옮기기 · 주황 순서) + 받는 노선 점선 */
@@ -22,6 +22,10 @@ type Props = {
   origin: [number, number] | null;
   onPick: (lat: number, lng: number) => void;
   onCand: (id: string) => void;
+  route?: RouteStep[] | null;   // [P9-4c] 기준 1순위 대표 날 경로
+  routeColor?: string;
+  routeKey?: string;
+  fitMid?: number | null;
 };
 
 const CENTER = { lat: 37.5172, lng: 127.0473 };
@@ -33,7 +37,8 @@ const d2 = (aLat: number, aLng: number, bLat: number, bLng: number) => {
   return dx * dx + dy * dy;
 };
 
-export default function SimMap({ points, color, names, focus, near, cands, links, guide, guideColor, origin, onPick, onCand }: Props) {
+export default function SimMap({ points, color, names, focus, near, cands, links, guide, guideColor, origin, onPick, onCand,
+  route = null, routeColor = "#111827", routeKey = "", fitMid = null }: Props) {
   const el = useRef<HTMLDivElement | null>(null);
   const map = useRef<any>(null);
   const iw = useRef<any>(null);
@@ -41,6 +46,8 @@ export default function SimMap({ points, color, names, focus, near, cands, links
   const pins = useRef<any[]>([]);
   const rings = useRef<any[]>([]);
   const lines = useRef<any[]>([]);
+  const rt = useRef<any[]>([]);
+  const didFit = useRef(false);
   const lastSel = useRef<string | null>(null);
   const pickRef = useRef(onPick);
   const candRef = useRef(onCand);
@@ -55,7 +62,7 @@ export default function SimMap({ points, color, names, focus, near, cands, links
       .then(() => {
         if (dead || !el.current || map.current) return;
         const nv = (window as any).naver;
-        map.current = new nv.maps.Map(el.current, { center: new nv.maps.LatLng(CENTER.lat, CENTER.lng), zoom: 12, scaleControl: true });
+        map.current = new nv.maps.Map(el.current, { center: new nv.maps.LatLng(CENTER.lat, CENTER.lng), zoom: 12, scaleControl: true, zoomControl: true, zoomControlOptions: { position: nv.maps.Position.TOP_RIGHT } });
         iw.current = new nv.maps.InfoWindow({ content: "", borderWidth: 0, backgroundColor: "transparent", disableAnchor: true, pixelOffset: new nv.maps.Point(0, -6) });
         nv.maps.Event.addListener(map.current, "click", (e: any) => {
           iw.current?.close();
@@ -67,7 +74,7 @@ export default function SimMap({ points, color, names, focus, near, cands, links
     return () => {
       dead = true;
       iw.current?.close();
-      for (const o of [...pts.current, ...pins.current, ...rings.current, ...lines.current]) o.setMap(null);
+      for (const o of [...pts.current, ...pins.current, ...rings.current, ...lines.current, ...rt.current]) o.setMap(null);
     };
   }, []);
 
@@ -177,9 +184,70 @@ export default function SimMap({ points, color, names, focus, near, cands, links
     lines.current = out;
   }, [ready, links, points]);
 
+
+  /* [P9-4c] 맞춤 — 첫 화면 전체 배송지 · 범례 노선 전체 · 기준 경로 전체 */
+  const fitTo = (ll: Array<[number, number]>) => {
+    const nv = (window as any).naver;
+    if (!map.current || !nv || !ll.length) return;
+    if (ll.length === 1) { map.current.setCenter(new nv.maps.LatLng(ll[0][0], ll[0][1])); map.current.setZoom(15); return; }
+    const b = new nv.maps.LatLngBounds(new nv.maps.LatLng(ll[0][0], ll[0][1]), new nv.maps.LatLng(ll[0][0], ll[0][1]));
+    for (const [la, ln] of ll) b.extend(new nv.maps.LatLng(la, ln));
+    map.current.fitBounds(b, { top: 48, right: 48, bottom: 48, left: 48 });
+  };
+  const allLL = (): Array<[number, number]> => points.map((p) => [p.lat, p.lng] as [number, number]);
+  const routeLL = (): Array<[number, number]> => (route ?? []).map((s) => [s.lat, s.lng] as [number, number]);
+
+  useEffect(() => {
+    if (!ready || didFit.current || !points.length) return;
+    didFit.current = true;
+    fitTo(allLL());
+  }, [ready, points]);
+
+  useEffect(() => {
+    if (!ready || fitMid == null) return;
+    fitTo(points.filter((p) => p.mid === fitMid).map((p) => [p.lat, p.lng] as [number, number]));
+  }, [ready, fitMid]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const nv = (window as any).naver;
+    rt.current.forEach((o) => o.setMap(null));
+    const out: any[] = [];
+    if (route && route.length > 1) {
+      out.push(new nv.maps.Polyline({ map: map.current, path: route.map((s) => new nv.maps.LatLng(s.lat, s.lng)),
+        strokeColor: routeColor, strokeWeight: 4, strokeOpacity: 0.75, zIndex: 40, clickable: false }));
+      const i = route.findIndex((s) => s.new);
+      if (i > 0) {
+        out.push(new nv.maps.Polyline({ map: map.current, path: route.slice(i - 1, i + 2).map((s) => new nv.maps.LatLng(s.lat, s.lng)),
+          strokeColor: "#dc2626", strokeWeight: 5, strokeStyle: "shortdash", zIndex: 45, clickable: false }));
+      }
+      for (const s of route) {
+        if (s.no === 0) continue;
+        const cls = `sim-seq${s.new ? " new" : ""}${s.state === "late" ? " late" : ""}${s.state === "base_late" ? " base-late" : ""}`;
+        const mk = new nv.maps.Marker({ map: map.current, position: new nv.maps.LatLng(s.lat, s.lng), zIndex: s.new ? 300 : 150,
+          icon: { content: `<div class="${cls}" style="--c:${routeColor}">${s.no}</div>`, anchor: new nv.maps.Point(11, 11) } });
+        nv.maps.Event.addListener(mk, "click", () => {
+          iw.current.setContent(`<div class="iw"><div class="iw-head"><span class="iw-title">${s.no}. ${esc(s.name ?? (s.new ? "신규" : "배송지"))}</span></div>`
+            + `<div class="iw-sub">도착 ${s.eta ?? "-"} · 희망 ${s.target ?? "-"} · 여유 ${s.slack == null ? "-" : `${s.slack.toFixed(1)}분`}</div></div>`);
+          iw.current.open(map.current, mk);
+        });
+        out.push(mk);
+      }
+    }
+    rt.current = out;
+  }, [ready, route, routeColor]);
+
+  useEffect(() => {
+    if (!ready || !route || !route.length) return;
+    fitTo(routeLL());
+  }, [ready, routeKey]);
   return (
     <>
       <div ref={el} className="map-canvas" />
+      <div className="sim-map-ctl">
+        <button type="button" onClick={() => fitTo(allLL())}>전체 보기</button>
+        {route && route.length > 0 && <button type="button" onClick={() => fitTo(routeLL())}>경로 맞춤</button>}
+      </div>
       {err && <div className="sim-map-err"><ErrorBox message={err} /></div>}
     </>
   );

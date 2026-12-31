@@ -40,6 +40,7 @@ class EvalIn(BaseModel):
     drop_ended: bool = False          # 이용 종료 후보(기간 마지막 7일 배송 없음) 빼고 판정
     min_ok: Optional[float] = None    # 조건: 지킨 날 비율 이상 (0~1)
     max_add: Optional[float] = None   # 조건: 추가 분 이하
+    real: bool = True                 # [P9-4c] 실제 경로(NAVER) 반영 순위 (신규 3곳 이하)
 
 
 @router.post("/evaluate")   # 계산만 (저장 없음) — simulation R

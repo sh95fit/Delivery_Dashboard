@@ -120,6 +120,7 @@ def try_insert(plan: dict, cand: dict) -> dict | None:
     dw = DWELL_MIN if cand.get("dwell") is None else float(cand["dwell"])
     tgt = cand.get("target")
     o = plan["origin"]
+    ex = float(cand.get("extra") or 0.0)   # [P9-4c] 실제 경로(NAVER) 보정 분 (노선 대표 날 실제 - 추정)
     slacks = [_slack(s) for s in stops]
     best = None
     for k in range(len(stops) + 1):
@@ -144,7 +145,9 @@ def try_insert(plan: dict, cand: dict) -> dict | None:
             a2 = km2 = None
             f = fk = 1.0
             delta, dkm = a1 + dw, km1
-        done = p_done + a1 + dw
+        if ex:
+            delta = max(delta + ex, dw)
+        done = p_done + a1 + dw + max(ex, 0.0)
         new_slack = None if tgt is None else tgt - done
         down = [x for x in slacks[k:] if x is not None]
         newly = sum(1 for x in down if not _late(x) and _late(x - delta))   # [P9-1g] 1분 기준
@@ -179,6 +182,26 @@ def apply_insert(plan: dict, cand: dict, ins: dict) -> dict:
             s2["leg_min"], s2["leg_km"] = ins["a2"] * ins.get("f", 1.0), ins["km2"] * ins.get("fk", 1.0)
         stops.append(s2)
     return {**plan, "stops": stops}
+
+
+def route_seq(plan: dict, cand: dict, ins: dict) -> list[dict]:
+    """[P9-4c] 대표 날 배송 순서 = 출발지(0) -> ... -> 신규 -> ... (도착 추정 · 희망 · 여유 · 상태 origin/ok/new/late/base_late)."""
+    q = apply_insert(plan, cand, ins)
+    o, k = plan["origin"], ins["k"]
+    base = [_slack(s) for s in plan["stops"]]
+    out = [{"no": 0, "name": "출발지", "lat": float(o[0]), "lng": float(o[1]), "eta": None, "target": None,
+            "slack": None, "new": False, "state": "origin"}]
+    for i, s in enumerate(q["stops"]):
+        sl = _slack(s)
+        if s.get("new"):
+            st = "late" if _late(sl) else "new"
+        else:
+            b = base[i if i < k else i - 1]
+            st = "base_late" if _late(b) else ("late" if _late(sl) else "ok")
+        out.append({"no": i + 1, "name": s.get("name"), "lat": float(s["lat"]), "lng": float(s["lng"]),
+                    "eta": min_to_hm(s["done"]), "target": min_to_hm(s.get("target")),
+                    "slack": None if sl is None else round(sl, 1), "new": bool(s.get("new")), "state": st})
+    return out
 
 
 def _pt(s):
@@ -265,7 +288,7 @@ def summarize(plans: list[dict], cand: dict) -> dict | None:
             "days": days,
             "sample": {"day": p["day"], "k": k, "n_stops": len(p["stops"]), "delta": ins["delta"],
                        "new_slack": ins["new_slack"], "eta": min_to_hm(ins["done"]),
-                       "prev": _pt(prev), "next": _pt(nxt)}}
+                       "prev": _pt(prev), "next": _pt(nxt), "route": route_seq(p, cand, ins)}}
 
 
 def near_stats(plans: list[dict], cand: dict, own: set | None = None) -> dict:
@@ -432,14 +455,16 @@ def route_row(mid, plans, cand, cost_by_mid, names, n_days, sup, tot, own=None) 
 
 
 def route_rows(plans_by_mid: dict, cand: dict, cost_by_mid: dict, names: dict, n_days: int,
-               support: set | None = None) -> list[dict]:
+               support: set | None = None, extra: dict | None = None) -> list[dict]:
     sup = support_mids(plans_by_mid) if support is None else support
     tot = _totals(cost_by_mid)
     owns = own_sets(plans_by_mid)   # [P9-3b]
     rows = []
     for mid, plans in plans_by_mid.items():
-        r = route_row(mid, plans, cand, cost_by_mid, names, n_days, sup, tot, owns.get(mid))
+        cc = dict(cand, extra=extra[mid]) if extra and mid in extra else cand   # [P9-4c]
+        r = route_row(mid, plans, cc, cost_by_mid, names, n_days, sup, tot, owns.get(mid))
         if r is not None:
+            r["real"] = extra.get(mid) if extra else None
             rows.append(r)
     return rows
 

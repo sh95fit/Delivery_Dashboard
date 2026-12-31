@@ -487,7 +487,7 @@ def _cand(c, i):
 
 
 ROW_KEYS = ("mid", "name", "route_days", "few", "support", "far", "n", "ok", "safe", "fail", "eligible", "score", "ranks",
-            "near_n", "near_v", "near_basis", "near_name", "far_m", "far_min", "fail_new", "fail_down", "blockers", "cond_ok", "same_addr")   # [P9-1g] 실패 원인
+            "near_n", "near_v", "near_basis", "near_name", "far_m", "far_min", "fail_new", "fail_down", "blockers", "cond_ok", "same_addr", "real")   # [P9-1g] 실패 원인
 ROUND1 = ("ok_share", "safe_share", "delta_med", "delta_lo", "delta_hi", "delta_p25", "delta_p75",
           "after_med", "late_med")
 
@@ -523,6 +523,67 @@ def _adj_out(a, names):
     return a
 
 
+# ---------- [P9-4c] 실제 경로(NAVER) 반영 순위 (SIMULATION_RULES.md 17장) ----------
+#   트리마제 12-31: 윤재원 추정 +7.6분 -> NAVER +19.3분 (출발지 -> 강 건너 첫 배송지) — 직선 추정이 다리·진입로 우회를 못 봄
+REAL_CANDS = 3   # 신규 3곳 이하만 (호출 보호)
+REAL_TOP = 3     # 처음 확인 = 추천 + 순위 상위 3
+REAL_MAX = 6     # 새 1위 미확인이면 추가 확인 · 노선 최대 6 (주소당 호출 최대 12)
+
+
+def _real_diff(plans, c, cnt):
+    """노선 대표 날(추가 시간 중앙) 1일을 NAVER로 -> 실제 추가 - 추정 추가 (분, None = 확인 불가)."""
+    vps = sc.verify_days(plans, c, n=1)
+    if not vps:
+        return None
+    vp = vps[0]
+    res, _ = _d5_legs(vp["prev"], c, vp["next"], cnt)
+    if not res["legs"]:
+        return None
+    g = res["legs"]
+    f = None
+    if vp["next"] is not None and len(g) > 1:
+        bres, _ = _d5_legs(vp["prev"], vp["next"], None, cnt)
+        if bres["legs"] and bres["legs"][0]["min"] >= sc.TF_MIN_BASE:
+            f = sc.time_factor(vp["next"]["leg_min"], bres["legs"][0]["min"])
+    plan = next(p for p in plans if p["key"] == vp["key"])
+    ev = sc.verify_eval(plan, c, vp, g[0]["min"], g[1]["min"] if len(g) > 1 else None,
+                        g[0]["km"], g[1]["km"] if len(g) > 1 else None, f=f or 1.0)
+    return ev["delta"] - vp["est_delta"]
+
+
+def _real_rank(P, c, rows, rec, data, n_days, sup, cond, info):
+    """상위 노선 보정(실제 - 추정)을 그 노선 모든 날 추가 시간에 더해 다시 순위. 한도·오류 = 그때까지 결과만 + 안내."""
+    corr: dict = {}
+    rank = sorted(rows, key=lambda r: (not r.get("eligible"), r.get("score", 999), r["mid"]))
+    want = [rec.get("overall") or rec.get("fallback")] + [r["mid"] for r in rank[:REAL_TOP]]
+    stop = False
+    for _ in range(REAL_MAX):
+        todo = [m for m in dict.fromkeys(want) if m is not None and m not in corr]
+        if not todo or stop:
+            break
+        for m in todo:
+            if len(corr) >= REAL_MAX:
+                stop = True
+                break
+            cnt = [0]
+            d = None
+            try:
+                d = _real_diff(P.get(m) or [], c, cnt)
+            except Exception as err:   # 한도·NAVER 오류 -> 직선 추정 유지
+                info["note"] = f"실제 경로 확인 일부만 반영 — {err}"
+                stop = True
+            info["calls"] += cnt[0]
+            if stop:
+                break
+            corr[m] = None if d is None else round(d, 1)
+        got = {m: v for m, v in corr.items() if v is not None}
+        rows = sc.route_rows(P, c, data["costs"], data["names"], n_days, sup, got)
+        rec = sc.recommend(rows, cond)
+        want = [rec.get("overall") or rec.get("fallback")]
+    info["checked"] += len(corr)
+    return rows, rec, {m: v for m, v in corr.items() if v is not None}
+
+
 def evaluate(body: dict):
     meal = _meal(body.get("meal"))
     kind = body.get("kind") or "all"
@@ -542,10 +603,17 @@ def evaluate(body: dict):
     P = view["plans"]
     n_days = len(data["days"])
     sup = sc.support_mids(P)   # [P9-1c] 대신 노선 1회 계산
+    use_real = bool(body.get("real")) and len(cands) <= REAL_CANDS   # [P9-4c]
+    rinfo = {"on": use_real, "calls": 0, "checked": 0, "note": None}
+    if body.get("real") and not use_real:
+        rinfo["note"] = f"신규 {len(cands)}곳 — 실제 경로 반영은 {REAL_CANDS}곳 이하만 (직선 추정 판정)"
     out = []
     for c in cands:
         rows = sc.route_rows(P, c, data["costs"], data["names"], n_days, sup)
         rec = sc.recommend(rows, cond)
+        corr = {}
+        if use_real:   # [P9-4c] 실제 경로(NAVER) 보정 -> 다시 순위
+            rows, rec, corr = _real_rank(P, c, rows, rec, data, n_days, sup, cond, rinfo)
         rows.sort(key=lambda r: (not r.get("eligible"), r.get("score", 999), r["mid"]))
         sens = None
         if c["target"] is None:   # [P9-1g] 희망 시각 미입력 → 시각별 가능 여부 (추천·조건부 + 기준별 1순위, 최대 3노선)
@@ -561,7 +629,8 @@ def evaluate(body: dict):
             w = next((x for x in sens if x["mid"] == rec["overall"]), None)
             warn = [b["target"] for b in (w["by"] if w else [])
                     if b["ok_share"] is not None and b["ok_share"] < sc.OK_SHARE] or None
-        adj = _adj_out(sc.adjust(P, c, rows, rec, data["costs"], data["names"], n_days, sup),
+        cx = dict(c, extra=corr.get(rec["overall"] or rec.get("fallback")) or 0.0) if corr else c   # [P9-4c]
+        adj = _adj_out(sc.adjust(P, cx, rows, rec, data["costs"], data["names"], n_days, sup),
                        data["names"])   # [P9-1h] tight·conditional만 계산
         alt = None if rec.get("same_addr") else _near_alt(rec, rows)   # [P9-3c] · [P9-4b-2] 동일 주소면 생략 가까운 노선이 기준 미달 → 그 노선 조정안
         if alt is not None and not adj["items"]:
@@ -597,7 +666,7 @@ def evaluate(body: dict):
                 t["delta_med"], t["after_med"] = _r(t.get("delta_med")), _r(t.get("after_med"))
     return {"meta": {"kind": kind, "from": s.isoformat(), "to": e.isoformat(), "weekdays": wds, "meal": meal,
                      "days": n_days, "build_s": data["build_s"], "calc_s": round(time.time() - t0, 2),
-                     "late_ignored": data["late"], "origin": data["origin"], **_meta_extra(data, view, opts, cond)},
+                     "late_ignored": data["late"], "origin": data["origin"], "real": rinfo, **_meta_extra(data, view, opts, cond)},
             "results": out, "combined": steps}
 
 

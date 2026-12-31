@@ -12,7 +12,7 @@ export interface GeoView { query: string; items: GeoItem[] }
 export interface LateIgnored { mid: number; aid: number; name: string | null; n: number; late: number; target: string | null; slack_med: number }
 export interface SimMeta {
   kind: SimKind; from: string; to: string; weekdays: number[]; meal: SimMeal; days: number; build_s: number;
-  origin: [number, number] | null; late_ignored: LateIgnored[]; calc_s?: number;
+  origin: [number, number] | null; late_ignored: LateIgnored[]; calc_s?: number; real?: RealMeta;
 }
 export interface SimRoute {
   mid: number; name: string; route_days: number; few: boolean; support: boolean; stops_med: number | null;
@@ -30,7 +30,13 @@ export interface SimRow {
   dkm_med: number | null; add_cost: number | null; add_fuel: number | null; near_m: number | null; near_n: number | null;
   near_name: string | null; near_v?: number | null; near_basis?: string | null; far_m?: boolean; far_min?: boolean; fail_new: number | null; fail_down: number | null; blockers: Array<[string, number]> | null;
   ratio_before: number | null; ratio_after: number | null; new_ratio: number | null; d_total: number | null;
+  sample?: SimSample; real?: number | null; same_addr?: boolean;
 }
+/* [P9-4c] 대표 날 배송 순서 · 실제 경로 반영 */
+export type StepState = "origin" | "ok" | "new" | "late" | "base_late";
+export interface RouteStep { no: number; name: string | null; lat: number; lng: number; eta: string | null; target: string | null; slack: number | null; new: boolean; state: StepState }
+export interface SimSample { day: string; k: number; n_stops: number; delta: number | null; new_slack: number | null; eta: string | null; route?: RouteStep[] }
+export interface RealMeta { on: boolean; calls: number; checked: number; note: string | null }
 export interface SensCell { target: string; ok_share: number | null; safe_share: number | null }
 export interface Sens { mid: number; name: string; by: SensCell[] }
 export interface AdjShare { ok_share: number | null; safe_share: number | null; delta_med: number | null }
@@ -56,7 +62,7 @@ export interface Step {
 export interface EvalView { meta: SimMeta; results: EvalResult[]; combined: Step[] | null }
 
 export interface EvalCand { id: string; name: string; lat: number; lng: number; target: string | null; dwell: number | null; daily_revenue: number }
-export interface EvalBody { kind: SimKind; from?: string; to?: string; weekdays?: number[]; meal: SimMeal; cands: EvalCand[] }
+export interface EvalBody { kind: SimKind; from?: string; to?: string; weekdays?: number[]; meal: SimMeal; cands: EvalCand[]; real?: boolean }
 
 export const geocode = (q: string) => http<GeoView>(`/api/simulation/geocode?q=${encodeURIComponent(q)}`);
 export function getBase(kind: SimKind, from: string, to: string, weekdays: number[], meal: SimMeal) {

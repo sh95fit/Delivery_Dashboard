@@ -397,3 +397,15 @@ def test_recommend_same_address_first():
     assert rec["reason"].startswith("동일 주소")
     rec2 = sc2.recommend([dict(r, near_m=r["near_m"] + 100) for r in rows])
     assert rec2["overall"] == 2 and rec2["same_addr"] == []
+
+
+def test_route_seq_and_extra():   # [P9-4c]
+    p = _near()
+    ins = sc.try_insert(p, C)
+    seq = sc.route_seq(p, C, ins)
+    assert seq[0]["state"] == "origin" and seq[0]["name"] == "출발지" and len(seq) == 4
+    assert sum(1 for x in seq if x["new"]) == 1 and seq[ins["k"] + 1]["new"]
+    ins2 = sc.try_insert(p, dict(C, extra=5.0))
+    assert ins2["k"] == ins["k"] and abs(ins2["delta"] - (ins["delta"] + 5.0)) < 1e-6
+    rows = sc.route_rows({1: [_near()]}, C, {}, {1: "가"}, 1, None, {1: 5.0})
+    assert rows[0]["real"] == 5.0 and rows[0]["sample"]["route"][0]["state"] == "origin"
