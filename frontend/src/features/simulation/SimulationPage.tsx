@@ -4,6 +4,7 @@ import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
 import Chip, { type ChipTone } from "@/components/ui/Chip";
 import ErrorBox from "@/components/ui/ErrorBox";
+import SimHelp from "./SimHelp";
 import PeriodPicker, { addDays, daysOf, type Period } from "@/components/ui/PeriodPicker";
 import * as api from "@/api/simulation";
 import type {
@@ -33,9 +34,9 @@ const WD7 = ["월", "화", "수", "목", "금", "토", "일"];
 const KIND_LABEL: Record<SimKind, string> = { all: "최근 28일", period: "기간", weekday: "요일" };
 const MEAL_LABEL: Record<SimMeal, string> = { lunch: "중식", dinner: "석식" };
 const STATUS: Record<SimStatus, { label: string; tone: ChipTone; tip: string }> = {
-  ok: { label: "추천", tone: "ok", tip: "지킨 날 80% 이상 · 추천 노선 안전 50% 이상" },
+  ok: { label: "추천", tone: "ok", tip: "늦는 날 0일 · 안전한 날 50% 이상" },
   tight: { label: "추천 · 빠듯", tone: "caution", tip: "추천 노선 안전 비율 50% 미만 — 조정안 확인" },
-  conditional: { label: "조건부", tone: "warn", tip: "지킨 날 80% 이상인 담당 노선 없음 — 조정안 확인" },
+  conditional: { label: "조건부", tone: "warn", tip: "켜 둔 조건을 통과한 노선 없음 — 조건 밖 최선 노선·조정안 확인" },
   far: { label: "가까운 노선 없음", tone: "danger", tip: "원거리·대신·운행 적은 노선만 — 노선 신설·전체 최적화 검토" },
   none: { label: "평가 불가", tone: "neutral", tip: "평가할 운행일 없음 — 기간·요일 확인" },
 };
@@ -56,7 +57,7 @@ function flags(x: SimRow): string {
   if (x.few) f.push("운행 적음");
   if (x.support) f.push("대신 노선");
   if (x.far) f.push(x.far_m ? "원거리(주 담당 배송지 3km 밖)" : x.far_min ? "추가 30분 초과" : "원거리");
-  if (!x.eligible && !x.few && !x.support && !x.far) f.push("지킨 날 80% 미만");
+  if (!x.eligible && !x.few && !x.support && !x.far) f.push("조건 미달");
   return f.join(" · ");
 }
 
@@ -157,7 +158,7 @@ function RowsTable({ rows, color, focusMid, onFocus }: Omit<Common, "nameOf"> & 
             <tr key={x.mid} className={`click${focusMid === x.mid ? " sel" : ""}${x.eligible ? "" : " off"}`} onClick={() => onFocus(focusMid === x.mid ? null : x.mid)}>
               <td><Dot c={color(x.mid)} />{x.name}{flags(x) ? <div className="muted small">{flags(x)}</div> : null}</td>
               <td className="num">{x.score ?? "-"}</td>
-              <td className="num"><span className={(x.ok_share ?? 0) < 0.8 ? "neg" : undefined}>{pct(x.ok_share)}</span></td>
+              <td className="num"><span className={(x.ok_share ?? 0) < 1 ? "neg" : undefined}>{pct(x.ok_share)}</span></td>
               <td className="num">{pct(x.safe_share)}</td>
               <td className="num">{sgn(x.delta_med)}{x.delta_p25 != null && x.delta_p75 != null ? <div className="muted small">{f1(x.delta_p25)}~{f1(x.delta_p75)}</div> : null}</td>
               <td className="num">{x.dkm_med == null ? "-" : `+${x.dkm_med.toFixed(2)}km`}</td>
@@ -432,6 +433,7 @@ export default function SimulationPage() {
     return best ? [selCand.lat, selCand.lng, best.lat, best.lng] : null;
   }, [selCand, focus, prevItem, points]);
 
+  const [help, setHelp] = useState(false);   // [P9-4b-3] 판정 기준 모달
   const mapDesc = prevItem
     ? `조정안 미리보기 — 진한 점 = ${prevItem.route}${prevItem.recv.length ? ` · ${prevItem.recv.map((x) => x.route).join(", ")}` : ""} · 빨간 고리 = 옮기는 배송지(점선 = 받는 노선) · 주황 고리 = 순서 바꾸는 배송지`
     : focus ? `진한 점 = ${focus.map((m) => nameOf(m)).join(", ")} · 점선 = 가장 가까운 배송지 · 고리 = 1km·2km`
@@ -440,6 +442,7 @@ export default function SimulationPage() {
   return (
     <PageLayout title="배송지 시뮬레이션" right={
       <div className="sim-top">
+        <button type="button" className="sim-help-btn" title="판정 기준" aria-label="판정 기준 보기" onClick={() => setHelp(true)}>?</button>
         <div className="seg sim-seg">
           {(["all", "period", "weekday"] as SimKind[]).map((k) => (
             <button key={k} type="button" className={kind === k ? "on" : undefined} onClick={() => setKind(k)}>{KIND_LABEL[k]}</button>
@@ -659,6 +662,7 @@ export default function SimulationPage() {
           </div>
         </Panel>
       )}
+      <SimHelp open={help} onClose={() => setHelp(false)} />
     </PageLayout>
   );
 }

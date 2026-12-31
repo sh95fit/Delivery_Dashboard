@@ -1042,3 +1042,11 @@ tr.pt-adj td { color: var(--warn); }
 .sim-tbtn.on { background: var(--primary, #2563eb); border-color: var(--primary, #2563eb); color: #fff; }
 .sim-tsel { width: auto; min-width: 84px; }
 .sim-rev { font-size: 11px; color: var(--muted, #6b7280); }
+
+/* [P9-4b-3] 판정 기준 도움말 */
+.sim-help-btn { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--border, #d1d5db); background: #fff; font-weight: 700; cursor: pointer; color: var(--muted, #6b7280); flex: none; }
+.sim-help-btn:hover { color: var(--primary, #2563eb); border-color: var(--primary, #2563eb); }
+.sim-help section + section { margin-top: 14px; }
+.sim-help h3 { font-size: 14px; margin: 0 0 6px; }
+.sim-help ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; font-size: 13px; }
+.sim-help .tbl { margin-top: 6px; font-size: 13px; }
