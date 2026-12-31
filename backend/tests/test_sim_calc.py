@@ -361,3 +361,22 @@ def test_shift_drops_base_late_target():   # [P9-4a-2]
     q = sc._shift(_near(target_b=615.0), 10)   # 2번 = 원래 5분 늦음
     assert q["stops"][1]["target"] is None and q["stops"][1]["done"] == 610.0
     assert sc._shift(_near(target_b=630.0), 3)["stops"][1]["target"] == 630.0
+
+
+
+def test_summarize_days_detail():
+    """[P9-4b-1] 날짜별 판정 — 넣는 위치와 앞·뒤 배송지 일치 · 출발 추정 · kind."""
+    from app.services import sim_calc as sc2
+    st = [{"id": 1, "aids": [1], "name": "A", "lat": 37.501, "lng": 127.0, "done": 600.0, "target": 690.0,
+           "leg_min": 5.0, "leg_km": 1.0, "new": False},
+          {"id": 2, "aids": [2], "name": "B", "lat": 37.502, "lng": 127.0, "done": 610.0, "target": 640.0,
+           "leg_min": 5.0, "leg_km": 1.0, "new": False}]
+    plan = {"key": "2026-12-01:1", "day": "2026-12-01", "wd": 0, "mid": 1, "origin": (37.5, 127.0), "stops": st}
+    cand = {"id": "n1", "name": "N", "lat": 37.5015, "lng": 127.0, "target": None, "dwell": None}
+    d = sc2.summarize([plan], cand)["days"][0]
+    k = d["k"]
+    assert d["day"] == "2026-12-01" and d["kind"] in ("ok", "tight")
+    assert d["prev"] == ("출발지" if k == 0 else st[k - 1]["name"])
+    assert d["next"] == (st[k]["name"] if k < len(st) else None)
+    assert d["dep"] == sc2.min_to_hm(600.0 - 5.0 - sc2.DWELL_MIN) and d["dep_dev"] == 0.0
+    assert d["base_late"] is False and d["blk"] is None

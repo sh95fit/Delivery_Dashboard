@@ -1023,3 +1023,12 @@ tr.pt-adj td { color: var(--warn); }
 .lg-btn.on { border-color: var(--brand); background: #eff6ff; font-weight: 600; }
 .tbl tr.click { cursor: pointer; }
 .tbl tr.sel td { background: #eff6ff; }
+
+/* [P9-4b] 신규 배송지 — 목록 행 안에서 희망 시각·머무는 분·일 매출 입력 */
+.sim-cand { cursor: pointer; }
+.sim-cand-in { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
+.sim-cand-in label { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted, #6b7280); }
+.sim-cand-in .input { width: 100%; min-width: 0; }
+.sim-hint { color: var(--warn, #b45309); }
+.sim-x { border: 0; background: transparent; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px; color: var(--muted, #6b7280); }
+.sim-x:hover { color: var(--danger, #dc2626); }

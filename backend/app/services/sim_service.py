@@ -386,6 +386,27 @@ def _r(v, n=1):
     return None if v is None else round(float(v), n)
 
 
+def _route_extra(plans):
+    """[P9-4b-1] 기준 정보 — 출발 중앙·p90(추정), 하루 도로 km 중앙, 대신 운행 편입 일수."""
+    deps = [p["stops"][0]["done"] - (p["stops"][0].get("leg_min") or 0.0) - sc.DWELL_MIN for p in plans if p["stops"]]
+    kms = [sum(s.get("leg_km") or 0.0 for s in p["stops"]) for p in plans if p["stops"]]
+    return {"dep_med": sc.min_to_hm(median(deps)) if deps else None,
+            "dep_p90": sc.min_to_hm(sc._q(deps, .9)) if deps else None,
+            "km_day": _r(median(kms)) if kms else None,
+            "cover_days": sum(1 for p in plans if p.get("cover_by") is not None)}
+
+
+def _pt_out(v):
+    """[P9-4b-1] 지도 점 — 평소 순서 · 희망 시각 · 여유 중앙 · 늦은 횟수 · 마지막 배송일."""
+    sl, seq, tg = v.pop("_sl"), v.pop("_seq"), v.pop("_tg")
+    v["seq_med"] = int(round(median(seq))) if seq else None
+    v["slack_med"] = _r(median(sl)) if sl else None
+    v["late_n"] = sum(1 for x in sl if sc._late(x))
+    v["target"] = sc.min_to_hm(median(tg)) if tg else None
+    v["seen"] = v.pop("_seen")
+    return v
+
+
 def _route_summary(mid, plans, costs, names, n_days):
     finish = [p["stops"][-1]["done"] for p in plans if p["stops"]]
     mins = [x for x in (sc.day_min_slack(p) for p in plans) if x is not None]
@@ -398,7 +419,8 @@ def _route_summary(mid, plans, costs, names, n_days):
             "slack_med": _r(median(mins)) if mins else None, "slack_p10": _r(sc._q(mins, .1)),
             "cost_day": _r(cd, 0), "rev_day": _r(rd, 0),
             "ratio": _r(cd / rd * 100, 2) if cd and rd else None,
-            "cost_per_min": _r(c.get("cost_per_min"), 0), "fuel_per_km": _r(c.get("fuel_per_km"), 0)}
+            "cost_per_min": _r(c.get("cost_per_min"), 0), "fuel_per_km": _r(c.get("fuel_per_km"), 0),
+            **_route_extra(plans)}
 
 
 def base(kind="all", s=None, e=None, weekdays=None, meal="lunch", opts=None):
@@ -421,11 +443,20 @@ def base(kind="all", s=None, e=None, weekdays=None, meal="lunch", opts=None):
     pts = {}
     for mid, ps in shown.items():
         for p in ps:
-            for st in p["stops"]:
+            for i, st in enumerate(p["stops"]):
                 k = (round(st["lat"], 5), round(st["lng"], 5), mid)
                 v = pts.setdefault(k, {"lat": k[0], "lng": k[1], "mid": mid, "name": st.get("name"), "n": 0,
-                                       "ended": False, "last": None, "own": False})
+                                       "ended": False, "last": None, "own": False,
+                                       "aid": None, "_sl": [], "_seq": [], "_tg": [], "_seen": None})
                 v["n"] += 1
+                v["_seq"].append(i + 1)   # [P9-4b-1]
+                v["_seen"] = max(v["_seen"] or p["day"], p["day"])
+                if v["aid"] is None and st.get("aids"):
+                    v["aid"] = st["aids"][0]
+                _sl = sc._slack(st)
+                if _sl is not None:
+                    v["_sl"].append(_sl)
+                    v["_tg"].append(st["target"])
                 aids = st.get("aids") or []
                 if any(mid in (main.get(a) or ()) for a in aids):
                     v["own"] = True
@@ -436,7 +467,7 @@ def base(kind="all", s=None, e=None, weekdays=None, meal="lunch", opts=None):
                      "late_ignored": data["late"], **_meta_extra(data, view, opts),
                      "model": {"short_m": sc.SHORT_M, "fit": [sc.FIT_A, sc.FIT_B], "dwell": sc.DWELL_MIN,
                                "safe_min": sc.SAFE_MIN, "err_p75": sc.ERR_P75, "ok_share": sc.OK_SHARE}},
-            "routes": routes, "points": list(pts.values())}
+            "routes": routes, "points": [_pt_out(v) for v in pts.values()]}
 
 def _cand(c, i):
     try:
@@ -474,6 +505,7 @@ def _row_out(r):
     for k in ("delta", "new_slack"):
         smp[k] = _r(smp.get(k))
     o["sample"] = smp
+    o["days"] = r.get("days")   # [P9-4b-1]
     return o
 
 

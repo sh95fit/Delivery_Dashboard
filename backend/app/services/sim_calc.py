@@ -185,6 +185,38 @@ def _pt(s):
     return None if s is None else {"lat": s["lat"], "lng": s["lng"], "name": s.get("name")}
 
 
+def _days_detail(res: list) -> list[dict]:
+    """[P9-4b-1] 날짜별 판정 (화면 날짜 띠). kind = ok 지킴 · tight 지킴(여유 6분 미만) · new 새로 늦음.
+    base_late = 신규 없이도 늦은 배송지 있던 날 · dep = 출발 추정(첫 완료 - 운전 - 머무름) · dep_dev = 기간 중앙 대비 분."""
+    out, deps = [], []
+    for p, i in res:
+        st = p["stops"]
+        dep = st[0]["done"] - (st[0].get("leg_min") or 0.0) - DWELL_MIN
+        deps.append(dep)
+        k = i["k"]
+        blk = None
+        if i["newly"]:
+            for s in st[k:]:
+                x = _slack(s)
+                if x is not None and not _late(x) and _late(x - i["delta"]):
+                    blk = s.get("name") or str(s.get("id"))
+                    break
+        elif _late(i["new_slack"]):
+            blk = "신규 배송지"
+        out.append({"day": p["day"], "wd": p.get("wd"),
+                    "kind": "new" if i["fail"] else ("ok" if i["safe"] else "tight"),
+                    "base_late": any(_late(_slack(s)) for s in st), "delta": round(i["delta"], 1),
+                    "after": None if i["after_min"] is None else round(i["after_min"], 1),
+                    "eta": min_to_hm(i["done"]), "dep": min_to_hm(dep), "_dep": dep, "k": k,
+                    "prev": st[k - 1].get("name") if k > 0 else "출발지",
+                    "next": st[k].get("name") if k < len(st) else None,
+                    "blk": blk, "cover_by": p.get("cover_by")})
+    dm = _q(deps, .5)
+    for d in out:
+        d["dep_dev"] = round(d.pop("_dep") - dm, 1) if dm is not None else None
+    return sorted(out, key=lambda d: d["day"])
+
+
 def summarize(plans: list[dict], cand: dict) -> dict | None:
     """노선 하나의 운행일마다 끼워 넣기 → 날짜 분포 요약 + 중앙값에 가장 가까운 날 예시."""
     wds = cand.get("weekdays")
@@ -216,6 +248,7 @@ def summarize(plans: list[dict], cand: dict) -> dict | None:
                 if x is not None and not _late(x) and _late(x - i["delta"]):
                     nm = st.get("name") or str(st.get("id"))
                     blk[nm] = blk.get(nm, 0) + 1
+    days = _days_detail(res)   # [P9-4b-1]
     med = _q(ds, .5)
     p, ins = min(res, key=lambda x: (abs(x[1]["delta"] - med), x[0]["day"]))
     k = ins["k"]
@@ -229,6 +262,7 @@ def summarize(plans: list[dict], cand: dict) -> dict | None:
             "after_med": _q(afters, .5), "late_med": _q([i["late_add"] for _, i in res], .5),
             "fail_new": f_new, "fail_down": f_down,
             "blockers": sorted(blk.items(), key=lambda x: (-x[1], x[0]))[:3],
+            "days": days,
             "sample": {"day": p["day"], "k": k, "n_stops": len(p["stops"]), "delta": ins["delta"],
                        "new_slack": ins["new_slack"], "eta": min_to_hm(ins["done"]),
                        "prev": _pt(prev), "next": _pt(nxt)}}

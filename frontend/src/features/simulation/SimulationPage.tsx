@@ -506,17 +506,30 @@ export default function SimulationPage() {
               const r = resById.get(c.id);
               const st = r ? STATUS[r.status] ?? STATUS.none : null;
               const pm = r ? (r.overall ?? r.fallback) : null;
+              const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
               return (
-                <button key={c.id} type="button" className={`rl-row${sel === c.id ? " active" : ""}`}
-                  style={{ "--c": pm != null ? color(pm) : undefined } as CSSProperties} onClick={() => pick(c.id)}>
+                <div key={c.id} role="button" tabIndex={0} className={`rl-row sim-cand${sel === c.id ? " active" : ""}`}
+                  style={{ "--c": pm != null ? color(pm) : undefined } as CSSProperties}
+                  onClick={() => pick(c.id)} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) pick(c.id); }}>
                   <div className="rl-line">
                     <span className="iw-no iw-no-sm sim-no">{i + 1}</span>
-                    <span className="rl-name">{c.name}</span>
+                    <input className="input input-sm grow" value={c.name} aria-label="이름" onClick={stop}
+                      onChange={(e) => upd(c.id, { name: e.target.value })} />
                     {st && <Chip tone={st.tone}>{st.label}</Chip>}
+                    <button type="button" className="sim-x" title="삭제" onClick={(e) => { e.stopPropagation(); remove(c.id); }}>×</button>
                   </div>
-                  <div className="rl-meta">{c.addr}{c.target ? ` · 마감 ${c.target}` : " · 마감 미입력"}</div>
+                  <div className="rl-meta">{c.addr}</div>
+                  <div className="sim-cand-in" onClick={stop}>
+                    <label>희망 시각<input type="time" className="input input-sm" value={c.target}
+                      onChange={(e) => upd(c.id, { target: e.target.value })} /></label>
+                    <label>머무는 분<input type="number" min={0} max={60} step={0.5} placeholder="4.5" className="input input-sm"
+                      value={c.dwell} onChange={(e) => upd(c.id, { dwell: e.target.value })} /></label>
+                    <label>일 매출(원)<input inputMode="numeric" placeholder="0" className="input input-sm"
+                      value={c.rev} onChange={(e) => upd(c.id, { rev: e.target.value })} /></label>
+                  </div>
+                  {!c.target && <div className="rl-meta sim-hint">희망 시각을 비우면 시간 조건 없이 판정(낙관적)</div>}
                   {pm != null && <div className="rl-meta"><Dot c={color(pm)} />{r?.overall != null ? "추천" : "조건부"} {nameOf(pm)}</div>}
-                </button>
+                </div>
               );
             })}
             {!cands.length && !geo.length && !geoErr && (
@@ -553,28 +566,6 @@ export default function SimulationPage() {
         </div>
       </div>
       {evalErr && <ErrorBox message={evalErr} />}
-
-      {cands.length > 0 && (
-        <Panel title="신규 배송지 조건" desc="희망 시각 = 그 시각까지 배송 완료(배송지 마감) — 비우면 낙관적 판정 · 머무는 분 기본 4.5 · 일 매출은 물류비율 계산용">
-          <div className="tbl-wrap">
-            <table className="tbl">
-              <thead><tr><th>#</th><th>이름 · 주소</th><th>희망 시각</th><th>머무는 분</th><th>일 매출(원)</th><th /></tr></thead>
-              <tbody>
-                {cands.map((c, i) => (
-                  <tr key={c.id} className={sel === c.id ? "sel" : undefined}>
-                    <td>{i + 1}</td>
-                    <td><input className="input input-sm sim-in-full" value={c.name} onChange={(e) => upd(c.id, { name: e.target.value })} /><div className="muted small">{c.addr}</div></td>
-                    <td><input type="time" className="input input-sm" value={c.target} onChange={(e) => upd(c.id, { target: e.target.value })} /></td>
-                    <td><input type="number" min={0} max={60} step={0.5} placeholder="4.5" className="input input-sm sim-in-sm" value={c.dwell} onChange={(e) => upd(c.id, { dwell: e.target.value })} /></td>
-                    <td><input inputMode="numeric" placeholder="0" className="input input-sm sim-in-md" value={c.rev} onChange={(e) => upd(c.id, { rev: e.target.value })} /></td>
-                    <td><Button size="sm" variant="danger" onClick={() => remove(c.id)}>삭제</Button></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
-      )}
 
       {res && (
         <Panel title={selRes ? `판정 결과 — #${selNo} ${selRes.name}` : "판정 결과"}
