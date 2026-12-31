@@ -355,3 +355,9 @@ def test_condition_max_add():
     rows = [_row(1, delta_med=35.0), _row(2, near_m=900.0, delta_med=12.0)]
     rec = sc.recommend(rows, {"max_add": 30.0})
     assert rec["overall"] == 2 and not rows[0]["cond_ok"]
+
+
+def test_shift_drops_base_late_target():   # [P9-4a-2]
+    q = sc._shift(_near(target_b=615.0), 10)   # 2번 = 원래 5분 늦음
+    assert q["stops"][1]["target"] is None and q["stops"][1]["done"] == 610.0
+    assert sc._shift(_near(target_b=630.0), 3)["stops"][1]["target"] == 630.0

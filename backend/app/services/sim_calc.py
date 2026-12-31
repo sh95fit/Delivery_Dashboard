@@ -775,7 +775,13 @@ ADJ_RECV_OK = 0.8   # 옮기기 받는 노선은 지킨 날 80% 이상 유지 (�
 
 
 def _shift(plan, k):
-    return {**plan, "stops": [dict(s, done=s["done"] - k) for s in plan["stops"]]}
+    """[P9-4a-2] k분 앞당김. 원래 늦던 배송지는 희망 시각을 빼고 계산 — 앞당겨 제시간이 된 뒤 신규 때문에 다시 늦는 것을
+    '새 지연'으로 세지 않음 (3장: 이미 지연이던 곳이 더 늦는 것은 실패 아님). P9-4a 검수: 공용1 4분 0.84 → 원래 늦은 5일 오판."""
+    st = []
+    for s in plan["stops"]:
+        x = _slack(s)
+        st.append(dict(s, done=s["done"] - k, target=None if (x is not None and _late(x)) else s.get("target")))
+    return {**plan, "stops": st}
 
 
 def advance_need(plans, cand, max_k=ADV_MAX) -> list:

@@ -416,6 +416,7 @@ def base(kind="all", s=None, e=None, weekdays=None, meal="lunch", opts=None):
         r["day_class"] = view["day_class"].get(r["mid"])
     routes.sort(key=lambda r: (r["few"] or r["support"], -r["route_days"], r["mid"]))
     ended = data["ended"]
+    main = sc.main_owner(data["plans"])   # [P9-4a-2] 점 = 주 담당 여부 (화면 주변 집계는 자기 배송지만)
     shown = _view(data, dict(opts, drop_ended=False))["plans"]   # 지도 = 종료 후보도 보냄 (화면 토글)
     pts = {}
     for mid, ps in shown.items():
@@ -423,9 +424,11 @@ def base(kind="all", s=None, e=None, weekdays=None, meal="lunch", opts=None):
             for st in p["stops"]:
                 k = (round(st["lat"], 5), round(st["lng"], 5), mid)
                 v = pts.setdefault(k, {"lat": k[0], "lng": k[1], "mid": mid, "name": st.get("name"), "n": 0,
-                                       "ended": False, "last": None})
+                                       "ended": False, "last": None, "own": False})
                 v["n"] += 1
                 aids = st.get("aids") or []
+                if any(mid in (main.get(a) or ()) for a in aids):
+                    v["own"] = True
                 if aids and all(a in ended for a in aids):
                     v["ended"], v["last"] = True, max(ended[a] for a in aids).isoformat()
     return {"meta": {"kind": kind, "from": s.isoformat(), "to": e.isoformat(), "weekdays": wds, "meal": meal,
