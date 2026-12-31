@@ -23,6 +23,10 @@ type NearPt = SimPoint & { d: number };
 type NearRoute = { mid: number; n1: number; v1: number; n2: number; d: number; name: string | null };
 
 const MAX = 10;
+const MEAL_WON = 8800;   // [P9-4b-2] 일 매출 = 식수 × 8,800원
+const QUICK_T = ["11:00", "11:30", "12:00", "12:30", "13:00"];
+const TIME_OPTS = Array.from({ length: 25 }, (_, i) => { const m = 600 + i * 10; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; });
+const mealsOf = (s: string) => { const n = Number(s.replace(/[,\s명]/g, "")); return Number.isFinite(n) && n > 0 ? Math.round(n) : 0; };
 const PAL = ["#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#65a30d",
   "#ea580c", "#4f46e5", "#0d9488", "#b45309", "#9333ea", "#059669", "#e11d48", "#0284c7"];
 const WD7 = ["월", "화", "수", "목", "금", "토", "일"];
@@ -48,6 +52,7 @@ const okText = (fail: boolean) => (fail ? "실패" : "지킴");
 
 function flags(x: SimRow): string {
   const f: string[] = [];
+  if ((x as SimRow & { same_addr?: boolean }).same_addr) f.push("동일 주소");
   if (x.few) f.push("운행 적음");
   if (x.support) f.push("대신 노선");
   if (x.far) f.push(x.far_m ? "원거리(주 담당 배송지 3km 밖)" : x.far_min ? "추가 30분 초과" : "원거리");
@@ -56,7 +61,7 @@ function flags(x: SimRow): string {
 }
 
 function candBody(c: Cand) {
-  const rv = Number(c.rev.replace(/[,\s원]/g, ""));
+  const rv = mealsOf(c.rev) * MEAL_WON;
   const dw = c.dwell.trim() === "" ? null : Number(c.dwell);
   return {
     id: c.id, name: c.name || c.addr, lat: c.lat, lng: c.lng, target: c.target || null,
@@ -489,7 +494,7 @@ export default function SimulationPage() {
       <div className="map-layout">
         <aside className="rl">
           <div className="rl-tools">
-            <input className="input grow" value={q} placeholder="주소 검색 (예: 망우로 265)"
+            <input className="input grow" value={q} placeholder="주소 검색 (예: 아차산로 38)"
               onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void search(); }} />
             <Button onClick={() => void search()} disabled={geoLoading || !q.trim()}>{geoLoading ? "…" : "검색"}</Button>
           </div>
@@ -520,14 +525,28 @@ export default function SimulationPage() {
                   </div>
                   <div className="rl-meta">{c.addr}</div>
                   <div className="sim-cand-in" onClick={stop}>
-                    <label>희망 시각<input type="time" className="input input-sm" value={c.target}
-                      onChange={(e) => upd(c.id, { target: e.target.value })} /></label>
+                    <div className="sim-t">
+                      <span className="sim-lb">희망 시각</span>
+                      <div className="sim-tq">
+                        {QUICK_T.map((t) => (
+                          <button key={t} type="button" className={`sim-tbtn${c.target === t ? " on" : ""}`}
+                            onClick={() => upd(c.id, { target: c.target === t ? "" : t })}>{t}</button>
+                        ))}
+                        <select className="input input-sm sim-tsel" value={c.target} aria-label="희망 시각"
+                          onChange={(e) => upd(c.id, { target: e.target.value })}>
+                          <option value="">미입력</option>
+                          {c.target && !TIME_OPTS.includes(c.target) && <option value={c.target}>{c.target}</option>}
+                          {TIME_OPTS.map((t) => <option key={t} value={t}>{t}</option>)}
+                        </select>
+                      </div>
+                    </div>
                     <label>머무는 분<input type="number" min={0} max={60} step={0.5} placeholder="4.5" className="input input-sm"
                       value={c.dwell} onChange={(e) => upd(c.id, { dwell: e.target.value })} /></label>
-                    <label>일 매출(원)<input inputMode="numeric" placeholder="0" className="input input-sm"
-                      value={c.rev} onChange={(e) => upd(c.id, { rev: e.target.value })} /></label>
+                    <label>식수(명)<input inputMode="numeric" placeholder="0" className="input input-sm"
+                      value={c.rev} onChange={(e) => upd(c.id, { rev: e.target.value })} />
+                      <span className="sim-rev">{mealsOf(c.rev) ? `≈ ${won(mealsOf(c.rev) * MEAL_WON)}/일` : "매출 0 (물류비율 미계산)"}</span></label>
                   </div>
-                  {!c.target && <div className="rl-meta sim-hint">희망 시각을 비우면 시간 조건 없이 판정(낙관적)</div>}
+                  {!c.target && <div className="rl-meta sim-hint">희망 시각 미입력 — 시간 조건 없이 판정(낙관적)</div>}
                   {pm != null && <div className="rl-meta"><Dot c={color(pm)} />{r?.overall != null ? "추천" : "조건부"} {nameOf(pm)}</div>}
                 </div>
               );

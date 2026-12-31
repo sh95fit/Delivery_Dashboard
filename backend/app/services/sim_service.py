@@ -487,7 +487,7 @@ def _cand(c, i):
 
 
 ROW_KEYS = ("mid", "name", "route_days", "few", "support", "far", "n", "ok", "safe", "fail", "eligible", "score", "ranks",
-            "near_n", "near_v", "near_basis", "near_name", "far_m", "far_min", "fail_new", "fail_down", "blockers", "cond_ok")   # [P9-1g] 실패 원인
+            "near_n", "near_v", "near_basis", "near_name", "far_m", "far_min", "fail_new", "fail_down", "blockers", "cond_ok", "same_addr")   # [P9-1g] 실패 원인
 ROUND1 = ("ok_share", "safe_share", "delta_med", "delta_lo", "delta_hi", "delta_p25", "delta_p75",
           "after_med", "late_med")
 
@@ -563,7 +563,7 @@ def evaluate(body: dict):
                     if b["ok_share"] is not None and b["ok_share"] < sc.OK_SHARE] or None
         adj = _adj_out(sc.adjust(P, c, rows, rec, data["costs"], data["names"], n_days, sup),
                        data["names"])   # [P9-1h] tight·conditional만 계산
-        alt = _near_alt(rec, rows)   # [P9-3c] 가까운 노선이 기준 미달 → 그 노선 조정안
+        alt = None if rec.get("same_addr") else _near_alt(rec, rows)   # [P9-3c] · [P9-4b-2] 동일 주소면 생략 가까운 노선이 기준 미달 → 그 노선 조정안
         if alt is not None and not adj["items"]:
             a2 = _adj_out(sc.adjust(P, c, rows, {"status": "conditional", "overall": None, "fallback": alt["mid"]},
                                     data["costs"], data["names"], n_days, sup), data["names"])
@@ -577,6 +577,7 @@ def evaluate(body: dict):
                     "criteria": rec["criteria"], "overall": rec["overall"], "reason": rec["reason"],
                     "fallback": rec.get("fallback"),   # [P9-1e] 조건부 후보
                     "status": rec["status"], "sens": sens,   # [P9-1g]
+                    "same_addr": rec.get("same_addr") or [],   # [P9-4b-2]
                     "sens_warn": warn, "adjust": adj,   # [P9-1h]
                     "rows": [_row_out(r) for r in rows]})
     steps = None

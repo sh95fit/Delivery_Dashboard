@@ -269,7 +269,7 @@ def summarize(plans: list[dict], cand: dict) -> dict | None:
 
 
 def near_stats(plans: list[dict], cand: dict, own: set | None = None) -> dict:
-    """[P9-3b] 가까운 노선 = 이 노선이 주 담당인 배송지 기준 (대신 방문 제외 — 망우로 265: 이재일이 대신 간 공용1 배송지 372m).
+    """[P9-3b] 가까운 노선 = 이 노선이 주 담당인 배송지 기준 (대신 방문 제외 — 테스트 지점 M: 이재일이 대신 간 공용1 배송지 372m).
     주 담당 배송지 없으면 2일 이상 간 곳, 그것도 없으면 전체 (near_basis = own · 2d · all).
     near_n = 1km 안 배송지 수 · near_v = 1km 안 방문 수(배송지 × 운행일) = 근접 동률 보조."""
     seen: dict = {}
@@ -451,6 +451,7 @@ def _nl(v):
 # [P9-1d] 원거리 = 자주 가는 배송지 3km 밖 또는 추가 30분 초과 (P9-1c: 여의도 → 최환영 +55분이 지연 최소 1순위)
 #   30분 = 하루 운전 중앙 161분(P9-0)의 약 19%. 원거리·운행 적음·대신 노선 = 기준별 순위 뒤 · 종합 제외
 FAR_M, FAR_MIN = 3000, 30.0
+SAME_ADDR_M = SAME_M   # [P9-4b-2] 자기 배송지 30m 안 = 동일 주소(같은 건물) → 그 노선 우선 (운행 적음·대신이어도 종합 후보)
 
 
 def _bad(r) -> bool:
@@ -482,8 +483,8 @@ def _neg(v):
 
 
 def _grp_near(r) -> bool:
-    """[P9-3b] 가까운 노선 순위 = 거리만 — 추가 30분 초과(far_min)로 뒤로 밀지 않음 (망우로 265: 공용6 1.4km가 5위였음)."""
-    return bool(r.get("few") or r.get("support"))
+    """[P9-3b] 가까운 노선 순위 = 거리만 — 추가 30분 초과(far_min)로 뒤로 밀지 않음 (테스트 지점 M: 공용6 1.4km가 5위였음)."""
+    return bool((r.get("few") or r.get("support")) and not r.get("same_addr"))
 
 
 # (키, 이름, 주 값(작을수록 좋음), 보조 값, 동률 폭)
@@ -544,6 +545,8 @@ def recommend(rows: list[dict], cond: dict | None = None) -> dict:
         r["far_m"] = r.get("near_m") is None or r["near_m"] > FAR_M   # [P9-3b] 주 담당 배송지 3km 밖
         r["far_min"] = r["delta_med"] > FAR_MIN                       # 추가 30분 초과 (표시만)
         r["far"] = r["far_m"] or r["far_min"]
+        r["same_addr"] = bool(r.get("near_basis") == "own" and r.get("near_m") is not None
+                              and r["near_m"] <= SAME_ADDR_M)   # [P9-4b-2]
     ranks: dict = {}
     for key, label, prim, sec, tol, *g in CRITERIA:
         order, rk = _order(rows, prim, sec, tol, *g)
@@ -555,13 +558,17 @@ def recommend(rows: list[dict], cond: dict | None = None) -> dict:
         r["ranks"] = ranks[r["mid"]]
         r["score"] = sum(r["ranks"].values())
         r["cond_ok"] = pass_cond(r, cond)
-        r["eligible"] = r["cond_ok"] and not _bad(r)
+        r["eligible"] = r["cond_ok"] and (not _bad(r) or r["same_addr"])
 
     def best_of(pool):
         return min(pool, key=lambda r: (r["score"], -(r.get("safe_share") or 0), -r["ok_share"],
                                         r["delta_med"], r["mid"]))
 
     pool = [r for r in rows if r["eligible"]]
+    same = [r for r in pool if r["same_addr"]]   # [P9-4b-2] 동일 주소 노선 우선
+    out["same_addr"] = [r["mid"] for r in same]
+    if same:
+        pool = same
     if pool:
         best = best_of(pool)
         out["overall"] = best["mid"]
@@ -573,6 +580,10 @@ def recommend(rows: list[dict], cond: dict | None = None) -> dict:
             out["reason"] = f"추천 노선 안전 비율 {ss:.0%} — 남는 여유 {SAFE_MIN:g}분 미만인 날이 많음 (조정안 확인)"
         else:
             out["status"] = "ok"
+        if same:
+            tag = " · 운행 적음" if best.get("few") else (" · 대신 노선" if best.get("support") else "")
+            head = f"동일 주소 배송지({best.get('near_name') or '-'} {best['near_m']:.0f}m) 담당 노선 우선{tag}"
+            out["reason"] = head + (" — " + out["reason"] if out["reason"] else "")
         return out
     alt = [r for r in rows if not _bad(r)]
     if not alt:

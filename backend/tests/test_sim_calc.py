@@ -380,3 +380,20 @@ def test_summarize_days_detail():
     assert d["next"] == (st[k]["name"] if k < len(st) else None)
     assert d["dep"] == sc2.min_to_hm(600.0 - 5.0 - sc2.DWELL_MIN) and d["dep_dev"] == 0.0
     assert d["base_late"] is False and d["blk"] is None
+
+
+
+def test_recommend_same_address_first():
+    """[P9-4b-2] 자기 배송지 30m 안 노선 = 운행 적음이어도 우선 추천."""
+    from app.services import sim_calc as sc2
+    base = {"support": False, "near_basis": "own", "ok_share": 1.0, "safe_share": 1.0, "late_med": 0.0,
+            "fail": 0, "n": 10, "near_v": 5}
+    rows = [dict(base, mid=1, name="A", near_m=10.0, near_name="성수오피스", few=True, delta_med=4.5,
+                 dkm_med=0.0, add_cost=1000.0, after_med=30.0),
+            dict(base, mid=2, name="B", near_m=800.0, near_name="X", few=False, delta_med=3.0,
+                 dkm_med=0.1, add_cost=500.0, after_med=40.0)]
+    rec = sc2.recommend(rows)
+    assert rec["overall"] == 1 and rec["same_addr"] == [1]
+    assert rec["reason"].startswith("동일 주소")
+    rec2 = sc2.recommend([dict(r, near_m=r["near_m"] + 100) for r in rows])
+    assert rec2["overall"] == 2 and rec2["same_addr"] == []
